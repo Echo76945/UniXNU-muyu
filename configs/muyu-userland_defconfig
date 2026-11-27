@@ -72,7 +72,10 @@ CONFIG_XNU_BOOT_LOG=y
 CONFIG_XNU_WATCHDOG_POLICY=y
 # CONFIG_XNU_NATIVE_ADRENO is not set
 
-CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
+# The source-storage closure takes the source crypto bootstrap path. Prelinked
+# leaves OSKext.cpp referring to source_corecrypto14_original/start_once, but
+# omits their definitions from prng_random.o and the first kernel link.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
 CONFIG_XNU_OWNER_DATA_VOLUME_UUID="58B481F8-4243-4430-BF60-DDD1638D4C6E"
 CONFIG_XNU_EXTRA_LD_ARCHIVES=""
 CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n
