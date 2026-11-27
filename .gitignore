@@ -37,6 +37,8 @@ __pycache__/
 *.spv
 *.metallib
 *.bin
+# Signed owner-root policy headers are build inputs, not generated products.
+!scripts/policies/**/*.bin
 # The stock /filesystems fstab subtree the ADT carries (scripts/make-adt-fstab.py regenerates
 # it from the pinned DeviceTree); it has to ship with a clean checkout.
 !scripts/adt-filesystems.bin
