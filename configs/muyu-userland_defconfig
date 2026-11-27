@@ -3,13 +3,11 @@
 # two authorization helpers in unverified bring-up mode; the owner policy path
 # stays the default for shipping builds.
 #
-# Everything here is reproducible from the pinned sources and the pinned
-# kernelcache alone: the AES subclass binds to the recorded original
-# addresses in scripts/data/native-aes-original-bindings.S, and NativeUfs is
-# built in the bring-up ("adopt the running controller") mode, without a
-# verified-root policy bundle. CONFIG_XNU_BUILD_ARCHIVES makes the unixnu
-# driver run the board archive list before the final link; the bootstrap pass
-# and the first-console configurations leave it unset.
+# The iPadOS 27 source-storage archive owns the RAM/UFS path. It supplies the
+# bring-up authorization helpers and is built without a verified-root policy
+# bundle. CONFIG_XNU_BUILD_ARCHIVES makes the unixnu driver run the board
+# archive list before the final link; the bootstrap pass and the first-console
+# configurations leave it unset.
 #
 # CONFIG_XNU_<NAME> becomes XNU_<NAME> for the kernel build.
 
@@ -17,19 +15,27 @@ CONFIG_XNU_BUILD_ARCHIVES=y
 CONFIG_XNU_BRINGUP_OWNER_CACHE=y
 CONFIG_XNU_SOURCE_CORECRYPTO14=y
 CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_SOURCE_STORAGE=y
 CONFIG_XNU_ARM_DT_PLATFORM=y
 CONFIG_XNU_ARMCPU=y
 CONFIG_XNU_NATIVE_UFS=y
-CONFIG_XNU_NATIVE_AES=y
+# The iPadOS 27 source-storage archive owns the RAM/UFS path. The older
+# standalone NativeAES and MockFS archives are not part of this baseline and
+# have no producer in the board archive list.
+# CONFIG_XNU_NATIVE_AES is not set
 CONFIG_XNU_TRUST_CACHE_RUNTIME=y
-CONFIG_XNU_SOURCE_MOCKFS=y
+# CONFIG_XNU_SOURCE_MOCKFS is not set
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
-CONFIG_XNU_SHENG_PMGR=y
+# The board publishes vmm-present=1, so it does not need the ApplePMGRNub
+# stand-in.
+# CONFIG_XNU_SHENG_PMGR is not set
 CONFIG_XNU_DT_PANIC_REGION=y
 CONFIG_XNU_ZONE_PGZ_ALIGNMENT_PROBE=y
 CONFIG_XNU_NATIVE_ARCH_TIMER=y
 CONFIG_XNU_NATIVE_PAN=y
-CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+# Its archive needs a prelinked candidate and the board-private display
+# qualification inputs. Keep it out of the reproducible M1-M3 baseline.
+# CONFIG_XNU_NATIVE_LEGACY_DISPLAY is not set
 
 #
 # Hardware-qualification gates, kept for configs/uke-full-plus_defconfig.
