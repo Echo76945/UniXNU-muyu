@@ -79,7 +79,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: 58de84fafb5b3f621f504c37092c796e207f2a2a
+      SOURCE_REF: 3737e43d1a7254a2e1b0f327cdc8923777372261
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 03256873a46361f49eea60da3a888db34fd907e0
       DATA_SEED_REPOSITORY: Echo76945/UniXNU
@@ -88,7 +88,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU
-          ref: 58de84fafb5b3f621f504c37092c796e207f2a2a
+          ref: 3737e43d1a7254a2e1b0f327cdc8923777372261
           persist-credentials: false
 
       - name: Check out the pinned device repository
