@@ -619,12 +619,36 @@ jobs:
           ./unixnu build userdata
           df -h "$GITHUB_WORKSPACE"
 
+      - name: Configure payload toolchain
+        if: contains(inputs.steps, 'payload')
+        run: |
+          llvm_prefix="$(brew --prefix llvm)"
+          lld_prefix="$(brew --prefix lld)"
+          for tool in llvm-nm llvm-objcopy llvm-size llvm-readelf; do
+            test -x "$llvm_prefix/bin/$tool" || {
+              echo "::error::payload toolchain is missing $tool under $llvm_prefix"
+              exit 1
+            }
+          done
+          test -x "$lld_prefix/bin/ld.lld" || {
+            echo "::error::payload toolchain is missing ld.lld under $lld_prefix"
+            exit 1
+          }
+          printf '%s\n%s\n' "$llvm_prefix/bin" "$lld_prefix/bin" >> "$GITHUB_PATH"
+          printf 'payload LLVM: %s\npayload LLD: %s\n' "$llvm_prefix" "$lld_prefix"
+
       - name: Build payload
         id: payload
         if: contains(inputs.steps, 'payload')
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         run: |
+          for tool in clang ld.lld llvm-objcopy llvm-nm llvm-size llvm-readelf; do
+            command -v "$tool" >/dev/null || {
+              echo "::error::payload toolchain cannot resolve $tool"
+              exit 1
+            }
+          done
           ./unixnu build payload \
             --trust-cache "$RUNNER_TEMP/trustcache" \
             --data-ramdisk "$RUNNER_TEMP/data.dbr"
