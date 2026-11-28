@@ -92,6 +92,10 @@ archives = [
   "component:RamBlock",
   "component:AppleKeyStoreState",
   "build-sheng-source-storage.py",
+  # The iPadOS 27 profile's fileset prelink consumes this symbol-bearing
+  # RELEASE/LTO reference. Build it before the final kernel link so the
+  # subsequent prelink never has to invent or reuse a stale reference.
+  "build-fileset-release-reference.py --tree . --lto",
   # "build-software-aes-27.py",   # needs drivers/SoftwareAES (NativeAES.cpp + OriginalAESABI.h) and the
   #                               # SoftwareAES component entry; the launcher does not reference AES yet,
   #                               # so it is off until the 27 storage path actually wants the AES subclass.
