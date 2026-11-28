@@ -79,7 +79,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: 22426fb46214796ec6613dc61428e1f2c226469d
+      SOURCE_REF: b884e2f9f13e29901beca26c89eaf0e05a948aa1
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 79f8b39001ef59c34ca099aef5889f9f1f959138
       DATA_SEED_REPOSITORY: Echo76945/UniXNU
@@ -88,7 +88,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU
-          ref: 22426fb46214796ec6613dc61428e1f2c226469d
+          ref: b884e2f9f13e29901beca26c89eaf0e05a948aa1
           persist-credentials: false
 
       - name: Check out the pinned device repository
@@ -286,6 +286,45 @@ jobs:
           XNU_SOURCE_STORAGE_TABLES: userdata
         run: ./unixnu build kernel
 
+      - name: Verify the prelinked kernel
+        id: verify-kernel
+        if: steps.kernel.outcome == 'success'
+        env:
+          WORK: ${{ steps.check.outputs.work }}
+        run: |
+          python3 - "$WORK/kernel/kernel.macho" "$WORK/logs/kernel-verification.log" <<'PY'
+          import hashlib
+          import struct
+          import sys
+          from pathlib import Path
+
+          kernel = Path(sys.argv[1])
+          report = Path(sys.argv[2])
+          if not kernel.is_file() or kernel.stat().st_size == 0:
+              raise SystemExit(f'missing prelinked kernel: {kernel}')
+          with kernel.open('rb') as stream:
+              header = stream.read(32)
+          magic, cputype, cpusubtype, filetype = struct.unpack('<IiiI', header[:16])
+          if magic != 0xfeedfacf:
+              raise SystemExit(f'kernel.macho is not a thin 64-bit Mach-O: 0x{magic:08x}')
+          if cputype != 0x0100000c:
+              raise SystemExit(f'kernel.macho is not arm64: cputype=0x{cputype:08x}')
+          if filetype != 12:
+              raise SystemExit(f'kernel.macho is not a fileset prelink: filetype={filetype}')
+          digest = hashlib.sha256(kernel.read_bytes()).hexdigest()
+          text = ('kernel.macho verification\n'
+                  f'path={kernel}\n'
+                  f'bytes={kernel.stat().st_size}\n'
+                  f'magic=0x{magic:08x}\n'
+                  f'cputype=0x{cputype:08x}\n'
+                  f'cpusubtype=0x{cpusubtype & 0xffffffff:08x}\n'
+                  f'filetype={filetype}\n'
+                  f'sha256={digest}\n')
+          print(text, end='')
+          report.parent.mkdir(parents=True, exist_ok=True)
+          report.write_text(text)
+          PY
+
       - name: Build userdata
         id: userdata
         if: contains(inputs.steps, 'userdata')
@@ -325,7 +364,7 @@ jobs:
           secrets = [value for value in secrets if value]
           paths = [(path, path.name) for path in sorted(source.glob('*.log')) if source.is_dir()]
           paths += [(path, f'fileset-reference-{path.parent.name}-{path.name}')
-                    for path in sorted(reference.glob('*/*-build.log'))]
+                    for path in sorted(reference.glob('*/*.log'))]
           count = 0
           for path, name in paths:
               data = path.read_bytes()
@@ -354,6 +393,7 @@ jobs:
         env:
           BOARD: ${{ steps.check.outputs.board }}
           KERNEL: ${{ steps.kernel.outcome }}
+          VERIFY_KERNEL: ${{ steps.verify-kernel.outcome }}
           USERDATA: ${{ steps.userdata.outcome }}
           PAYLOAD: ${{ steps.payload.outcome }}
         run: |
@@ -363,6 +403,7 @@ jobs:
             echo "| Step | Result |"
             echo "| --- | --- |"
             echo "| kernel | ${KERNEL:-skipped} |"
+            echo "| prelinked kernel | ${VERIFY_KERNEL:-skipped} |"
             echo "| userdata | ${USERDATA:-skipped} |"
             echo "| payload | ${PAYLOAD:-skipped} |"
             echo
