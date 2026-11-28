@@ -199,6 +199,35 @@ jobs:
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
           fi
 
+          # iPadOS 27 ships AEA-encrypted userdata disk images. The ipsw tool
+          # fetches the per-image key before macOS aea decrypts them. Install
+          # the official architecture-specific release instead of the cask,
+          # which does not install cleanly on the Intel runner.
+          mkdir -p "$RUNNER_TEMP/unixnu-tools"
+          case "$(uname -m)" in
+            x86_64)
+              ipsw_asset=ipsw_3.1.742_macOS_x86_64.tar.gz
+              ipsw_sha256=a04adb1e2d619a461042251d04ea2fccb009206d248f64c7da5d56964d8704d0
+              ;;
+            arm64)
+              ipsw_asset=ipsw_3.1.742_macOS_arm64.tar.gz
+              ipsw_sha256=0c9c1681830d93b8abc9f7dddd574872b40ddb297695900cb7e4bb96a68bf5f3
+              ;;
+            *)
+              echo "::error::unsupported macOS runner architecture: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          curl -fL --retry 3 \
+            "https://github.com/blacktop/ipsw/releases/download/v3.1.742/$ipsw_asset" \
+            -o "$RUNNER_TEMP/ipsw.tar.gz"
+          printf '%s  %s\n' "$ipsw_sha256" "$RUNNER_TEMP/ipsw.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP/unixnu-tools" ipsw
+          chmod +x "$RUNNER_TEMP/unixnu-tools/ipsw"
+          echo "$RUNNER_TEMP/unixnu-tools" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/unixnu-tools:$PATH"
+          ipsw version
+
       - name: Report the runner toolchain
         run: |
           sw_vers
@@ -210,7 +239,7 @@ jobs:
           "$(brew --prefix llvm)/bin/clang" --version | head -n 1
           python3 --version
           missing=0
-          for tool in git make clang cmake ninja unifdef ld.lld mformat mcopy dtc xcodebuild openssl; do
+          for tool in git make clang cmake ninja unifdef ld.lld mformat mcopy dtc ipsw xcodebuild openssl; do
             path=$(command -v "$tool" || true)
             printf '%-10s %s\n' "$tool" "${path:-MISSING}"
             [ -n "$path" ] || missing=1
