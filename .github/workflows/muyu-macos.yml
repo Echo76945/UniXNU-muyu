@@ -82,7 +82,7 @@ jobs:
       SOURCE_REF: 5fb27f3eece0512210eecfea18c551600db8e5b3
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 54f13e4ad6f8febf6d503ac3f6f21ecd773a80fb
-      DATA_SEED_REPOSITORY: Echo76945/UniXNU
+      DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out the pinned UniXNU source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
