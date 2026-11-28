@@ -12,6 +12,9 @@
 # CONFIG_XNU_<NAME> becomes XNU_<NAME> for the kernel build.
 
 CONFIG_XNU_BUILD_ARCHIVES=y
+# XnuPrelink consumes the linker-authored split-segment records in the native
+# fileset executable. The legacy kernel build defaults this switch to off.
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
 CONFIG_XNU_BRINGUP_OWNER_CACHE=y
 CONFIG_XNU_SOURCE_CORECRYPTO14=y
 CONFIG_XNU_SOURCE_PTHREAD=y
