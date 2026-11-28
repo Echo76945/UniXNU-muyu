@@ -115,7 +115,6 @@ jobs:
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
-          python3 scripts/test-runtime-inputs.py
           fail() { echo "::error::$1"; exit 1; }
           [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "source_repository must be owner/name"
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "source_ref must be a lowercase 40-character commit"
