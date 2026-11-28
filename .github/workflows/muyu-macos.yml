@@ -79,7 +79,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: eb240daed2c5fb4b2de6a1be321df7453c45e77d
+      SOURCE_REF: dd21e5e3695011ec6545c163cb356ff4defbba7d
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 03256873a46361f49eea60da3a888db34fd907e0
       DATA_SEED_REPOSITORY: Echo76945/UniXNU
@@ -87,15 +87,15 @@ jobs:
       - name: Check out the pinned UniXNU source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Echo76945/UniXNU
-          ref: eb240daed2c5fb4b2de6a1be321df7453c45e77d
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
       - name: Check out the pinned device repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Echo76945/UniXNU-muyu
-          ref: 03256873a46361f49eea60da3a888db34fd907e0
+          repository: ${{ env.DEVICE_REPOSITORY }}
+          ref: ${{ env.DEVICE_REF }}
           path: device
           token: ${{ secrets.UNIXNU_DEVICE_TOKEN || github.token }}
           persist-credentials: false
@@ -134,7 +134,8 @@ jobs:
             fail "Data seed inputs only apply to the payload step"
           fi
           python3 - <<'PY'
-          import os, sys
+          import os, sys, tomllib
+          from pathlib import Path
           sys.path.insert(0, 'scripts')
           from unixnu.cli import parser, cmd_defconfig
           from unixnu.config import Context
@@ -147,6 +148,37 @@ jobs:
           name = board.get('board', {}).get('name')
           if not name:
               sys.exit('::error::board.toml needs [board] name')
+          if board.get('board', {}).get('os_profile') != 'ipados-27.0.1-24A446':
+              sys.exit('::error::board.toml must target ipados-27.0.1-24A446')
+          expected_series = [
+              'arch:patches/xnu/series',
+              'soc:patches/xnu-12377/series',
+              'os:patches/xnu/series',
+              'device:patches/xnu-27/series',
+          ]
+          if board.get('kernel', {}).get('patch_series') != expected_series:
+              sys.exit('::error::the four-layer XNU patch series does not match the reviewed plan')
+          profile = tomllib.loads(
+              Path('profiles/os/ipados-27.0.1-24A446/profile.toml').read_text())['ipsw']
+          if (profile.get('version'), profile.get('build')) != ('27.0.1', '24A446'):
+              sys.exit('::error::the OS profile is not 27.0.1 (24A446)')
+          for series in (
+                  Path('profiles/arch/arm64e/patches/xnu/series'),
+                  Path('profiles/os/ipados-27.0.1-24A446/patches/xnu/series'),
+                  Path('device/patches/xnu-27/series')):
+              if not series.is_file():
+                  sys.exit(f'::error::required patch series is missing: {series}')
+          device_series = Path('device/patches/xnu-27/series')
+          device_patches = [
+              line.split('#', 1)[0].strip()
+              for line in device_series.read_text().splitlines()
+              if line.split('#', 1)[0].strip()
+          ]
+          if len(device_patches) != 4:
+              sys.exit(f'::error::device patch series must contain four patches, found {len(device_patches)}')
+          for patch in device_patches:
+              if not (device_series.parent / patch).is_file():
+                  sys.exit(f'::error::device patch series entry is missing: {patch}')
           adt = board.get('payload', {}).get('adt', {})
           if 'payload' in os.environ['STEPS'] and adt.get('unique_chip_id') == 'required' and os.environ['HAS_CHIP_ID'] != 'true':
               sys.exit('::error::this board needs the platform seed for its payload: set the UNIXNU_UNIQUE_CHIP_ID secret')
@@ -297,18 +329,25 @@ jobs:
         run: |
           python3 - "$WORK/kernel/kernel.macho" "$WORK/logs/kernel-verification.log" <<'PY'
           import hashlib
+          import os
           import struct
           import sys
+          import tomllib
           from pathlib import Path
 
           kernel = Path(sys.argv[1])
           report = Path(sys.argv[2])
           if not kernel.is_file() or kernel.stat().st_size == 0:
               raise SystemExit(f'missing prelinked kernel: {kernel}')
+          file_size = kernel.stat().st_size
           with kernel.open('rb') as stream:
               header = stream.read(32)
+              if len(header) != 32:
+                  raise SystemExit('truncated Mach-O header')
               magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds = \
                   struct.unpack('<IiiIII', header[:24])
+              if 32 + sizeofcmds > file_size:
+                  raise SystemExit('Mach-O load commands exceed the file')
               commands = stream.read(sizeofcmds)
           if len(commands) != sizeofcmds:
               raise SystemExit(f'truncated Mach-O load commands: {len(commands)} != {sizeofcmds}')
@@ -339,8 +378,30 @@ jobs:
           kinds = [command for command, _, _ in root_commands]
           if 0x80000035 not in kinds:
               raise SystemExit('kernel.macho has no LC_FILESET_ENTRY')
-          if 0x80000034 not in kinds:
-              raise SystemExit('kernel.macho has no LC_DYLD_CHAINED_FIXUPS')
+          if kinds.count(0x80000034) != 1:
+              raise SystemExit(
+                  f'kernel.macho must have exactly one LC_DYLD_CHAINED_FIXUPS, found {kinds.count(0x80000034)}')
+
+          root_segments, root_unixthreads = [], []
+          for command, size, at in root_commands:
+              if command == 0x19:
+                  if size < 72:
+                      raise SystemExit('truncated root LC_SEGMENT_64')
+                  name, vmaddr, vmsize, fileoff, filesize = \
+                      struct.unpack_from('<16s4Q', commands, at + 8)
+                  root_segments.append(dict(
+                      name=name.rstrip(b'\0').decode(), vmaddr=vmaddr, vmsize=vmsize,
+                      fileoff=fileoff, filesize=filesize))
+              elif command == 0x5:
+                  if size != 288:
+                      raise SystemExit(f'invalid root LC_UNIXTHREAD size: {size}')
+                  flavor, count = struct.unpack_from('<II', commands, at + 8)
+                  if (flavor, count) != (6, 68):
+                      raise SystemExit(f'invalid root LC_UNIXTHREAD state: flavor={flavor} count={count}')
+                  root_unixthreads.append(struct.unpack_from('<Q', commands, at + 272)[0])
+          if len(root_unixthreads) != 1:
+              raise SystemExit(f'kernel.macho must have exactly one root LC_UNIXTHREAD, found {len(root_unixthreads)}')
+          root_pc = root_unixthreads[0]
 
           entries = {}
           for command, size, at in root_commands:
@@ -354,11 +415,18 @@ jobs:
               end = commands.find(b'\0', at + name_at, at + size)
               if end < 0:
                   raise SystemExit('invalid LC_FILESET_ENTRY name')
-              entries[commands[at + name_at:end].decode()] = fileoff
+              name = commands[at + name_at:end].decode()
+              if name in entries:
+                  raise SystemExit(f'duplicate LC_FILESET_ENTRY: {name}')
+              if fileoff < 32 or fileoff >= file_size:
+                  raise SystemExit(f'LC_FILESET_ENTRY {name} has an invalid file offset {fileoff:#x}')
+              entries[name] = fileoff
           if 'com.apple.kernel' not in entries:
               raise SystemExit('kernel.macho has no com.apple.kernel entry')
 
           entry = entries['com.apple.kernel']
+          if entry + 32 > file_size:
+              raise SystemExit('com.apple.kernel entry is outside kernel.macho')
           with kernel.open('rb') as stream:
               stream.seek(entry)
               nested = stream.read(32)
@@ -366,6 +434,8 @@ jobs:
                   raise SystemExit('truncated com.apple.kernel Mach-O header')
               nested_magic, nested_cpu, nested_subtype, nested_type, nested_ncmds, nested_size = \
                   struct.unpack('<IiiIII', nested[:24])
+              if entry + 32 + nested_size > file_size:
+                  raise SystemExit('com.apple.kernel load commands exceed kernel.macho')
               nested_commands = stream.read(nested_size)
           if len(nested_commands) != nested_size:
               raise SystemExit('truncated com.apple.kernel load commands')
@@ -375,26 +445,171 @@ jobs:
           if nested_subtype & 0x00ffffff != 2:
               raise SystemExit(f'com.apple.kernel is not arm64e: '
                                f'cpusubtype=0x{nested_subtype & 0xffffffff:08x}')
-          nested_commands = load_commands(nested_commands, nested_ncmds, 'com.apple.kernel')
-          if 0x1e not in [command for command, _, _ in nested_commands]:
-              raise SystemExit('com.apple.kernel has no LC_SEGMENT_SPLIT_INFO')
+          nested_command_blob = nested_commands
+          nested_commands = load_commands(nested_command_blob, nested_ncmds, 'com.apple.kernel')
+          nested_segments, nested_sections, nested_unixthreads, split_infos = [], [], [], []
+          for command, size, at in nested_commands:
+              if command == 0x19:
+                  if size < 72:
+                      raise SystemExit('truncated com.apple.kernel LC_SEGMENT_64')
+                  name, vmaddr, vmsize, fileoff, filesize = \
+                      struct.unpack_from('<16s4Q', nested_command_blob, at + 8)
+                  name = name.rstrip(b'\0').decode()
+                  nsects, = struct.unpack_from('<I', nested_command_blob, at + 64)
+                  if size != 72 + nsects * 80:
+                      raise SystemExit(f'{name} has an invalid LC_SEGMENT_64 size')
+                  if filesize and (fileoff < entry or fileoff + filesize > file_size):
+                      raise SystemExit(f'{name} file range is outside kernel.macho')
+                  nested_segments.append(dict(
+                      name=name, vmaddr=vmaddr, vmsize=vmsize,
+                      fileoff=fileoff, filesize=filesize))
+                  for index in range(nsects):
+                      section_at = at + 72 + index * 80
+                      section_name = nested_command_blob[section_at:section_at + 16] \
+                          .rstrip(b'\0').decode()
+                      segment_name = nested_command_blob[section_at + 16:section_at + 32] \
+                          .rstrip(b'\0').decode()
+                      address, section_size = struct.unpack_from(
+                          '<QQ', nested_command_blob, section_at + 32)
+                      nested_sections.append(dict(
+                          name=section_name, segment=segment_name,
+                          address=address, size=section_size))
+              elif command == 0x5:
+                  if size != 288:
+                      raise SystemExit(f'invalid com.apple.kernel LC_UNIXTHREAD size: {size}')
+                  flavor, count = struct.unpack_from('<II', nested_command_blob, at + 8)
+                  if (flavor, count) != (6, 68):
+                      raise SystemExit(
+                          f'invalid com.apple.kernel LC_UNIXTHREAD state: flavor={flavor} count={count}')
+                  nested_unixthreads.append(
+                      struct.unpack_from('<Q', nested_command_blob, at + 272)[0])
+              elif command == 0x1e:
+                  if size != 16:
+                      raise SystemExit(f'invalid LC_SEGMENT_SPLIT_INFO size: {size}')
+                  dataoff, datasize = struct.unpack_from('<II', nested_command_blob, at + 8)
+                  split_infos.append((dataoff, datasize))
+          if len(nested_unixthreads) != 1:
+              raise SystemExit(
+                  f'com.apple.kernel must have exactly one LC_UNIXTHREAD, found {len(nested_unixthreads)}')
+          nested_text_exec = [segment for segment in nested_segments
+                              if segment['name'] == '__TEXT_EXEC' and segment['vmsize']]
+          if len(nested_text_exec) != 1:
+              raise SystemExit(
+                  f'com.apple.kernel must have exactly one nonempty __TEXT_EXEC, found {len(nested_text_exec)}')
+          kernel_pc = nested_unixthreads[0]
+          kernel_text = nested_text_exec[0]
+          if root_pc != kernel_pc:
+              raise SystemExit(
+                  f'root and com.apple.kernel LC_UNIXTHREAD disagree: {root_pc:#x} != {kernel_pc:#x}')
+          address_mask = (1 << 48) - 1
+          if (kernel_pc & 3 or
+                  not 0 <= (kernel_pc & address_mask) - (kernel_text['vmaddr'] & address_mask)
+                  < kernel_text['vmsize']):
+              raise SystemExit(
+                  f'com.apple.kernel entry PC {kernel_pc:#x} is not aligned inside entry __TEXT_EXEC')
+
+          if len(split_infos) != 1:
+              raise SystemExit(
+                  f'com.apple.kernel must have exactly one LC_SEGMENT_SPLIT_INFO, found {len(split_infos)}')
+          split_offset, split_size = split_infos[0]
+          if (not split_size or split_offset < entry or split_offset + split_size > file_size):
+              raise SystemExit(
+                  f'invalid split-info range: fileoff={split_offset:#x} bytes={split_size:#x}')
+          split_containers = [segment for segment in nested_segments
+                              if segment['filesize'] and segment['fileoff'] <= split_offset
+                              and split_offset + split_size <= segment['fileoff'] + segment['filesize']]
+          if len(split_containers) != 1 or split_containers[0]['name'] != '__LINKEDIT':
+              raise SystemExit('split-info payload is not uniquely contained by __LINKEDIT')
+          with kernel.open('rb') as stream:
+              stream.seek(split_offset)
+              split_blob = stream.read(split_size)
+          if len(split_blob) != split_size or split_blob[:1] != b'\x7f':
+              raise SystemExit(
+                  f'invalid split-segment v2 payload: {split_blob[:1].hex() or "empty"}')
+
+          split_cursor = [1]
+          def read_uleb():
+              at = split_cursor[0]
+              value = 0
+              for shift in range(0, 70, 7):
+                  if at >= len(split_blob):
+                      raise SystemExit('truncated split-segment ULEB')
+                  byte = split_blob[at]
+                  at += 1
+                  value |= (byte & 0x7f) << shift
+                  if not byte & 0x80:
+                      if value > (1 << 64) - 1:
+                          raise SystemExit('overflowing split-segment ULEB')
+                      split_cursor[0] = at
+                      return value
+              raise SystemExit('overflowing split-segment ULEB')
+
+          def read_count(label):
+              count = read_uleb()
+              if count > len(split_blob) - split_cursor[0]:
+                  raise SystemExit(f'implausible split-segment {label} count: {count}')
+              return count
+
+          for _ in range(read_count('group')):
+              source, target = read_uleb(), read_uleb()
+              count = read_count('target-offset')
+              if max(source, target) > len(nested_sections):
+                  raise SystemExit('split-segment section ordinal is out of bounds')
+              target_offset = 0
+              for _ in range(count):
+                  target_offset += read_uleb()
+                  for _ in range(read_count('target')):
+                      kind, source_count = read_uleb(), read_count('source')
+                      if not 1 <= kind <= 13:
+                          raise SystemExit(f'invalid split-segment relocation kind: {kind}')
+                      source_offset = 0
+                      for _ in range(source_count):
+                          source_offset += read_uleb()
+          if any(split_blob[split_cursor[0]:]):
+              raise SystemExit('unexpected bytes after split-segment records')
 
           digest = hashlib.sha256(kernel.read_bytes()).hexdigest()
+          board = tomllib.loads(Path('device/board.toml').read_text())
+          board_info, kernel_info = board['board'], board['kernel']
           text = ('kernel.macho verification\n'
                   f'path={kernel}\n'
-                  f'bytes={kernel.stat().st_size}\n'
+                  f'bytes={file_size}\n'
+                  f'run-id={os.environ.get("GITHUB_RUN_ID", "")}\n'
+                  f'run-attempt={os.environ.get("GITHUB_RUN_ATTEMPT", "")}\n'
+                  f'workflow-repository={os.environ.get("GITHUB_REPOSITORY", "")}\n'
+                  f'workflow-ref={os.environ.get("GITHUB_WORKFLOW_REF", "")}\n'
+                  f'workflow-sha={os.environ.get("GITHUB_WORKFLOW_SHA", "")}\n'
+                  f'dispatch-sha={os.environ.get("GITHUB_SHA", "")}\n'
+                  f'source-repository={os.environ.get("SOURCE_REPOSITORY", "")}\n'
+                  f'source-sha={os.environ.get("SOURCE_REF", "")}\n'
+                  f'device-repository={os.environ.get("DEVICE_REPOSITORY", "")}\n'
+                  f'device-sha={os.environ.get("DEVICE_REF", "")}\n'
+                  f'defconfig={os.environ.get("DEFCONFIG", "")}\n'
+                  f'os-profile={board_info["os_profile"]}\n'
+                  f'patch-series={",".join(kernel_info["patch_series"])}\n'
                   f'magic=0x{magic:08x}\n'
                   f'cputype=0x{cputype:08x}\n'
                   f'cpusubtype=0x{cpusubtype & 0xffffffff:08x}\n'
                   f'filetype={filetype}\n'
-                  f'fileset-entry={entry}\n'
+                  f'fileset-entry=com.apple.kernel\n'
+                  f'fileset-entry-fileoff=0x{entry:x}\n'
                   f'fileset-entry-arm64e=yes\n'
                   f'fileset-entry-split-info=yes\n'
+                  f'root-unixthread-count={len(root_unixthreads)}\n'
+                  f'root-entry-pc=0x{root_pc:x}\n'
+                  f'kernel-unixthread-count={len(nested_unixthreads)}\n'
+                  f'kernel-entry-pc=0x{kernel_pc:x}\n'
+                  f'kernel-entry-address48=0x{kernel_pc & address_mask:012x}\n'
+                  f'kernel-entry-segment={kernel_text["name"]}\n'
+                  f'split-info-fileoff=0x{split_offset:x}\n'
+                  f'split-info-bytes={split_size}\n'
+                  f'split-info-version=2\n'
                   f'sha256={digest}\n')
           print(text, end='')
           report.parent.mkdir(parents=True, exist_ok=True)
           report.write_text(text)
           PY
+          test -s "$WORK/logs/kernel-verification.log"
 
       - name: Build userdata
         id: userdata
@@ -427,7 +642,7 @@ jobs:
           import os, re, shutil
           from pathlib import Path
           source = Path(os.environ['WORK']) / 'logs'
-          reference = Path(os.environ['WORK']) / 'build/xnu/fileset-reference'
+          reference = Path(os.environ['WORK']) / 'tree/build/xnu/fileset-reference'
           target = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
           shutil.rmtree(target, ignore_errors=True)
           target.mkdir(parents=True)
@@ -456,7 +671,7 @@ jobs:
         with:
           name: unixnu-${{ steps.check.outputs.board }}-logs-${{ github.run_attempt }}
           path: ${{ runner.temp }}/public-logs/*.log
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
 
       - name: Summary
