@@ -79,7 +79,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: 8eff74632aa8f83f48d4fba48c36139bf0046188
+      SOURCE_REF: 22426fb46214796ec6613dc61428e1f2c226469d
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 79f8b39001ef59c34ca099aef5889f9f1f959138
       DATA_SEED_REPOSITORY: Echo76945/UniXNU
@@ -88,7 +88,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU
-          ref: 8eff74632aa8f83f48d4fba48c36139bf0046188
+          ref: 22426fb46214796ec6613dc61428e1f2c226469d
           persist-credentials: false
 
       - name: Check out the pinned device repository
@@ -317,13 +317,17 @@ jobs:
           import os, re, shutil
           from pathlib import Path
           source = Path(os.environ['WORK']) / 'logs'
+          reference = Path(os.environ['WORK']) / 'build/xnu/fileset-reference'
           target = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
           shutil.rmtree(target, ignore_errors=True)
           target.mkdir(parents=True)
           secrets = [os.environ.get('UNIXNU_UNIQUE_CHIP_ID', '')]
           secrets = [value for value in secrets if value]
+          paths = [(path, path.name) for path in sorted(source.glob('*.log')) if source.is_dir()]
+          paths += [(path, f'fileset-reference-{path.parent.name}-{path.name}')
+                    for path in sorted(reference.glob('*/*-build.log'))]
           count = 0
-          for path in sorted(source.glob('*.log')) if source.is_dir() else []:
+          for path, name in paths:
               data = path.read_bytes()
               if b'\0' in data:
                   continue
@@ -331,7 +335,7 @@ jobs:
               for value in secrets:
                   text = text.replace(value, '***')
               text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-Signature)=[^\s"\']*', '***', text, flags=re.I)
-              (target / path.name).write_text(text)
+              (target / name).write_text(text)
               count += 1
           print(f'{count} text logs staged')
           PY
