@@ -216,6 +216,22 @@ roots = [
   "com.apple.iokit.IOHIDEventDriver",
 ]
 
+# The shared 24A446 policy requires the real Legacy display and HID adapter
+# branches. The reproducible M1 archive set intentionally omits their common
+# producer, so defer exactly those checks until that archive is selected.
+# The driver rejects each deferral when its guard archive is present.
+[[kernel.prelink.deferred_original_branches]]
+symbol = "__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass"
+reason = "The reproducible M1 archive set does not contain the display adapter that emits this original branch."
+restore_when = "build-native-legacy-display.py is selected in kernel.archives and emits this original branch."
+archive_not_selected = "build-native-legacy-display.py"
+
+[[kernel.prelink.deferred_original_branches]]
+symbol = "__ZN11IOHIDDevice10handleOpenEP9IOServicejPv"
+reason = "The reproducible M1 archive set does not contain the HID adapter that emits this original branch."
+restore_when = "build-native-legacy-display.py is selected in kernel.archives and emits this original branch through its HID archive."
+archive_not_selected = "build-native-legacy-display.py"
+
 [firmware]
 config = "muyu"              # Resources/Configs/braveark.toml in the Mu-Silicium checkout (--uefi, branch braveark)
 dsc = "Platforms/Xiaomi/muyuPkg/muyu.dsc"
