@@ -81,7 +81,7 @@ jobs:
       SOURCE_REPOSITORY: Echo76945/UniXNU
       SOURCE_REF: 58de84fafb5b3f621f504c37092c796e207f2a2a
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
-      DEVICE_REF: 79f8b39001ef59c34ca099aef5889f9f1f959138
+      DEVICE_REF: 03256873a46361f49eea60da3a888db34fd907e0
       DATA_SEED_REPOSITORY: Echo76945/UniXNU
     steps:
       - name: Check out the pinned UniXNU source
@@ -95,7 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU-muyu
-          ref: 79f8b39001ef59c34ca099aef5889f9f1f959138
+          ref: 03256873a46361f49eea60da3a888db34fd907e0
           path: device
           token: ${{ secrets.UNIXNU_DEVICE_TOKEN || github.token }}
           persist-credentials: false
@@ -140,7 +140,10 @@ jobs:
           from unixnu.config import Context
           ctx = Context(parser().parse_args(['defconfig', os.environ['DEFCONFIG']]))
           cmd_defconfig(ctx)
+          config = ctx.need_config()
           board = ctx.board
+          if config.get('XNU_KERNEL_CHAINED_FIXUPS') is not True:
+              sys.exit('::error::fileset kernel builds require CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y')
           name = board.get('board', {}).get('name')
           if not name:
               sys.exit('::error::board.toml needs [board] name')
@@ -304,13 +307,78 @@ jobs:
               raise SystemExit(f'missing prelinked kernel: {kernel}')
           with kernel.open('rb') as stream:
               header = stream.read(32)
-          magic, cputype, cpusubtype, filetype = struct.unpack('<IiiI', header[:16])
+              magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds = \
+                  struct.unpack('<IiiIII', header[:24])
+              commands = stream.read(sizeofcmds)
+          if len(commands) != sizeofcmds:
+              raise SystemExit(f'truncated Mach-O load commands: {len(commands)} != {sizeofcmds}')
           if magic != 0xfeedfacf:
               raise SystemExit(f'kernel.macho is not a thin 64-bit Mach-O: 0x{magic:08x}')
           if cputype != 0x0100000c:
               raise SystemExit(f'kernel.macho is not arm64: cputype=0x{cputype:08x}')
+          if cpusubtype & 0x00ffffff != 2:
+              raise SystemExit(f'kernel.macho is not arm64e: cpusubtype=0x{cpusubtype & 0xffffffff:08x}')
           if filetype != 12:
               raise SystemExit(f'kernel.macho is not a fileset prelink: filetype={filetype}')
+
+          def load_commands(blob, count, label):
+              result, at = [], 0
+              for _ in range(count):
+                  if at + 8 > len(blob):
+                      raise SystemExit(f'truncated {label} load-command header')
+                  command, size = struct.unpack_from('<II', blob, at)
+                  if size < 8 or at + size > len(blob):
+                      raise SystemExit(f'invalid {label} load-command size: {size}')
+                  result.append((command, size, at))
+                  at += size
+              if at != len(blob):
+                  raise SystemExit(f'unexpected trailing {label} load-command bytes: {len(blob) - at}')
+              return result
+
+          root_commands = load_commands(commands, ncmds, 'root')
+          kinds = [command for command, _, _ in root_commands]
+          if 0x80000035 not in kinds:
+              raise SystemExit('kernel.macho has no LC_FILESET_ENTRY')
+          if 0x80000034 not in kinds:
+              raise SystemExit('kernel.macho has no LC_DYLD_CHAINED_FIXUPS')
+
+          entries = {}
+          for command, size, at in root_commands:
+              if command != 0x80000035:
+                  continue
+              if size < 32:
+                  raise SystemExit('truncated LC_FILESET_ENTRY')
+              _, fileoff, name_at = struct.unpack_from('<QQI', commands, at + 8)
+              if name_at < 32 or at + name_at >= at + size:
+                  raise SystemExit('invalid LC_FILESET_ENTRY name')
+              end = commands.find(b'\0', at + name_at, at + size)
+              if end < 0:
+                  raise SystemExit('invalid LC_FILESET_ENTRY name')
+              entries[commands[at + name_at:end].decode()] = fileoff
+          if 'com.apple.kernel' not in entries:
+              raise SystemExit('kernel.macho has no com.apple.kernel entry')
+
+          entry = entries['com.apple.kernel']
+          with kernel.open('rb') as stream:
+              stream.seek(entry)
+              nested = stream.read(32)
+              if len(nested) != 32:
+                  raise SystemExit('truncated com.apple.kernel Mach-O header')
+              nested_magic, nested_cpu, nested_subtype, nested_type, nested_ncmds, nested_size = \
+                  struct.unpack('<IiiIII', nested[:24])
+              nested_commands = stream.read(nested_size)
+          if len(nested_commands) != nested_size:
+              raise SystemExit('truncated com.apple.kernel load commands')
+          if (nested_magic, nested_cpu, nested_type) != (0xfeedfacf, 0x0100000c, 2):
+              raise SystemExit(f'com.apple.kernel is not an arm64 MH_EXECUTE: '
+                               f'magic=0x{nested_magic:08x} cpu=0x{nested_cpu:08x} filetype={nested_type}')
+          if nested_subtype & 0x00ffffff != 2:
+              raise SystemExit(f'com.apple.kernel is not arm64e: '
+                               f'cpusubtype=0x{nested_subtype & 0xffffffff:08x}')
+          nested_commands = load_commands(nested_commands, nested_ncmds, 'com.apple.kernel')
+          if 0x1e not in [command for command, _, _ in nested_commands]:
+              raise SystemExit('com.apple.kernel has no LC_SEGMENT_SPLIT_INFO')
+
           digest = hashlib.sha256(kernel.read_bytes()).hexdigest()
           text = ('kernel.macho verification\n'
                   f'path={kernel}\n'
@@ -319,6 +387,9 @@ jobs:
                   f'cputype=0x{cputype:08x}\n'
                   f'cpusubtype=0x{cpusubtype & 0xffffffff:08x}\n'
                   f'filetype={filetype}\n'
+                  f'fileset-entry={entry}\n'
+                  f'fileset-entry-arm64e=yes\n'
+                  f'fileset-entry-split-info=yes\n'
                   f'sha256={digest}\n')
           print(text, end='')
           report.parent.mkdir(parents=True, exist_ok=True)
