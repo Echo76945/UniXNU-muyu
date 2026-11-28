@@ -255,16 +255,14 @@ jobs:
           EXPECTED_DATA_SEED_SHA256: ${{ inputs.data_seed_packed_sha256 }}
           PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE }}
           GITHUB_TOKEN: ${{ github.token }}
-          SOURCE_ACTIONS_TOKEN: ${{ secrets.SOURCE_ACTIONS_TOKEN }}
         run: |
           umask 077
-          actions_token="${SOURCE_ACTIONS_TOKEN:-$GITHUB_TOKEN}"
           api="https://api.github.com/repos/${DATA_SEED_REPOSITORY}/actions"
           artifact_name="muyu-data-seed-encrypted-${DATA_SEED_RUN_ID}"
           run_json="$RUNNER_TEMP/data-seed-run.json"
           artifacts_json="$RUNNER_TEMP/data-seed-artifacts.json"
           curl -fsSL --retry 3 --proto '=https' --tlsv1.2 \
-            -H "Authorization: Bearer $actions_token" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
             "$api/runs/$DATA_SEED_RUN_ID" -o "$run_json"
           jq -e \
@@ -275,7 +273,7 @@ jobs:
              .repository.full_name == $repo and .path == $path and .head_sha == $sha' \
             "$run_json" >/dev/null
           curl -fsSL --retry 3 --proto '=https' --tlsv1.2 \
-            -H "Authorization: Bearer $actions_token" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
             "$api/runs/$DATA_SEED_RUN_ID/artifacts?per_page=100" -o "$artifacts_json"
           artifact_id=$(jq -r --arg name "$artifact_name" \
@@ -290,7 +288,7 @@ jobs:
           seed_tar="$RUNNER_TEMP/muyu-data-seed.tar.gz"
           seed_dir="$RUNNER_TEMP/muyu-data-seed"
           curl -fsSL --retry 3 --proto '=https' --tlsv1.2 \
-            -H "Authorization: Bearer $actions_token" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
             "$api/artifacts/$artifact_id/zip" -o "$seed_zip"
           unzip -p "$seed_zip" muyu-data-seed.tar.gz.enc > "$seed_enc"
