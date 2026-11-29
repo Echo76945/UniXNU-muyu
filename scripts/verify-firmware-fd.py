@@ -77,9 +77,13 @@ def parse_fv(data, offset, label):
         if ext_header_size < 20 or ext_header_size > length - ext_header_offset:
             fail(f"{label}: invalid firmware volume extended header size")
         name_guid = str(uuid.UUID(bytes_le=bytes(data[ext_header_at:ext_header_at + 16])))
+        at = align(ext_header_at + ext_header_size, 8)
+    else:
+        at = align(offset + header_length, 8)
 
-    at = offset + header_length
     end = offset + length
+    if at > end:
+        fail(f"{label}: firmware files start beyond the firmware volume")
     files = []
     while at + 24 <= end and data[at:at + 24] != b"\xff" * 24:
         file_size = size24(data, at + 20)

@@ -15,6 +15,7 @@ on:
       - board.toml
       - patches/uefi/**
       - scripts/verify-firmware-fd.py
+      - scripts/test-verify-firmware-fd.py
 
 concurrency:
   group: build-muyu-uefi-fd
@@ -81,6 +82,9 @@ jobs:
             fail "DarwinBoot pin is not 5243c68"
           test -f device/patches/uefi/muyu-unixnu-integration.patch
           test -f device/scripts/verify-firmware-fd.py
+
+      - name: Test the firmware verifier
+        run: python3 device/scripts/test-verify-firmware-fd.py
 
       - name: Initialize the Mu-Silicium submodules
         run: |
