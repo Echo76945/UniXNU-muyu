@@ -439,33 +439,92 @@ jobs:
           test "$(stat -c '%s' "$fd")" = "$FD_SIZE"
           test "$(od -An -tx1 -j40 -N4 "$fd" | tr -d ' \n')" = "5f465648"
 
-      - name: Collect firmware artifacts and provenance
-        if: always()
+      - name: Collect verified firmware artifacts and provenance
+        id: collect
+        if: success()
         run: |
+          set -euo pipefail
+
+          require_file() {
+            test -f "$1" || {
+              echo "::error::missing required artifact input: $1" >&2
+              exit 1
+            }
+          }
+
           run_id="m4-firmware-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           artifact="$GITHUB_WORKSPACE/artifacts/$run_id"
+          artifact_fd="$artifact/SILICIUM_UEFI.fd"
+          artifact_report="$artifact/firmware-verification.json"
+          source_fd="$GITHUB_WORKSPACE/Mu-Silicium/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          source_report="$RUNNER_TEMP/firmware-verification.json"
+          require_file "$source_fd"
+          require_file "$source_report"
+          require_file "$RUNNER_TEMP/submodules.txt"
+          require_file "$RUNNER_TEMP/onecrypto-archive.sha256"
+          require_file "$RUNNER_TEMP/onecrypto-source.sha256"
+          require_file "$RUNNER_TEMP/onecrypto-staged.sha256"
+
           mkdir -p "$artifact/logs"
-          fd="$GITHUB_WORKSPACE/Mu-Silicium/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
-          if test -f "$fd"; then
-            cp "$fd" "$artifact/SILICIUM_UEFI.fd"
-            sha256sum "$artifact/SILICIUM_UEFI.fd" | tee "$artifact/SILICIUM_UEFI.fd.sha256"
+          install -D -m 0644 "$source_fd" "$artifact_fd"
+          install -D -m 0644 "$source_report" "$artifact_report"
+          install -D -m 0644 "$RUNNER_TEMP/submodules.txt" "$artifact/submodules.txt"
+          install -D -m 0644 \
+            "$RUNNER_TEMP/onecrypto-archive.sha256" \
+            "$artifact/onecrypto-archive.sha256"
+          install -D -m 0644 \
+            "$RUNNER_TEMP/onecrypto-source.sha256" \
+            "$artifact/onecrypto-source.sha256"
+          install -D -m 0644 \
+            "$RUNNER_TEMP/onecrypto-staged.sha256" \
+            "$artifact/onecrypto-staged.sha256"
+
+          expected_fd_sha="$(
+            python3 -c '
+          import json
+          import sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert report.get("valid") is True
+          assert report.get("hardware_tested") is False
+          assert report.get("m4_status") == "BLOCKED"
+          print(report["sha256"])
+          ' "$artifact_report"
+          )"
+          actual_fd_sha="$(sha256sum "$artifact_fd" | awk '{print $1}')"
+          if test "$actual_fd_sha" != "$expected_fd_sha"; then
+            echo "::error::verification report FD SHA-256 does not match the copied FD" >&2
+            echo "expected=$expected_fd_sha actual=$actual_fd_sha" >&2
+            exit 1
           fi
-          if test -f "$RUNNER_TEMP/firmware-verification.json"; then
-            cp "$RUNNER_TEMP/firmware-verification.json" "$artifact/firmware-verification.json"
-          fi
-          if test -f "$RUNNER_TEMP/submodules.txt"; then
-            cp "$RUNNER_TEMP/submodules.txt" "$artifact/submodules.txt"
-          fi
-          if test -f "$RUNNER_TEMP/onecrypto-archive.sha256"; then
-            cp "$RUNNER_TEMP/onecrypto-archive.sha256" "$artifact/onecrypto-archive.sha256"
-          fi
-          if test -f "$RUNNER_TEMP/onecrypto-source.sha256"; then
-            cp "$RUNNER_TEMP/onecrypto-source.sha256" "$artifact/onecrypto-source.sha256"
-          fi
-          if test -f "$RUNNER_TEMP/onecrypto-staged.sha256"; then
-            cp "$RUNNER_TEMP/onecrypto-staged.sha256" "$artifact/onecrypto-staged.sha256"
-          fi
-          find unixnu/out -path '*/logs/*.log' -type f -print -exec cp {} "$artifact/logs/" \; || true
+          report_sha="$(sha256sum "$artifact_report" | awk '{print $1}')"
+
+          find unixnu/out -path '*/logs/*.log' -type f -print0 \
+            > "$RUNNER_TEMP/firmware-logs.list"
+          while IFS= read -r -d '' log; do
+            relative="${log#unixnu/out/}"
+            install -D -m 0644 "$log" "$artifact/logs/$relative"
+          done < "$RUNNER_TEMP/firmware-logs.list"
+
+          git -C unixnu status --porcelain=v1 > "$artifact/unixnu-status.txt"
+          git -C unixnu diff --binary > "$artifact/unixnu.diff"
+          git -C unixnu submodule status --recursive > "$artifact/unixnu-submodules.txt"
+          git -C Mu-Silicium status --porcelain=v1 > "$artifact/mu-silicium-status.txt"
+          git -C Mu-Silicium diff --binary > "$artifact/mu-silicium.diff"
+          git -C device status --porcelain=v1 > "$artifact/device-status.txt"
+          git -C device diff --binary > "$artifact/device.diff"
+
+          {
+            echo "runner_os=${ImageOS:-unknown}"
+            echo "runner_image=${ImageVersion:-unknown}"
+            echo "kernel=$(uname -srm)"
+            source /etc/os-release
+            echo "os=${PRETTY_NAME:-unknown}"
+            echo "python=$(python3 --version 2>&1)"
+            echo "git=$(git --version)"
+            echo "clang=$("$CLANG_BIN/clang" --version | head -n 1)"
+            echo "lld_link=$("$CLANG_BIN/lld-link" --version | head -n 1)"
+          } > "$artifact/toolchain-versions.txt"
+
           {
             echo "workflow_repository=${GITHUB_REPOSITORY}"
             echo "workflow_sha=${GITHUB_SHA}"
@@ -473,11 +532,11 @@ jobs:
             echo "run_id=${GITHUB_RUN_ID}"
             echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
             echo "unixnu_repository=${UNIXNU_REPOSITORY}"
-            echo "unixnu_sha=$(git -C unixnu rev-parse HEAD)"
+            echo "unixnu_sha=$(git -C unixnu rev-parse --verify HEAD)"
             echo "mu_silicium_repository=${MU_SILICIUM_REPOSITORY}"
-            echo "mu_silicium_sha=$(git -C Mu-Silicium rev-parse HEAD)"
-            echo "mu_basecore_sha=$(git -C Mu-Silicium/Mu_Basecore rev-parse HEAD)"
-            echo "darwinboot_sha=$(git -C unixnu/drivers/DarwinBoot rev-parse HEAD)"
+            echo "mu_silicium_sha=$(git -C Mu-Silicium rev-parse --verify HEAD)"
+            echo "mu_basecore_sha=$(git -C Mu-Silicium/Mu_Basecore rev-parse --verify HEAD)"
+            echo "darwinboot_sha=$(git -C unixnu/drivers/DarwinBoot rev-parse --verify HEAD)"
             echo "soc_sha=${SOC_SHA}"
             echo "onecrypto_release=v1.2.0-OneCrypto"
             echo "onecrypto_url=${ONECRYPTO_URL}"
@@ -487,31 +546,41 @@ jobs:
             echo "onecrypto_loader_guid=4F25834D-11D0-4A8F-9860-72B303B9F242"
             echo "device_sha=${GITHUB_SHA}"
             echo "integration_patch_sha256=$(sha256sum device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
+            echo "unixnu_diff_sha256=$(sha256sum "$artifact/unixnu.diff" | awk '{print $1}')"
+            echo "mu_silicium_diff_sha256=$(sha256sum "$artifact/mu-silicium.diff" | awk '{print $1}')"
+            echo "device_diff_sha256=$(sha256sum "$artifact/device.diff" | awk '{print $1}')"
             echo "fd_expected_base=0xa7100000"
             echo "fd_expected_size=0x300000"
+            echo "fd_sha256=$actual_fd_sha"
+            echo "verification_report_sha256=$report_sha"
+            echo "firmware_verification=offline_pass"
             echo "m4_status=BLOCKED"
             echo "hardware_tested=false"
           } > "$artifact/provenance.txt"
+
           (
             cd "$artifact"
+            sha256sum SILICIUM_UEFI.fd > SILICIUM_UEFI.fd.sha256
             find . -type f ! -name SHA256SUMS.txt -print0 |
               sort -z |
               xargs -0 sha256sum > SHA256SUMS.txt
           )
           find "$artifact" -type f -maxdepth 2 -printf '%P %s bytes\n' | sort
 
-      - name: Upload the FD and verification
-        if: always()
+      - name: Upload the verified firmware artifact
+        id: upload
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: muyu-uefi-fd-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Summarize the firmware result
         if: always()
         run: |
+          set -euo pipefail
           {
             echo "## muyu UEFI firmware"
             echo
@@ -522,9 +591,17 @@ jobs:
             echo "- OneCrypto: \`v1.2.0-OneCrypto\`"
             echo "- Firmware build: \`${{ steps.firmware.outcome }}\`"
             echo "- FD verification: \`${{ steps.verify.outcome }}\`"
+            echo "- Artifact collection: \`${{ steps.collect.outcome }}\`"
+            echo "- Artifact upload: \`${{ steps.upload.outcome }}\`"
+            if test -n "${{ steps.upload.outputs.artifact-digest }}"; then
+              echo "- Artifact digest: \`${{ steps.upload.outputs.artifact-digest }}\`"
+            fi
+            if test -n "${{ steps.upload.outputs.artifact-url }}"; then
+              echo "- Artifact URL: ${{ steps.upload.outputs.artifact-url }}"
+            fi
             echo
             if test -f "$RUNNER_TEMP/firmware-verification.json"; then
-              python3 - "$RUNNER_TEMP/firmware-verification.json" <<'PY'
+              python3 -c '
           import json
           import sys
           report = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -533,7 +610,8 @@ jobs:
           print(f"- FVMAIN expanded bytes: `{report['compressed_fvmain']['expanded_bytes']}`")
           for name, item in report["required_modules"].items():
               print(f"- {name}: `{item['guid']}` present={item['present']}")
-          PY
+          ' "$RUNNER_TEMP/firmware-verification.json" ||
+                echo "- Verification report: unavailable"
             fi
             echo
             echo "M4 remains **BLOCKED** until the physical device enters UEFI and produces attributable evidence."
