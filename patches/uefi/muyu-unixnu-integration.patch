@@ -135,7 +135,7 @@ diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecuri
 new file mode 100644
 --- /dev/null
 +++ b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecurityCompat.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,141 @@
 +/** @file
 +  Runtime-safe cryptographic capability adapters for DXE runtime drivers.
 +
@@ -146,6 +146,7 @@ new file mode 100644
 +#include "InternalCryptLib.h"
 +
 +#include <openssl/evp.h>
++#include <openssl/objects.h>
 +#include <openssl/pkcs7.h>
 +#include <openssl/x509.h>
 +
