@@ -20,15 +20,15 @@ diff --git a/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc b/Platforms/Xiaomi/muy
    INF Binaries/muyu/QcomPkg/Drivers/GLinkDxe/GLinkDxe.inf
  
    INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
-+  INF muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf
-+  INF muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf
++  INF $(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf
++  INF $(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf
    INF MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf
    INF EmbeddedPkg/EmbeddedMonotonicCounter/EmbeddedMonotonicCounter.inf
    INF EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.dsc
 --- a/Platforms/Xiaomi/muyuPkg/muyu.dsc
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.dsc
-@@ -75,12 +75,31 @@
+@@ -75,12 +75,40 @@
    MemoryMapLib|muyuPkg/Library/MemoryMapLib/MemoryMapLib.inf
  
    #
@@ -58,8 +58,18 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.d
 +  DarwinBootPkg/Driver/DarwinBoot.inf
 +
 +  # OneCrypto AARCH64 dual-copy provider for the secure-boot verifier.
-+  muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf
-+  muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf
++  $(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf
++  $(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf
++
++  # The platform override disables the generic entry and links the verifier
++  # against the OneCrypto protocol while runtime drivers stay static.
++  MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {
++    <LibraryClasses>
++!if $(ENABLE_SECUREBOOT) == 1
++      NULL|SecurityPkg/Library/DxeImageVerificationLib/DxeImageVerificationLib.inf
++      BaseCryptLib|CryptoPkg/Library/BaseCryptLibOnOneCrypto/DxeCryptLib.inf
++!endif
++  }
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.fdf
 --- a/Platforms/Xiaomi/muyuPkg/muyu.fdf
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.fdf
@@ -68,8 +78,8 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.f
    #INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
    #INF RuleOverride = ACPITABLE muyu/AcpiTables.inf
 +  # OneCrypto provider and protocol loader
-+  INF muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf
-+  INF muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf
++  INF $(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf
++  INF $(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf
 +
 +  # UniXNU boot menu and firmware boot-option registrar
 +  INF UniXNUPkg/Application/UniXNU/UniXNU.inf
@@ -78,19 +88,6 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.f
  
    # IORT DT
    INF QcomPkg/Drivers/IortDtDxe/IortDtDxe.inf
-diff --git a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
---- a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
-+++ b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
-@@ -424,8 +424,9 @@
-   MdeModulePkg/Universal/DevicePathDxe/DevicePathDxe.inf
-   MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {
-     <LibraryClasses>
- !if $(ENABLE_SECUREBOOT) == 1
-       NULL|SecurityPkg/Library/DxeImageVerificationLib/DxeImageVerificationLib.inf
-+      BaseCryptLib|CryptoPkg/Library/BaseCryptLibOnOneCrypto/DxeCryptLib.inf
- !endif
-   }
-   MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptOpCapability.c b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptOpCapability.c
 new file mode 100644
 --- /dev/null

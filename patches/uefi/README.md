@@ -3,10 +3,14 @@
 `muyu-unixnu-integration.patch` applies to the exact Mu-Silicium commit
 `30cadfb43a8c2a234117a5503ca5b5c0058116c1`. It adds the UniXNU application,
 boot-option registrar, FDT RAM disk driver and DarwinBoot loader to the muyu
-DSC/FDF and places the drivers before DiskIo/FAT. It also installs the pinned
-`v1.2.0-OneCrypto` AARCH64 provider for `SecurityStubDxe`, and adds a null
+DSC/FDF and places the drivers before DiskIo/FAT. It also adds the pinned
+`v1.2.0-OneCrypto` `DEBUG/AARCH64` dual-copy provider through
+`ONE_CRYPTO_PATH`, maps `SecurityStubDxe` to `DxeCryptLib`, and adds a null
 capability-query shim to `RuntimeCryptLib`. DXE runtime drivers remain
 statically linked to `RuntimeCryptLib`; no runtime verification API is spoofed.
+The pinned `RuntimeCryptLib.inf` blob uses CRLF, so the workflow applies the
+patch with whitespace-tolerant context matching and then verifies every
+security-relevant entry and source file explicitly.
 
 Verify and apply it with:
 

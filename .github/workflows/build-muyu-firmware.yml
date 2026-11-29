@@ -107,7 +107,7 @@ jobs:
 
           extract="$RUNNER_TEMP/onecrypto-v1.2.0"
           mkdir -p "$extract"
-          unzip -q "$archive" -d "$extract"
+          python3 -m zipfile -e "$archive" "$extract"
           source="$extract/DEBUG/AARCH64"
           for file in \
             OneCryptoBin/OneCryptoBinDxe.efi \
@@ -122,17 +122,18 @@ jobs:
             }
           done
 
-          destination="$GITHUB_WORKSPACE/Mu-Silicium/Platforms/Xiaomi/muyuPkg"
-          mkdir -p "$destination/OneCryptoBin" "$destination/OneCryptoLoaders"
-          cp "$source/OneCryptoBin/OneCryptoBinDxe."{efi,depex,inf} \
-            "$destination/OneCryptoBin/"
-          cp "$source/OneCryptoLoaders/OneCryptoLoaderDxe."{efi,depex,inf} \
-            "$destination/OneCryptoLoaders/"
+          grep -qi 'FILE_GUID.*A7D8A8E6-2B1C-4D5F-9E3A-1C8F6B2D4E5A' \
+            "$source/OneCryptoBin/OneCryptoBinDxe.inf"
+          grep -qi 'FILE_GUID.*4F25834D-11D0-4A8F-9860-72B303B9F242' \
+            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.inf"
+          echo "ONE_CRYPTO_PATH=$source" >> "$GITHUB_ENV"
           sha256sum \
-            "$destination/OneCryptoBin/OneCryptoBinDxe.efi" \
-            "$destination/OneCryptoBin/OneCryptoBinDxe.depex" \
-            "$destination/OneCryptoLoaders/OneCryptoLoaderDxe.efi" \
-            "$destination/OneCryptoLoaders/OneCryptoLoaderDxe.depex" \
+            "$source/OneCryptoBin/OneCryptoBinDxe.efi" \
+            "$source/OneCryptoBin/OneCryptoBinDxe.depex" \
+            "$source/OneCryptoBin/OneCryptoBinDxe.inf" \
+            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.efi" \
+            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.depex" \
+            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.inf" \
             | tee "$RUNNER_TEMP/onecrypto-installed.sha256"
           sha256sum "$archive" > "$RUNNER_TEMP/onecrypto-archive.sha256"
 
@@ -156,7 +157,6 @@ jobs:
             python3 \
             python3-pip \
             python3-venv \
-            unzip \
             uuid-dev
           python3 -m pip install --break-system-packages \
             -r Mu-Silicium/pip-requirements.txt
@@ -187,15 +187,18 @@ jobs:
         run: |
           patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-unixnu-integration.patch"
           git -C Mu-Silicium diff --quiet
-          test -z "$(git -C Mu-Silicium status --porcelain --untracked-files=no)"
-          git -C Mu-Silicium apply --unidiff-zero --check "$patch"
-          git -C Mu-Silicium apply --unidiff-zero "$patch"
+          test -z "$(git -C Mu-Silicium status --porcelain)"
+          # The pinned RuntimeCryptLib.inf uses CRLF in its committed blob.
+          # Match context without treating the checkout's line endings as a patch failure.
+          git -C Mu-Silicium apply --ignore-space-change --unidiff-zero --check "$patch"
+          git -C Mu-Silicium apply --ignore-space-change --unidiff-zero "$patch"
           git -C Mu-Silicium diff --stat
           grep -q 'UniXNURamDiskDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
           grep -q 'DarwinBoot.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
           grep -q 'UniXNUPkg/Application/UniXNU/UniXNU.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
           grep -q 'UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
           python3 - <<'PY'
+          import os
           from pathlib import Path
 
           dsc = Path("Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc")
@@ -222,8 +225,8 @@ jobs:
               "UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf",
               "UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf",
               "DarwinBootPkg/Driver/DarwinBoot.inf",
-              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
-              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "$(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf",
+              "$(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
           }
           missing_libraries = expected_libraries - entries["libraryclasses"]
           missing_components = expected_components - entries["components"]
@@ -234,15 +237,12 @@ jobs:
                   f"components={sorted(missing_components)}"
               )
 
-          silicium_dsc = Path(
-              "Mu-Silicium/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc"
-          )
-          lines = [line.strip() for line in silicium_dsc.read_text(encoding="utf-8").splitlines()]
+          lines = [line.strip() for line in dsc.read_text(encoding="utf-8").splitlines()]
           marker = "MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {"
           matches = [index for index, line in enumerate(lines) if line == marker]
           if len(matches) != 1:
               raise SystemExit(
-                  f"expected one SecurityStubDxe override in SiliciumPkg.dsc.inc, found {len(matches)}"
+                  f"expected one SecurityStubDxe override in muyu.dsc, found {len(matches)}"
               )
           start = matches[0]
           depth = 0
@@ -266,6 +266,9 @@ jobs:
                   f"{sorted(missing_security_stub_libraries)}"
               )
 
+          silicium_dsc = Path(
+              "Mu-Silicium/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc"
+          )
           section = None
           runtime_entries = set()
           for raw_line in silicium_dsc.read_text(encoding="utf-8").splitlines():
@@ -301,8 +304,8 @@ jobs:
               if line.strip().startswith("INF ")
           ]
           ordered_apriori = [
-              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
-              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "$(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf",
+              "$(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
               "MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf",
           ]
           indexes = []
@@ -321,14 +324,14 @@ jobs:
               if f"INF {entry}" not in fdf_text:
                   raise SystemExit(f"FDF entry is missing: {entry}")
 
-          platform = Path("Mu-Silicium/Platforms/Xiaomi")
+          platform = Path(os.environ["ONE_CRYPTO_PATH"])
           installed_files = {
-              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.efi",
-              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.depex",
-              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
-              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.efi",
-              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.depex",
-              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "OneCryptoBin/OneCryptoBinDxe.efi",
+              "OneCryptoBin/OneCryptoBinDxe.depex",
+              "OneCryptoBin/OneCryptoBinDxe.inf",
+              "OneCryptoLoaders/OneCryptoLoaderDxe.efi",
+              "OneCryptoLoaders/OneCryptoLoaderDxe.depex",
+              "OneCryptoLoaders/OneCryptoLoaderDxe.inf",
           }
           missing_files = [
               entry for entry in installed_files if not (platform / entry).is_file()
@@ -404,7 +407,11 @@ jobs:
             echo "darwinboot_sha=$(git -C unixnu/drivers/DarwinBoot rev-parse HEAD)"
             echo "soc_sha=${SOC_SHA}"
             echo "onecrypto_release=v1.2.0-OneCrypto"
+            echo "onecrypto_url=${ONECRYPTO_URL}"
             echo "onecrypto_archive_sha256=${ONECRYPTO_SHA256}"
+            echo "onecrypto_flavor=DEBUG/AARCH64"
+            echo "onecrypto_bin_guid=A7D8A8E6-2B1C-4D5F-9E3A-1C8F6B2D4E5A"
+            echo "onecrypto_loader_guid=4F25834D-11D0-4A8F-9860-72B303B9F242"
             echo "device_sha=${GITHUB_SHA}"
             echo "integration_patch_sha256=$(sha256sum device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
             echo "fd_expected_base=0xa7100000"

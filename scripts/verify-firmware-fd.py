@@ -19,6 +19,8 @@ REQUIRED_MODULES = {
     "UniXNUDxe": uuid.UUID("29b950cf-586d-49ea-9d71-f88645ccdaf6"),
     "UniXNURamDiskDxe": uuid.UUID("75ca63ad-fbae-4a06-92a0-f937c671251d"),
     "DarwinBoot": uuid.UUID("1b64af87-8415-4b57-9b16-680d70913b9f"),
+    "OneCryptoBinDxe": uuid.UUID("a7d8a8e6-2b1c-4d5f-9e3a-1c8f6b2d4e5a"),
+    "OneCryptoLoaderDxe": uuid.UUID("4f25834d-11d0-4a8f-9860-72b303b9f242"),
 }
 
 
