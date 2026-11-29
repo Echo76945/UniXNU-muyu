@@ -131,13 +131,142 @@ new file mode 100644
 +
 +  return EFI_NOT_FOUND;
 +}
+diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecurityCompat.c b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecurityCompat.c
+new file mode 100644
+--- /dev/null
++++ b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecurityCompat.c
+@@ -0,0 +1,123 @@
++/** @file
++  Runtime-safe cryptographic capability adapters for DXE runtime drivers.
++
++  Copyright (C) Microsoft Corporation
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include "InternalCryptLib.h"
++
++#include <openssl/pkcs7.h>
++
++/**
++  Determine whether a DER-encoded X.509 certificate contains a usable RSA
++  public key.
++
++  RuntimeCryptLib includes the same CryptX509.c implementation used by the
++  normal static crypto library. The returned RSA context is only used for
++  parsing and is released immediately.
++
++  @param[in]  Cert      Pointer to the DER-encoded X.509 certificate.
++  @param[in]  CertSize  Size of Cert in bytes.
++
++  @retval TRUE   The certificate contains a supported RSA public key.
++  @retval FALSE  The input is invalid or the public key is not RSA.
++**/
++BOOLEAN
++EFIAPI
++X509IsPublicKeySupported (
++  IN CONST UINT8  *Cert,
++  IN UINTN        CertSize
++  )
++{
++  VOID  *RsaContext;
++
++  if ((Cert == NULL) || (CertSize == 0)) {
++    return FALSE;
++  }
++
++  RsaContext = NULL;
++  if (!RsaGetPublicKeyFromX509 (Cert, CertSize, &RsaContext) || (RsaContext == NULL)) {
++    return FALSE;
++  }
++
++  RsaFree (RsaContext);
++  return TRUE;
++}
++
++/**
++  Count the SignerInfo entries in a PKCS#7 SignedData object.
++
++  AuthVariableLib requires exactly one signer before it verifies a time-based
++  authenticated variable. RuntimeCryptLib already provides WrapPkcs7Data()
++  and the PKCS#7 parser, so this adapter does not replace verification with a
++  capability stub.
++
++  @param[in]  P7Data    PKCS#7/CMS message, wrapped or raw SignedData.
++  @param[in]  P7Length  Length of P7Data in bytes.
++
++  @retval >0  Number of SignerInfo entries.
++  @retval 0   Error or no SignerInfo found.
++**/
++UINTN
++EFIAPI
++CmsGetSignerInfoNum (
++  IN CONST UINT8  *P7Data,
++  IN UINTN        P7Length
++  )
++{
++  PKCS7                         *Pkcs7;
++  STACK_OF (PKCS7_SIGNER_INFO)  *SignerInfos;
++  UINT8                         *SignedData;
++  CONST UINT8                   *Temp;
++  UINTN                         SignedDataSize;
++  BOOLEAN                       Wrapped;
++  UINTN                         SignerInfoNum;
++  INT32                         SignerCount;
++
++  if ((P7Data == NULL) || (P7Length < 19) || (P7Length > (UINTN)(INT_MAX - 19))) {
++    return 0;
++  }
++
++  Pkcs7         = NULL;
++  SignerInfos   = NULL;
++  SignedData    = NULL;
++  SignerInfoNum = 0;
++
++  if (!WrapPkcs7Data (P7Data, P7Length, &Wrapped, &SignedData, &SignedDataSize)) {
++    return 0;
++  }
++
++  if (SignedDataSize > INT_MAX) {
++    goto Exit;
++  }
++
++  Temp  = SignedData;
++  Pkcs7 = d2i_PKCS7 (NULL, (CONST unsigned char **)&Temp, (int)SignedDataSize);
++  if (Pkcs7 == NULL) {
++    goto Exit;
++  }
++
++  if (!PKCS7_type_is_signed (Pkcs7)) {
++    goto Exit;
++  }
++
++  SignerInfos = PKCS7_get_signer_info (Pkcs7);
++  if (SignerInfos != NULL) {
++    SignerCount = sk_PKCS7_SIGNER_INFO_num (SignerInfos);
++    if (SignerCount > 0) {
++      SignerInfoNum = (UINTN)SignerCount;
++    }
++  }
++
++Exit:
++  if (Pkcs7 != NULL) {
++    PKCS7_free (Pkcs7);
++  }
++
++  if (!Wrapped) {
++    free (SignedData);
++  }
++
++  return SignerInfoNum;
++}
 diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf
 --- a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf
 +++ b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf
-@@ -37,5 +37,6 @@
+@@ -37,5 +37,7 @@
  [Sources]
    InternalCryptLib.h
 +  RuntimeCryptOpCapability.c
++  RuntimeCryptSecurityCompat.c
    Hash/CryptMd5.c
    Hash/CryptSha1.c
    Hash/CryptSha256.c

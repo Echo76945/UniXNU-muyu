@@ -6,9 +6,18 @@ boot-option registrar, FDT RAM disk driver and DarwinBoot loader to the muyu
 DSC/FDF and places the drivers before DiskIo/FAT. It also adds the pinned
 `v1.2.0-OneCrypto` `DEBUG/AARCH64` dual-copy provider from the workspace-relative
 staging directories `muyuPkg/OneCryptoBin` and `muyuPkg/OneCryptoLoaders`.
-It maps `SecurityStubDxe` to `DxeCryptLib` and adds a null capability-query shim
-to `RuntimeCryptLib`. DXE runtime drivers remain statically linked to
-`RuntimeCryptLib`; no runtime verification API is spoofed.
+It maps `SecurityStubDxe` to `DxeCryptLib`. DXE runtime drivers remain
+statically linked to `RuntimeCryptLib`, which gains two real compatibility
+paths:
+
+- `X509IsPublicKeySupported()` delegates to the existing
+  `RsaGetPublicKeyFromX509()` parser and releases the parsed RSA context.
+- `CmsGetSignerInfoNum()` uses the existing `WrapPkcs7Data()` and PKCS#7 parser
+  to count the actual `SignerInfo` entries.
+
+The optional `GetCryptoOpCapability()` ECIT query remains a null reporting shim;
+runtime variable verification does not use it, and no runtime verification API
+is replaced by an empty success or spoofed result.
 
 The downloaded package must be copied into the Mu-Silicium workspace after the
 patch is applied. EDK2 must not see `ONE_CRYPTO_PATH`: that variable is only a
@@ -42,5 +51,6 @@ done
 
 The workflow `.github/workflows/build-muyu-firmware.yml` performs this against
 the pinned source, downloads and verifies `OneCrypto-Accelerated.zip`, stages
-the six required files inside `muyuPkg`, builds the FD and runs
+the six required files inside `muyuPkg`, verifies the runtime compatibility
+calls are present in the built source, builds the FD and runs
 `scripts/verify-firmware-fd.py`.

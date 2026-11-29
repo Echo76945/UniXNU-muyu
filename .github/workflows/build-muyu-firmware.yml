@@ -323,6 +323,30 @@ jobs:
           runtime_inf_text = runtime_inf.read_text(encoding="utf-8")
           if "RuntimeCryptOpCapability.c" not in runtime_inf_text:
               raise SystemExit("RuntimeCryptLib does not build RuntimeCryptOpCapability.c")
+          runtime_compat = runtime_inf.with_name("RuntimeCryptSecurityCompat.c")
+          if not runtime_compat.is_file():
+              raise SystemExit("RuntimeCryptSecurityCompat.c is missing")
+          if "RuntimeCryptSecurityCompat.c" not in runtime_inf_text:
+              raise SystemExit(
+                  "RuntimeCryptLib does not build RuntimeCryptSecurityCompat.c"
+              )
+          runtime_compat_text = runtime_compat.read_text(encoding="utf-8")
+          required_runtime_symbols = {
+              "RsaGetPublicKeyFromX509",
+              "RsaFree",
+              "WrapPkcs7Data",
+              "PKCS7_get_signer_info",
+          }
+          missing_runtime_symbols = {
+              symbol
+              for symbol in required_runtime_symbols
+              if symbol not in runtime_compat_text
+          }
+          if missing_runtime_symbols:
+              raise SystemExit(
+                  "RuntimeCryptSecurityCompat.c is missing required calls: "
+                  f"{sorted(missing_runtime_symbols)}"
+              )
 
           apriori = Path("Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc")
           apriori_entries = [
