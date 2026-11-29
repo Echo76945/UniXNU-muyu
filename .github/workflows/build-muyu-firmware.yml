@@ -153,6 +153,8 @@ jobs:
           grep -q 'DarwinBoot.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
           grep -q 'UniXNUPkg/Application/UniXNU/UniXNU.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
           grep -q 'UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
+          grep -q 'CryptoIndicatorRegistrationLib|SecurityPkg/Library/CryptoIndicatorRegistrationLib/CryptoIndicatorRegistrationLibNull.inf' \
+            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
 
       - name: Configure muyu
         working-directory: unixnu

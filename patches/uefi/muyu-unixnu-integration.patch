@@ -9,10 +9,12 @@ diff --git a/Platforms/Xiaomi/muyuPkg/Include/DXE.inc b/Platforms/Xiaomi/muyuPkg
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.dsc
 --- a/Platforms/Xiaomi/muyuPkg/muyu.dsc
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.dsc
-@@ -80,0 +81,6 @@
+@@ -80,0 +81,8 @@
 +  #
 +  # UniXNU / FDT handoff libraries
 +  #
++  # Mu_Basecore AuthVariableLib requires a runtime-safe implementation.
++  CryptoIndicatorRegistrationLib|SecurityPkg/Library/CryptoIndicatorRegistrationLib/CryptoIndicatorRegistrationLibNull.inf
 +  FdtLib|MdePkg/Library/BaseFdtLib/BaseFdtLib.inf
 +  HobLib|MdePkg/Library/DxeHobLib/DxeHobLib.inf
 +  UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf
