@@ -331,9 +331,12 @@ jobs:
                   "RuntimeCryptLib does not build RuntimeCryptSecurityCompat.c"
               )
           runtime_compat_text = runtime_compat.read_text(encoding="utf-8")
+          if "ASSERT (FALSE)" in runtime_compat_text:
+              raise SystemExit("RuntimeCryptSecurityCompat.c contains a stub")
           required_runtime_symbols = {
-              "RsaGetPublicKeyFromX509",
-              "RsaFree",
+              "X509_get_pubkey",
+              "EVP_DigestVerifyInit",
+              "EVP_PKEY_public_check",
               "WrapPkcs7Data",
               "PKCS7_get_signer_info",
           }

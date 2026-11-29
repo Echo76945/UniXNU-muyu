@@ -135,7 +135,7 @@ diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecuri
 new file mode 100644
 --- /dev/null
 +++ b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptSecurityCompat.c
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,140 @@
 +/** @file
 +  Runtime-safe cryptographic capability adapters for DXE runtime drivers.
 +
@@ -145,21 +145,23 @@ new file mode 100644
 +
 +#include "InternalCryptLib.h"
 +
++#include <openssl/evp.h>
 +#include <openssl/pkcs7.h>
++#include <openssl/x509.h>
 +
 +/**
-+  Determine whether a DER-encoded X.509 certificate contains a usable RSA
-+  public key.
++  Determine whether a DER-encoded X.509 certificate contains a public key
++  usable for signature verification.
 +
-+  RuntimeCryptLib includes the same CryptX509.c implementation used by the
-+  normal static crypto library. The returned RSA context is only used for
-+  parsing and is released immediately.
++  This is a key capability query, not certificate-chain or signature
++  validation. It uses OpenSSL's public-key parser and check path so malformed
++  keys are rejected before AuthVariableLib attempts PKCS#7 verification.
 +
 +  @param[in]  Cert      Pointer to the DER-encoded X.509 certificate.
 +  @param[in]  CertSize  Size of Cert in bytes.
 +
-+  @retval TRUE   The certificate contains a supported RSA public key.
-+  @retval FALSE  The input is invalid or the public key is not RSA.
++  @retval TRUE   The certificate contains a supported public key.
++  @retval FALSE  The input is invalid or the public key is unsupported.
 +**/
 +BOOLEAN
 +EFIAPI
@@ -168,19 +170,34 @@ new file mode 100644
 +  IN UINTN        CertSize
 +  )
 +{
-+  VOID  *RsaContext;
++  BOOLEAN       Supported;
++  EVP_PKEY      *PublicKey;
++  EVP_PKEY_CTX  *KeyContext;
++  EVP_MD_CTX    *VerifyContext;
++  X509          *X509Cert;
 +
 +  if ((Cert == NULL) || (CertSize == 0)) {
 +    return FALSE;
 +  }
 +
-+  RsaContext = NULL;
-+  if (!RsaGetPublicKeyFromX509 (Cert, CertSize, &RsaContext) || (RsaContext == NULL)) {
++  X509Cert = NULL;
++  if (!X509ConstructCertificate (Cert, CertSize, (UINT8 **)&X509Cert)) {
 +    return FALSE;
 +  }
 +
-+  RsaFree (RsaContext);
-+  return TRUE;
++  PublicKey     = X509_get_pubkey (X509Cert);
++  KeyContext    = NULL;
++  VerifyContext = EVP_MD_CTX_new ();
++  Supported     = (BOOLEAN)(
++                             (PublicKey != NULL) && (VerifyContext != NULL) &&
++                             (EVP_DigestVerifyInit (VerifyContext, &KeyContext, NULL, NULL, PublicKey) == 1) &&
++                             (EVP_PKEY_public_check (KeyContext) == 1)
++                             );
++
++  EVP_MD_CTX_free (VerifyContext);
++  EVP_PKEY_free (PublicKey);
++  X509_free (X509Cert);
++  return Supported;
 +}
 +
 +/**

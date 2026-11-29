@@ -10,8 +10,9 @@ It maps `SecurityStubDxe` to `DxeCryptLib`. DXE runtime drivers remain
 statically linked to `RuntimeCryptLib`, which gains two real compatibility
 paths:
 
-- `X509IsPublicKeySupported()` delegates to the existing
-  `RsaGetPublicKeyFromX509()` parser and releases the parsed RSA context.
+- `X509IsPublicKeySupported()` parses the X.509 key and runs OpenSSL's
+  `EVP_DigestVerifyInit()` plus `EVP_PKEY_public_check()` before reporting it
+  usable.
 - `CmsGetSignerInfoNum()` uses the existing `WrapPkcs7Data()` and PKCS#7 parser
   to count the actual `SignerInfo` entries.
 
