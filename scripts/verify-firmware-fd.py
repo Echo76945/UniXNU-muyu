@@ -66,6 +66,18 @@ def parse_fv(data, offset, label):
     if sum(words) & 0xFFFF:
         fail(f"{label}: firmware volume header checksum mismatch")
 
+    ext_header_offset = struct.unpack_from("<H", data, offset + 52)[0]
+    ext_header_size = 0
+    name_guid = None
+    if ext_header_offset:
+        if ext_header_offset < header_length or ext_header_offset + 20 > length:
+            fail(f"{label}: invalid firmware volume extended header offset")
+        ext_header_at = offset + ext_header_offset
+        ext_header_size = struct.unpack_from("<I", data, ext_header_at + 16)[0]
+        if ext_header_size < 20 or ext_header_size > length - ext_header_offset:
+            fail(f"{label}: invalid firmware volume extended header size")
+        name_guid = str(uuid.UUID(bytes_le=bytes(data[ext_header_at:ext_header_at + 16])))
+
     at = offset + header_length
     end = offset + length
     files = []
@@ -93,7 +105,9 @@ def parse_fv(data, offset, label):
         "offset": offset,
         "length": length,
         "header_length": header_length,
-        "name_guid": str(uuid.UUID(bytes_le=bytes(data[offset + 56:offset + 72]))),
+        "ext_header_offset": ext_header_offset,
+        "ext_header_size": ext_header_size,
+        "name_guid": name_guid,
         "files": files,
         "file_offsets": [item["offset"] + offset for item in files],
     }
@@ -141,7 +155,7 @@ def verify(path):
         fail(f"outer FV length is {outer['length']:#x}, expected {FD_SIZE:#x}")
     expanded = decompress_fvmain(data, outer)
     inner = parse_fv(expanded, 8, "FVMAIN")
-    if inner["name_guid"].lower() != str(FVMAIN_GUID):
+    if inner["name_guid"] is None or inner["name_guid"].lower() != str(FVMAIN_GUID):
         fail(f"FVMAIN name GUID is {inner['name_guid']}, expected {FVMAIN_GUID}")
 
     present = {item["guid"].lower() for item in inner["files"]}
