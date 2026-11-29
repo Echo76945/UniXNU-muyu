@@ -12,10 +12,23 @@ diff --git a/Platforms/Xiaomi/muyuPkg/Include/DXE.inc b/Platforms/Xiaomi/muyuPkg
    INF MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
    INF MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
    INF FatPkg/EnhancedFatDxe/Fat.inf
+diff --git a/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc b/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc
+--- a/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc
++++ b/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc
+@@ -66,7 +66,9 @@ APRIORI DXE {
+   INF Binaries/muyu/QcomPkg/Drivers/SPSSDxe/SPSSDxe.inf
+   INF Binaries/muyu/QcomPkg/Drivers/GLinkDxe/GLinkDxe.inf
+ 
+   INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
++  INF muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf
++  INF muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf
+   INF MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf
+   INF EmbeddedPkg/EmbeddedMonotonicCounter/EmbeddedMonotonicCounter.inf
+   INF EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.dsc
 --- a/Platforms/Xiaomi/muyuPkg/muyu.dsc
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.dsc
-@@ -75,12 +75,27 @@
+@@ -75,12 +75,31 @@
    MemoryMapLib|muyuPkg/Library/MemoryMapLib/MemoryMapLib.inf
  
    #
@@ -43,13 +56,21 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.d
 +  UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
 +  UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
 +  DarwinBootPkg/Driver/DarwinBoot.inf
++
++  # OneCrypto AARCH64 dual-copy provider for the secure-boot verifier.
++  muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf
++  muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.fdf
 --- a/Platforms/Xiaomi/muyuPkg/muyu.fdf
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.fdf
-@@ -96,6 +100,10 @@ READ_LOCK_STATUS   = TRUE
+@@ -96,6 +100,14 @@ READ_LOCK_STATUS   = TRUE
    #INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
    #INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
    #INF RuleOverride = ACPITABLE muyu/AcpiTables.inf
++  # OneCrypto provider and protocol loader
++  INF muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf
++  INF muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf
++
 +  # UniXNU boot menu and firmware boot-option registrar
 +  INF UniXNUPkg/Application/UniXNU/UniXNU.inf
 +  INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
@@ -57,3 +78,69 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.f
  
    # IORT DT
    INF QcomPkg/Drivers/IortDtDxe/IortDtDxe.inf
+diff --git a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
+--- a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
++++ b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
+@@ -424,8 +424,9 @@
+   MdeModulePkg/Universal/DevicePathDxe/DevicePathDxe.inf
+   MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {
+     <LibraryClasses>
+ !if $(ENABLE_SECUREBOOT) == 1
+       NULL|SecurityPkg/Library/DxeImageVerificationLib/DxeImageVerificationLib.inf
++      BaseCryptLib|CryptoPkg/Library/BaseCryptLibOnOneCrypto/DxeCryptLib.inf
+ !endif
+   }
+   MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
+diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptOpCapability.c b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptOpCapability.c
+new file mode 100644
+--- /dev/null
++++ b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptOpCapability.c
+@@ -0,0 +1,38 @@
++/** @file
++  Null crypto-operation capability reporting for the runtime crypto library.
++
++  Copyright (C) Microsoft Corporation
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Library/BaseCryptLib.h>
++
++/**
++  Reports that the runtime crypto instance implements no capability queries.
++
++  Outputs are cleared before input validation so callers never retain stale
++  capability data after a failed query. Runtime variable verification does
++  not use this optional ECIT reporting service.
++**/
++EFI_STATUS
++EFIAPI
++GetCryptoOpCapability (
++  IN  CONST EFI_GUID            *OpIdGuid,
++  OUT BASE_CRYPT_OP_CAPABILITY  **Capabilities,
++  OUT UINTN                     *CapabilityCount
++  )
++{
++  if (Capabilities != NULL) {
++    *Capabilities = NULL;
++  }
++
++  if (CapabilityCount != NULL) {
++    *CapabilityCount = 0;
++  }
++
++  if ((OpIdGuid == NULL) || (Capabilities == NULL) || (CapabilityCount == NULL)) {
++    return EFI_INVALID_PARAMETER;
++  }
++
++  return EFI_NOT_FOUND;
++}
+diff --git a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf
+--- a/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf
++++ b/Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf
+@@ -37,5 +37,6 @@
+ [Sources]
+   InternalCryptLib.h
++  RuntimeCryptOpCapability.c
+   Hash/CryptMd5.c
+   Hash/CryptSha1.c
+   Hash/CryptSha256.c

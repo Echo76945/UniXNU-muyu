@@ -34,6 +34,8 @@ env:
   MU_SILICIUM_SHA: 30cadfb43a8c2a234117a5503ca5b5c0058116c1
   MU_BASECORE_SHA: c96049e1353260dadb7477a5ab70dec868db6c65
   SOC_SHA: 7f857a825a3c1f0882a50eaa824249c714d9679d
+  ONECRYPTO_URL: https://github.com/microsoft/mu_crypto_release/releases/download/v1.2.0-OneCrypto/OneCrypto-Accelerated.zip
+  ONECRYPTO_SHA256: 7ef5c2a45711032904008700a89d3c33b93e7329b847199fe59dd71b1ba40d3b
   FD_SIZE: "3145728"
   FD_SHA256_EXPECTED_SIZE_ONLY: "true"
 
@@ -95,6 +97,45 @@ jobs:
           test "$(git -C Mu-Silicium/Mu_Basecore rev-parse HEAD)" = "$MU_BASECORE_SHA"
           git -C Mu-Silicium submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
 
+      - name: Install the pinned OneCrypto AARCH64 binaries
+        run: |
+          archive="$RUNNER_TEMP/OneCrypto-Accelerated-v1.2.0.zip"
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
+            --connect-timeout 20 --max-time 600 \
+            "$ONECRYPTO_URL" --output "$archive"
+          printf '%s  %s\n' "$ONECRYPTO_SHA256" "$archive" | sha256sum -c -
+
+          extract="$RUNNER_TEMP/onecrypto-v1.2.0"
+          mkdir -p "$extract"
+          unzip -q "$archive" -d "$extract"
+          source="$extract/DEBUG/AARCH64"
+          for file in \
+            OneCryptoBin/OneCryptoBinDxe.efi \
+            OneCryptoBin/OneCryptoBinDxe.depex \
+            OneCryptoBin/OneCryptoBinDxe.inf \
+            OneCryptoLoaders/OneCryptoLoaderDxe.efi \
+            OneCryptoLoaders/OneCryptoLoaderDxe.depex \
+            OneCryptoLoaders/OneCryptoLoaderDxe.inf; do
+            test -f "$source/$file" || {
+              echo "::error::OneCrypto package is missing $file"
+              exit 1
+            }
+          done
+
+          destination="$GITHUB_WORKSPACE/Mu-Silicium/Platforms/Xiaomi/muyuPkg"
+          mkdir -p "$destination/OneCryptoBin" "$destination/OneCryptoLoaders"
+          cp "$source/OneCryptoBin/OneCryptoBinDxe."{efi,depex,inf} \
+            "$destination/OneCryptoBin/"
+          cp "$source/OneCryptoLoaders/OneCryptoLoaderDxe."{efi,depex,inf} \
+            "$destination/OneCryptoLoaders/"
+          sha256sum \
+            "$destination/OneCryptoBin/OneCryptoBinDxe.efi" \
+            "$destination/OneCryptoBin/OneCryptoBinDxe.depex" \
+            "$destination/OneCryptoLoaders/OneCryptoLoaderDxe.efi" \
+            "$destination/OneCryptoLoaders/OneCryptoLoaderDxe.depex" \
+            | tee "$RUNNER_TEMP/onecrypto-installed.sha256"
+          sha256sum "$archive" > "$RUNNER_TEMP/onecrypto-archive.sha256"
+
       - name: Install the Ubuntu build toolchain
         run: |
           sudo apt-get update
@@ -115,6 +156,7 @@ jobs:
             python3 \
             python3-pip \
             python3-venv \
+            unzip \
             uuid-dev
           python3 -m pip install --break-system-packages \
             -r Mu-Silicium/pip-requirements.txt
@@ -145,7 +187,7 @@ jobs:
         run: |
           patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-unixnu-integration.patch"
           git -C Mu-Silicium diff --quiet
-          test -z "$(git -C Mu-Silicium status --porcelain)"
+          test -z "$(git -C Mu-Silicium status --porcelain --untracked-files=no)"
           git -C Mu-Silicium apply --unidiff-zero --check "$patch"
           git -C Mu-Silicium apply --unidiff-zero "$patch"
           git -C Mu-Silicium diff --stat
@@ -180,6 +222,8 @@ jobs:
               "UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf",
               "UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf",
               "DarwinBootPkg/Driver/DarwinBoot.inf",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
           }
           missing_libraries = expected_libraries - entries["libraryclasses"]
           missing_components = expected_components - entries["components"]
@@ -189,6 +233,108 @@ jobs:
                   f"libraries={sorted(missing_libraries)} "
                   f"components={sorted(missing_components)}"
               )
+
+          silicium_dsc = Path(
+              "Mu-Silicium/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc"
+          )
+          lines = [line.strip() for line in silicium_dsc.read_text(encoding="utf-8").splitlines()]
+          marker = "MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {"
+          matches = [index for index, line in enumerate(lines) if line == marker]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"expected one SecurityStubDxe override in SiliciumPkg.dsc.inc, found {len(matches)}"
+              )
+          start = matches[0]
+          depth = 0
+          block = []
+          for line in lines[start:]:
+              block.append(line)
+              depth += line.count("{") - line.count("}")
+              if depth == 0:
+                  break
+          block_text = "\n".join(block)
+          required_security_stub_libraries = {
+              "NULL|SecurityPkg/Library/DxeImageVerificationLib/DxeImageVerificationLib.inf",
+              "BaseCryptLib|CryptoPkg/Library/BaseCryptLibOnOneCrypto/DxeCryptLib.inf",
+          }
+          missing_security_stub_libraries = {
+              entry for entry in required_security_stub_libraries if entry not in block_text
+          }
+          if missing_security_stub_libraries:
+              raise SystemExit(
+                  "SecurityStubDxe override is missing: "
+                  f"{sorted(missing_security_stub_libraries)}"
+              )
+
+          section = None
+          runtime_entries = set()
+          for raw_line in silicium_dsc.read_text(encoding="utf-8").splitlines():
+              line = raw_line.strip()
+              if line.startswith("[") and line.endswith("]"):
+                  section = line[1:-1].lower()
+              elif (
+                  line
+                  and not line.startswith("#")
+                  and section == "libraryclasses.common.dxe_runtime_driver"
+              ):
+                  runtime_entries.add(line)
+          runtime_crypto = "BaseCryptLib|OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf"
+          if runtime_crypto not in runtime_entries:
+              raise SystemExit("DXE_RUNTIME_DRIVER no longer uses RuntimeCryptLib")
+          if any("OneCrypto" in entry for entry in runtime_entries):
+              raise SystemExit("DXE_RUNTIME_DRIVER must not use OneCrypto")
+          runtime_inf = (
+              Path("Mu-Silicium")
+              / "Silicon/Silicium/OpensslPkg/Library/BaseCryptLib/RuntimeCryptLib.inf"
+          )
+          runtime_source = runtime_inf.with_name("RuntimeCryptOpCapability.c")
+          if not runtime_source.is_file():
+              raise SystemExit("RuntimeCryptOpCapability.c is missing")
+          runtime_inf_text = runtime_inf.read_text(encoding="utf-8")
+          if "RuntimeCryptOpCapability.c" not in runtime_inf_text:
+              raise SystemExit("RuntimeCryptLib does not build RuntimeCryptOpCapability.c")
+
+          apriori = Path("Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/APRIORI.inc")
+          apriori_entries = [
+              line.strip()[4:]
+              for line in apriori.read_text(encoding="utf-8").splitlines()
+              if line.strip().startswith("INF ")
+          ]
+          ordered_apriori = [
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf",
+          ]
+          indexes = []
+          for entry in ordered_apriori:
+              if entry not in apriori_entries:
+                  raise SystemExit(f"APRIORI entry is missing: {entry}")
+              indexes.append(apriori_entries.index(entry))
+          if indexes != sorted(indexes):
+              raise SystemExit(
+                  "OneCrypto Bin and Loader must precede SecurityStubDxe in APRIORI"
+              )
+
+          fdf = Path("Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf")
+          fdf_text = fdf.read_text(encoding="utf-8")
+          for entry in ordered_apriori[:2]:
+              if f"INF {entry}" not in fdf_text:
+                  raise SystemExit(f"FDF entry is missing: {entry}")
+
+          platform = Path("Mu-Silicium/Platforms/Xiaomi")
+          installed_files = {
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.efi",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.depex",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.efi",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.depex",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+          }
+          missing_files = [
+              entry for entry in installed_files if not (platform / entry).is_file()
+          ]
+          if missing_files:
+              raise SystemExit(f"OneCrypto package files are missing: {sorted(missing_files)}")
           PY
 
       - name: Configure muyu
@@ -237,6 +383,12 @@ jobs:
           if test -f "$RUNNER_TEMP/submodules.txt"; then
             cp "$RUNNER_TEMP/submodules.txt" "$artifact/submodules.txt"
           fi
+          if test -f "$RUNNER_TEMP/onecrypto-archive.sha256"; then
+            cp "$RUNNER_TEMP/onecrypto-archive.sha256" "$artifact/onecrypto-archive.sha256"
+          fi
+          if test -f "$RUNNER_TEMP/onecrypto-installed.sha256"; then
+            cp "$RUNNER_TEMP/onecrypto-installed.sha256" "$artifact/onecrypto-installed.sha256"
+          fi
           find unixnu/out -path '*/logs/*.log' -type f -print -exec cp {} "$artifact/logs/" \; || true
           {
             echo "workflow_repository=${GITHUB_REPOSITORY}"
@@ -251,6 +403,8 @@ jobs:
             echo "mu_basecore_sha=$(git -C Mu-Silicium/Mu_Basecore rev-parse HEAD)"
             echo "darwinboot_sha=$(git -C unixnu/drivers/DarwinBoot rev-parse HEAD)"
             echo "soc_sha=${SOC_SHA}"
+            echo "onecrypto_release=v1.2.0-OneCrypto"
+            echo "onecrypto_archive_sha256=${ONECRYPTO_SHA256}"
             echo "device_sha=${GITHUB_SHA}"
             echo "integration_patch_sha256=$(sha256sum device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
             echo "fd_expected_base=0xa7100000"
@@ -285,6 +439,7 @@ jobs:
             echo "- Mu-Silicium: \`$MU_SILICIUM_SHA\`"
             echo "- Mu_Basecore: \`$MU_BASECORE_SHA\`"
             echo "- SoC: \`$SOC_SHA\`"
+            echo "- OneCrypto: \`v1.2.0-OneCrypto\`"
             echo "- Firmware build: \`${{ steps.firmware.outcome }}\`"
             echo "- FD verification: \`${{ steps.verify.outcome }}\`"
             echo
