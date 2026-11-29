@@ -157,6 +157,10 @@ jobs:
             Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
           grep -q 'EcitEncodingLib|SecurityPkg/Library/EcitEncodingLib/EcitEncodingLib.inf' \
             Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
+          grep -q 'AuthenticodeLib|SecurityPkg/Library/BaseAuthenticodeLib/BaseAuthenticodeLib.inf' \
+            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
+          grep -q 'ImageSecureBootVerificationResultTableLib|SecurityPkg/Library/ImageSecureBootVerificationResultTableLib/ImageSecureBootVerificationResultTableLib.inf' \
+            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
 
       - name: Configure muyu
         working-directory: unixnu
