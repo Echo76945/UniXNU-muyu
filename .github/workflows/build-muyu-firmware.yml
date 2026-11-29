@@ -7,6 +7,14 @@ name: build-muyu-uefi-fd
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - muyu-ipados27
+    paths:
+      - .github/workflows/build-muyu-firmware.yml
+      - board.toml
+      - patches/uefi/**
+      - scripts/verify-firmware-fd.py
 
 concurrency:
   group: build-muyu-uefi-fd
