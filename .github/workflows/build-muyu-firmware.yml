@@ -97,7 +97,7 @@ jobs:
           test "$(git -C Mu-Silicium/Mu_Basecore rev-parse HEAD)" = "$MU_BASECORE_SHA"
           git -C Mu-Silicium submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
 
-      - name: Install the pinned OneCrypto AARCH64 binaries
+      - name: Download and verify the pinned OneCrypto AARCH64 binaries
         run: |
           archive="$RUNNER_TEMP/OneCrypto-Accelerated-v1.2.0.zip"
           curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
@@ -127,14 +127,16 @@ jobs:
           grep -qi 'FILE_GUID.*4F25834D-11D0-4A8F-9860-72B303B9F242' \
             "$source/OneCryptoLoaders/OneCryptoLoaderDxe.inf"
           echo "ONE_CRYPTO_PATH=$source" >> "$GITHUB_ENV"
-          sha256sum \
-            "$source/OneCryptoBin/OneCryptoBinDxe.efi" \
-            "$source/OneCryptoBin/OneCryptoBinDxe.depex" \
-            "$source/OneCryptoBin/OneCryptoBinDxe.inf" \
-            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.efi" \
-            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.depex" \
-            "$source/OneCryptoLoaders/OneCryptoLoaderDxe.inf" \
-            | tee "$RUNNER_TEMP/onecrypto-installed.sha256"
+          (
+            cd "$source"
+            sha256sum \
+              OneCryptoBin/OneCryptoBinDxe.efi \
+              OneCryptoBin/OneCryptoBinDxe.depex \
+              OneCryptoBin/OneCryptoBinDxe.inf \
+              OneCryptoLoaders/OneCryptoLoaderDxe.efi \
+              OneCryptoLoaders/OneCryptoLoaderDxe.depex \
+              OneCryptoLoaders/OneCryptoLoaderDxe.inf
+          ) | tee "$RUNNER_TEMP/onecrypto-source.sha256"
           sha256sum "$archive" > "$RUNNER_TEMP/onecrypto-archive.sha256"
 
       - name: Install the Ubuntu build toolchain
@@ -193,6 +195,31 @@ jobs:
           git -C Mu-Silicium apply --ignore-space-change --unidiff-zero --check "$patch"
           git -C Mu-Silicium apply --ignore-space-change --unidiff-zero "$patch"
           git -C Mu-Silicium diff --stat
+
+          # Keep EDK2 DSC/FDF paths package-relative. The downloaded OneCrypto
+          # files live under RUNNER_TEMP, which EDK2 cannot use as a workspace path.
+          stage="$GITHUB_WORKSPACE/Mu-Silicium/Platforms/Xiaomi/muyuPkg"
+          mkdir -p "$stage/OneCryptoBin" "$stage/OneCryptoLoaders"
+          for file in \
+            OneCryptoBin/OneCryptoBinDxe.efi \
+            OneCryptoBin/OneCryptoBinDxe.depex \
+            OneCryptoBin/OneCryptoBinDxe.inf \
+            OneCryptoLoaders/OneCryptoLoaderDxe.efi \
+            OneCryptoLoaders/OneCryptoLoaderDxe.depex \
+            OneCryptoLoaders/OneCryptoLoaderDxe.inf; do
+            install -D -m 0644 "$ONE_CRYPTO_PATH/$file" "$stage/$file"
+          done
+          (
+            cd "$stage"
+            sha256sum \
+              OneCryptoBin/OneCryptoBinDxe.efi \
+              OneCryptoBin/OneCryptoBinDxe.depex \
+              OneCryptoBin/OneCryptoBinDxe.inf \
+              OneCryptoLoaders/OneCryptoLoaderDxe.efi \
+              OneCryptoLoaders/OneCryptoLoaderDxe.depex \
+              OneCryptoLoaders/OneCryptoLoaderDxe.inf
+          ) | tee "$RUNNER_TEMP/onecrypto-staged.sha256"
+
           grep -q 'UniXNURamDiskDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
           grep -q 'DarwinBoot.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
           grep -q 'UniXNUPkg/Application/UniXNU/UniXNU.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
@@ -225,8 +252,8 @@ jobs:
               "UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf",
               "UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf",
               "DarwinBootPkg/Driver/DarwinBoot.inf",
-              "$(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf",
-              "$(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
           }
           missing_libraries = expected_libraries - entries["libraryclasses"]
           missing_components = expected_components - entries["components"]
@@ -304,8 +331,8 @@ jobs:
               if line.strip().startswith("INF ")
           ]
           ordered_apriori = [
-              "$(ONE_CRYPTO_PATH)/OneCryptoBin/OneCryptoBinDxe.inf",
-              "$(ONE_CRYPTO_PATH)/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
               "MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf",
           ]
           indexes = []
@@ -324,20 +351,32 @@ jobs:
               if f"INF {entry}" not in fdf_text:
                   raise SystemExit(f"FDF entry is missing: {entry}")
 
-          platform = Path(os.environ["ONE_CRYPTO_PATH"])
+          platform = Path("Mu-Silicium/Platforms/Xiaomi")
+          source = Path(os.environ["ONE_CRYPTO_PATH"])
           installed_files = {
-              "OneCryptoBin/OneCryptoBinDxe.efi",
-              "OneCryptoBin/OneCryptoBinDxe.depex",
-              "OneCryptoBin/OneCryptoBinDxe.inf",
-              "OneCryptoLoaders/OneCryptoLoaderDxe.efi",
-              "OneCryptoLoaders/OneCryptoLoaderDxe.depex",
-              "OneCryptoLoaders/OneCryptoLoaderDxe.inf",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.efi",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.depex",
+              "muyuPkg/OneCryptoBin/OneCryptoBinDxe.inf",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.efi",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.depex",
+              "muyuPkg/OneCryptoLoaders/OneCryptoLoaderDxe.inf",
           }
           missing_files = [
               entry for entry in installed_files if not (platform / entry).is_file()
           ]
           if missing_files:
               raise SystemExit(f"OneCrypto package files are missing: {sorted(missing_files)}")
+          for entry in installed_files:
+              if (source / entry.removeprefix("muyuPkg/")).read_bytes() != (
+                  platform / entry
+              ).read_bytes():
+                  raise SystemExit(f"Staged OneCrypto file differs from package: {entry}")
+          if "$(ONE_CRYPTO_PATH)" in dsc.read_text(encoding="utf-8"):
+              raise SystemExit("muyu.dsc must not reference ONE_CRYPTO_PATH")
+          if "$(ONE_CRYPTO_PATH)" in apriori.read_text(encoding="utf-8"):
+              raise SystemExit("APRIORI.inc must not reference ONE_CRYPTO_PATH")
+          if "$(ONE_CRYPTO_PATH)" in fdf_text:
+              raise SystemExit("muyu.fdf must not reference ONE_CRYPTO_PATH")
           PY
 
       - name: Configure muyu
@@ -389,8 +428,11 @@ jobs:
           if test -f "$RUNNER_TEMP/onecrypto-archive.sha256"; then
             cp "$RUNNER_TEMP/onecrypto-archive.sha256" "$artifact/onecrypto-archive.sha256"
           fi
-          if test -f "$RUNNER_TEMP/onecrypto-installed.sha256"; then
-            cp "$RUNNER_TEMP/onecrypto-installed.sha256" "$artifact/onecrypto-installed.sha256"
+          if test -f "$RUNNER_TEMP/onecrypto-source.sha256"; then
+            cp "$RUNNER_TEMP/onecrypto-source.sha256" "$artifact/onecrypto-source.sha256"
+          fi
+          if test -f "$RUNNER_TEMP/onecrypto-staged.sha256"; then
+            cp "$RUNNER_TEMP/onecrypto-staged.sha256" "$artifact/onecrypto-staged.sha256"
           fi
           find unixnu/out -path '*/logs/*.log' -type f -print -exec cp {} "$artifact/logs/" \; || true
           {
