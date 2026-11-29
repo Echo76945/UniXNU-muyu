@@ -137,7 +137,7 @@ jobs:
           "$toolchain/clang" --version | head -n 1
           "$toolchain/lld-link" --version | head -n 1
           "$toolchain/llvm-lib" --version | head -n 1
-          "$toolchain/llvm-rc" --version | head -n 1
+          "$toolchain/llvm-rc" --help >/dev/null
           echo "CLANG_BIN=$toolchain" >> "$GITHUB_ENV"
           echo "CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-" >> "$GITHUB_ENV"
 
