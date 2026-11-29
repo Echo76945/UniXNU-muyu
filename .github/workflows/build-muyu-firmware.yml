@@ -1,0 +1,260 @@
+name: build-muyu-uefi-fd
+
+# Builds the Mu-Silicium FD with the UniXNU RAM disk, boot manager and
+# DarwinBoot loader embedded in FVMAIN. A successful run proves only that the
+# offline firmware image was built and parsed; M4 still needs a real device to
+# enter UEFI and produce attributable serial/video evidence.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-muyu-uefi-fd
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UNIXNU_REPOSITORY: Echo76945/UniXNU
+  UNIXNU_SHA: 5fb27f3eece0512210eecfea18c551600db8e5b3
+  MU_SILICIUM_REPOSITORY: Project-Silicium/Mu-Silicium
+  MU_SILICIUM_SHA: 30cadfb43a8c2a234117a5503ca5b5c0058116c1
+  MU_BASECORE_SHA: c96049e1353260dadb7477a5ab70dec868db6c65
+  SOC_SHA: 7f857a825a3c1f0882a50eaa824249c714d9679d
+  FD_SIZE: "3145728"
+  FD_SHA256_EXPECTED_SIZE_ONLY: "true"
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out the pinned UniXNU source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ env.UNIXNU_REPOSITORY }}
+          ref: ${{ env.UNIXNU_SHA }}
+          path: unixnu
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out the pinned Mu-Silicium source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ env.MU_SILICIUM_REPOSITORY }}
+          ref: ${{ env.MU_SILICIUM_SHA }}
+          path: Mu-Silicium
+          submodules: false
+          persist-credentials: false
+
+      - name: Verify source pins
+        run: |
+          fail() { echo "::error::$1" >&2; exit 1; }
+          test "$(git -C unixnu rev-parse HEAD)" = "$UNIXNU_SHA" ||
+            fail "UniXNU moved from $UNIXNU_SHA"
+          test "$(git -C Mu-Silicium rev-parse HEAD)" = "$MU_SILICIUM_SHA" ||
+            fail "Mu-Silicium moved from $MU_SILICIUM_SHA"
+          test "$(git -C unixnu rev-parse HEAD:drivers/DarwinBoot)" = \
+            "5243c68ec332a227fe3680cd5da6d5a0e127035c" ||
+            fail "DarwinBoot pin is not 5243c68"
+          test -f device/patches/uefi/muyu-unixnu-integration.patch
+          test -f device/scripts/verify-firmware-fd.py
+
+      - name: Initialize the Mu-Silicium submodules
+        run: |
+          git -C Mu-Silicium submodule update --init --depth 1 -- \
+            Binaries \
+            Common/Mu \
+            Common/Mu_OEM_Sample \
+            Mu_Basecore \
+            Silicium-ACPI \
+            Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+          git -C Mu-Silicium/Mu_Basecore submodule update --init --depth 1 -- \
+            BaseTools/Source/C/BrotliCompress/brotli \
+            MdePkg/Library/BaseFdtLib/libfdt
+          test "$(git -C Mu-Silicium/Mu_Basecore rev-parse HEAD)" = "$MU_BASECORE_SHA"
+          git -C Mu-Silicium submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+
+      - name: Install the Ubuntu build toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            acpica-tools \
+            build-essential \
+            clang-18 \
+            device-tree-compiler \
+            gcc-aarch64-linux-gnu \
+            git \
+            libfdt-dev \
+            libssl-dev \
+            lld-18 \
+            llvm-18 \
+            make \
+            nasm \
+            pkg-config \
+            python3 \
+            python3-pip \
+            python3-venv \
+            uuid-dev
+          python3 -m pip install --break-system-packages \
+            -r Mu-Silicium/pip-requirements.txt
+
+      - name: Prepare matching CLANGPDB tools
+        run: |
+          toolchain="$GITHUB_WORKSPACE/edk2-clang-bin"
+          mkdir -p "$toolchain"
+          for name in clang llvm-lib llvm-rc; do
+            source_tool="$(command -v "${name}-18")"
+            test -n "$source_tool"
+            ln -sf "$source_tool" "$toolchain/$name"
+          done
+          linker="$(command -v lld-link-18)"
+          test -n "$linker"
+          ln -sf "$linker" "$toolchain/lld-link"
+          for name in clang lld-link llvm-lib llvm-rc; do
+            test -x "$toolchain/$name"
+          done
+          "$toolchain/clang" --version | head -n 1
+          "$toolchain/lld-link" --version | head -n 1
+          "$toolchain/llvm-lib" --version | head -n 1
+          "$toolchain/llvm-rc" --version | head -n 1
+          echo "CLANG_BIN=$toolchain" >> "$GITHUB_ENV"
+          echo "CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-" >> "$GITHUB_ENV"
+
+      - name: Apply the pinned UniXNU integration patch
+        run: |
+          patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-unixnu-integration.patch"
+          git -C Mu-Silicium diff --quiet
+          test -z "$(git -C Mu-Silicium status --porcelain)"
+          git -C Mu-Silicium apply --unidiff-zero --check "$patch"
+          git -C Mu-Silicium apply --unidiff-zero "$patch"
+          git -C Mu-Silicium diff --stat
+          grep -q 'UniXNURamDiskDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
+          grep -q 'DarwinBoot.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
+          grep -q 'UniXNUPkg/Application/UniXNU/UniXNU.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
+          grep -q 'UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
+
+      - name: Configure muyu
+        working-directory: unixnu
+        run: |
+          ./unixnu defconfig muyu-userland_defconfig -D "$GITHUB_WORKSPACE/device"
+
+      - name: Build the firmware volume
+        id: firmware
+        working-directory: unixnu
+        run: |
+          ./unixnu build firmware \
+            -D "$GITHUB_WORKSPACE/device" \
+            --uefi "$GITHUB_WORKSPACE/Mu-Silicium" \
+            --edk2 "$GITHUB_WORKSPACE/Mu-Silicium/Mu_Basecore" \
+            --clang-bin "$CLANG_BIN" \
+            --local-module "refer:edk2=$GITHUB_WORKSPACE/Mu-Silicium/Mu_Basecore" \
+            --skip-preflight \
+            -j 4
+          test -f "$GITHUB_WORKSPACE/Mu-Silicium/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+
+      - name: Verify the FD and required FVMAIN modules
+        id: verify
+        run: |
+          fd="$GITHUB_WORKSPACE/Mu-Silicium/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          python3 device/scripts/verify-firmware-fd.py \
+            "$fd" \
+            --output "$RUNNER_TEMP/firmware-verification.json"
+          test "$(stat -c '%s' "$fd")" = "$FD_SIZE"
+          test "$(od -An -tx1 -j40 -N4 "$fd" | tr -d ' \n')" = "5f465648"
+
+      - name: Collect firmware artifacts and provenance
+        if: always()
+        run: |
+          run_id="m4-firmware-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          artifact="$GITHUB_WORKSPACE/artifacts/$run_id"
+          mkdir -p "$artifact/logs"
+          fd="$GITHUB_WORKSPACE/Mu-Silicium/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          if test -f "$fd"; then
+            cp "$fd" "$artifact/SILICIUM_UEFI.fd"
+            sha256sum "$artifact/SILICIUM_UEFI.fd" | tee "$artifact/SILICIUM_UEFI.fd.sha256"
+          fi
+          if test -f "$RUNNER_TEMP/firmware-verification.json"; then
+            cp "$RUNNER_TEMP/firmware-verification.json" "$artifact/firmware-verification.json"
+          fi
+          if test -f "$RUNNER_TEMP/submodules.txt"; then
+            cp "$RUNNER_TEMP/submodules.txt" "$artifact/submodules.txt"
+          fi
+          find unixnu/out -path '*/logs/*.log' -type f -print -exec cp {} "$artifact/logs/" \; || true
+          {
+            echo "workflow_repository=${GITHUB_REPOSITORY}"
+            echo "workflow_sha=${GITHUB_SHA}"
+            echo "workflow_ref=${GITHUB_WORKFLOW_REF}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "unixnu_repository=${UNIXNU_REPOSITORY}"
+            echo "unixnu_sha=$(git -C unixnu rev-parse HEAD)"
+            echo "mu_silicium_repository=${MU_SILICIUM_REPOSITORY}"
+            echo "mu_silicium_sha=$(git -C Mu-Silicium rev-parse HEAD)"
+            echo "mu_basecore_sha=$(git -C Mu-Silicium/Mu_Basecore rev-parse HEAD)"
+            echo "darwinboot_sha=$(git -C unixnu/drivers/DarwinBoot rev-parse HEAD)"
+            echo "soc_sha=${SOC_SHA}"
+            echo "device_sha=${GITHUB_SHA}"
+            echo "integration_patch_sha256=$(sha256sum device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
+            echo "fd_expected_base=0xa7100000"
+            echo "fd_expected_size=0x300000"
+            echo "m4_status=BLOCKED"
+            echo "hardware_tested=false"
+          } > "$artifact/provenance.txt"
+          (
+            cd "$artifact"
+            find . -type f ! -name SHA256SUMS.txt -print0 |
+              sort -z |
+              xargs -0 sha256sum > SHA256SUMS.txt
+          )
+          find "$artifact" -type f -maxdepth 2 -printf '%P %s bytes\n' | sort
+
+      - name: Upload the FD and verification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: muyu-uefi-fd-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Summarize the firmware result
+        if: always()
+        run: |
+          {
+            echo "## muyu UEFI firmware"
+            echo
+            echo "- UniXNU: \`$UNIXNU_SHA\`"
+            echo "- Mu-Silicium: \`$MU_SILICIUM_SHA\`"
+            echo "- Mu_Basecore: \`$MU_BASECORE_SHA\`"
+            echo "- SoC: \`$SOC_SHA\`"
+            echo "- Firmware build: \`${{ steps.firmware.outcome }}\`"
+            echo "- FD verification: \`${{ steps.verify.outcome }}\`"
+            echo
+            if test -f "$RUNNER_TEMP/firmware-verification.json"; then
+              python3 - "$RUNNER_TEMP/firmware-verification.json" <<'PY'
+          import json
+          import sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(f"- FD: `{report['bytes']}` bytes")
+          print(f"- SHA-256: `{report['sha256']}`")
+          print(f"- FVMAIN expanded bytes: `{report['compressed_fvmain']['expanded_bytes']}`")
+          for name, item in report["required_modules"].items():
+              print(f"- {name}: `{item['guid']}` present={item['present']}")
+          PY
+            fi
+            echo
+            echo "M4 remains **BLOCKED** until the physical device enters UEFI and produces attributable evidence."
+          } >> "$GITHUB_STEP_SUMMARY"

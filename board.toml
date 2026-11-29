@@ -20,7 +20,7 @@ kit = "muyu"                 # the package/ of this repository appears as kits/m
 # schema 2 assembles only the components a board lists; the 10063 archives below address them by name.
 # XnuPrelink is required: [kernel.prelink] tool points at kits/XnuPrelink/emit_prelink.py, and the
 # 24A446 builders import kc_image from the same directory.
-include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "ShengUfs", "AppleKeyStoreState", "XnuPrelink"]
+include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "ShengUfs", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot"]
 
 # The root images the storage builder checks (kernel.py exports these as UNIXNU_ROOT_* / XNU_OWNER_*).
 # image_sha256 is the digest of the raw image the policy was built from (verification.json's
@@ -213,18 +213,23 @@ roots = [
 ]
 
 [firmware]
-config = "muyu"              # Resources/Configs/braveark.toml in the Mu-Silicium checkout (--uefi, branch braveark)
+config = "muyu"              # Resources/Configs/muyu.toml in the Mu-Silicium checkout
 dsc = "Platforms/Xiaomi/muyuPkg/muyu.dsc"
 fd = "Build/muyuPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 preflight = []
-submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
-patches = []  # TODO: Gic-Spurious.patch 在 braveark 私有 UEFI 仓库里，暂缺
+submodules = ["Binaries", "Common/Mu", "Common/Mu_OEM_Sample", "Mu_Basecore", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+patches = [
+  "Resources/MuPatches/Auth-Service.patch",
+  "Resources/MuPatches/Boot-Manager.patch",
+  "Resources/MuPatches/Timer.patch",
+  "Resources/MuPatches/Usb-Bus.patch",
+]
 packages = [
   "{uefi}/Mu_Basecore",
   "{uefi}",
   "{uefi}/Platforms/Xiaomi",
   "{tree}/package",
-  "/Users/diannao/pad7pro-xnu/UniXNU-27/drivers/DarwinBoot",
+  "{tree}/drivers/DarwinBoot",
   "{edk2}",
   "{uefi}/Common/Mu",
   "{uefi}/Common/Mu_OEM_Sample",
