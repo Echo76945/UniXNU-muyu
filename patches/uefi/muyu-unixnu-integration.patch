@@ -1,15 +1,27 @@
 diff --git a/Platforms/Xiaomi/muyuPkg/Include/DXE.inc b/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
 --- a/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
 +++ b/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
-@@ -37,0 +38,4 @@
+@@ -35,6 +35,10 @@
+   INF Binaries/muyu/QcomPkg/Drivers/PmicDxe/PmicDxeLa.inf
+ 
+   INF MdeModulePkg/Universal/DevicePathDxe/DevicePathDxe.inf
 +  # Publish the Android boot image FDT initrd before DiskIo/FAT scan it.
 +  INF UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
 +  # The XNU loader is part of the firmware volume, not the payload FAT volume.
 +  INF DarwinBootPkg/Driver/DarwinBoot.inf
+   INF MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
+   INF MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
+   INF FatPkg/EnhancedFatDxe/Fat.inf
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.dsc
 --- a/Platforms/Xiaomi/muyuPkg/muyu.dsc
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.dsc
-@@ -80,0 +81,11 @@
+@@ -75,12 +75,27 @@
+   MemoryMapLib|muyuPkg/Library/MemoryMapLib/MemoryMapLib.inf
+ 
+   #
+   # QCOM Libraries
+   #
+   ConfigurationMapLib|muyuPkg/Library/ConfigurationMapLib/ConfigurationMapLib.inf
 +  #
 +  # UniXNU / FDT handoff libraries
 +  #
@@ -21,7 +33,12 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.d
 +  FdtLib|MdePkg/Library/BaseFdtLib/BaseFdtLib.inf
 +  HobLib|MdePkg/Library/DxeHobLib/DxeHobLib.inf
 +  UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf
-@@ -86,0 +93,4 @@
+ 
+ [Components]
+   #
+   # ACPI Tables
+   #
+   #muyu/AcpiTables.inf
 +  UniXNUPkg/Application/UniXNU/UniXNU.inf
 +  UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
 +  UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
@@ -29,8 +46,14 @@ diff --git a/Platforms/Xiaomi/muyuPkg/muyu.dsc b/Platforms/Xiaomi/muyuPkg/muyu.d
 diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.fdf
 --- a/Platforms/Xiaomi/muyuPkg/muyu.fdf
 +++ b/Platforms/Xiaomi/muyuPkg/muyu.fdf
-@@ -98,0 +99,4 @@
+@@ -96,6 +100,10 @@ READ_LOCK_STATUS   = TRUE
+   #INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+   #INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+   #INF RuleOverride = ACPITABLE muyu/AcpiTables.inf
 +  # UniXNU boot menu and firmware boot-option registrar
 +  INF UniXNUPkg/Application/UniXNU/UniXNU.inf
 +  INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
 +
+ 
+   # IORT DT
+   INF QcomPkg/Drivers/IortDtDxe/IortDtDxe.inf

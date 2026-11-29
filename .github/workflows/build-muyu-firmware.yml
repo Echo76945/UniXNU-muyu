@@ -153,14 +153,43 @@ jobs:
           grep -q 'DarwinBoot.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
           grep -q 'UniXNUPkg/Application/UniXNU/UniXNU.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
           grep -q 'UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf' Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
-          grep -q 'CryptoIndicatorRegistrationLib|SecurityPkg/Library/CryptoIndicatorRegistrationLib/CryptoIndicatorRegistrationLibNull.inf' \
-            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
-          grep -q 'EcitEncodingLib|SecurityPkg/Library/EcitEncodingLib/EcitEncodingLib.inf' \
-            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
-          grep -q 'AuthenticodeLib|SecurityPkg/Library/BaseAuthenticodeLib/BaseAuthenticodeLib.inf' \
-            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
-          grep -q 'ImageSecureBootVerificationResultTableLib|SecurityPkg/Library/ImageSecureBootVerificationResultTableLib/ImageSecureBootVerificationResultTableLib.inf' \
-            Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc
+          python3 - <<'PY'
+          from pathlib import Path
+
+          dsc = Path("Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.dsc")
+          section = None
+          entries = {"libraryclasses": set(), "components": set()}
+          for raw_line in dsc.read_text(encoding="utf-8").splitlines():
+              line = raw_line.strip()
+              if line.startswith("[") and line.endswith("]"):
+                  section = line[1:-1].lower()
+              elif line and not line.startswith("#") and section in entries:
+                  entries[section].add(line)
+
+          expected_libraries = {
+              "CryptoIndicatorRegistrationLib|SecurityPkg/Library/CryptoIndicatorRegistrationLib/CryptoIndicatorRegistrationLibNull.inf",
+              "EcitEncodingLib|SecurityPkg/Library/EcitEncodingLib/EcitEncodingLib.inf",
+              "AuthenticodeLib|SecurityPkg/Library/BaseAuthenticodeLib/BaseAuthenticodeLib.inf",
+              "ImageSecureBootVerificationResultTableLib|SecurityPkg/Library/ImageSecureBootVerificationResultTableLib/ImageSecureBootVerificationResultTableLib.inf",
+              "FdtLib|MdePkg/Library/BaseFdtLib/BaseFdtLib.inf",
+              "HobLib|MdePkg/Library/DxeHobLib/DxeHobLib.inf",
+              "UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf",
+          }
+          expected_components = {
+              "UniXNUPkg/Application/UniXNU/UniXNU.inf",
+              "UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf",
+              "UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf",
+              "DarwinBootPkg/Driver/DarwinBoot.inf",
+          }
+          missing_libraries = expected_libraries - entries["libraryclasses"]
+          missing_components = expected_components - entries["components"]
+          if missing_libraries or missing_components:
+              raise SystemExit(
+                  f"DSC entries are missing or in the wrong section: "
+                  f"libraries={sorted(missing_libraries)} "
+                  f"components={sorted(missing_components)}"
+              )
+          PY
 
       - name: Configure muyu
         working-directory: unixnu
