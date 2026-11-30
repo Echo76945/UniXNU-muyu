@@ -116,6 +116,14 @@ jobs:
       - name: Test the firmware verifier
         run: python3 device/scripts/test-verify-firmware-fd.py
 
+      - name: Apply the UniXNU bootimg DTB compatibility patch
+        run: |
+          patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-unixnu-bootimg-existing-dtb.patch"
+          git -C unixnu apply --check "$patch"
+          git -C unixnu apply "$patch"
+          grep -q -A4 'for node in nodes:' unixnu/scripts/unixnu/bootimg.py
+          grep -q 'run(\[fdtget, work, node' unixnu/scripts/unixnu/bootimg.py
+
       - name: Initialize the Mu-Silicium submodules
         run: |
           git -C Mu-Silicium submodule update --init --depth 1 -- \

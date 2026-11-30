@@ -55,3 +55,8 @@ the pinned source, downloads and verifies `OneCrypto-Accelerated.zip`, stages
 the six required files inside `muyuPkg`, verifies the runtime compatibility
 calls are present in the built source, builds the FD and runs
 `scripts/verify-firmware-fd.py`.
+
+`muyu-unixnu-bootimg-existing-dtb.patch` applies to pinned UniXNU
+`5fb27f3eece0512210eecfea18c551600db8e5b3`. It makes `bootimg` update DTB
+properties when the supplied Mu-Silicium DTB already contains the target node,
+instead of failing an unconditional `fdtput -c` create.
