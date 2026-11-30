@@ -1,0 +1,56 @@
+{
+  "schema": "muyu-m4-visual-evidence-v1",
+  "verdict": "PASS",
+  "scope": "UEFI firmware startup visual evidence only",
+  "evidence_time": "2026-11-30T22:09:34+08:00",
+  "device": {
+    "fastboot_serial": "8c0eb373",
+    "product": "muyu",
+    "model": "24091RPADC",
+    "slot": "a",
+    "bootloader_unlocked": true,
+    "prior_serial_discrepancy": "a20248f7 in the earlier handoff"
+  },
+  "boot_image": {
+    "path": "D:/muyu/artifacts/m4-run-46430469129/extracted-20261130-215208/m4-firmware-run-46430469129-1/boot/mu-muyu-uefi-boot.img",
+    "bytes": 3043328,
+    "sha256": "8dcd6e89b2c0d2bb0ff91606f523a77a58e85fa2e80a34017c6d6ebfc0782887",
+    "header_version": 4,
+    "ramdisk_bytes": 0,
+    "fd_sha256": "e31b5655d8232cc96d023b360779f5f7a291f9081752320623b325fb36d17a2f",
+    "patched_dtb_sha256": "8c3c3d458d6aba40017d6ef230fca0b5bfbc858b3af312f5b474243bce6de535"
+  },
+  "host_boot_log": {
+    "path": "D:/muyu/logs/fastboot-boot-m4-second-20261130.txt",
+    "sha256": "e4befeba990ab44306741a73504e478a09f9511f69ad45734343d7cf78ceaa7a",
+    "result": "Sending OKAY; Booting OKAY; exit 0",
+    "boot_command_time": "2026-11-30T22:09:26+08:00"
+  },
+  "fastboot_identification_log": {
+    "path": "D:/muyu/logs/fastboot-getvar-8c0eb373-20261130.txt",
+    "sha256": "ae7e5ba94e2189604bccdba3416f277e8f58776b7f021e325be4ad9daaeda565",
+    "unlocked": "yes",
+    "battery_soc_ok": "yes",
+    "battery_voltage": 3884
+  },
+  "photograph": {
+    "original_path": "D:/muyu/logs/m4-uefi-project-silicium-20261130-220934.jpg",
+    "original_bytes": 1546663,
+    "original_sha256": "0b2e25b6cf2a5e4500f6c7585440b473f7f1c47e411800c58b343b27df26e754",
+    "sanitized_repo_path": "docs/evidence/m4-uefi-project-silicium-20261130-220934-sanitized.jpg",
+    "sanitized_bytes": 102131,
+    "sanitized_sha256": "601cd1e4de0f9ecf1a567a3b6dbcdd83fe38240f7fcb20cf4bf2d7e5c72b78a7",
+    "camera_make": "Xiaomi",
+    "camera_model": "Redmi K70 Ultra",
+    "camera_datetime_local": "2026-11-30 22:09:34",
+    "dimensions": [4096, 3072],
+    "observed_content": "Si element logo with Project Silicium text on the tablet screen"
+  },
+  "safety": {
+    "partitions_flashed": [],
+    "partitions_erased": [],
+    "device_restored": false,
+    "device_formatted": false,
+    "ram_only_boot": true
+  }
+}
