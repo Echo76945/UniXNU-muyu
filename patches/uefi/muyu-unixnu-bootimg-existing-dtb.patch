@@ -1,14 +1,15 @@
 diff --git a/scripts/unixnu/bootimg.py b/scripts/unixnu/bootimg.py
 --- a/scripts/unixnu/bootimg.py
 +++ b/scripts/unixnu/bootimg.py
-@@ -50,6 +50,9 @@
+@@ -50,6 +50,10 @@
      work = scratch / 'device.dtb'
      work.write_bytes(dtb)
      for node in nodes:
 -        run([fdtput, '-c', work, node['path']], capture=True)
 +        try:
-+            run([fdtget, work, node['path']], capture=True)
-+        except Error:
 +            run([fdtput, '-c', work, node['path']], capture=True)
++        except Error as error:
++            if 'FDT_ERR_EXISTS' not in str(error):
++                raise
          for prop in node.get('props', []):
              values = prop['value'] if isinstance(prop['value'], list) else [prop['value']]

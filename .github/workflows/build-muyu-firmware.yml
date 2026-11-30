@@ -122,7 +122,8 @@ jobs:
           git -C unixnu apply --check "$patch"
           git -C unixnu apply "$patch"
           grep -q -A4 'for node in nodes:' unixnu/scripts/unixnu/bootimg.py
-          grep -q 'run(\[fdtget, work, node' unixnu/scripts/unixnu/bootimg.py
+          grep -q "if 'FDT_ERR_EXISTS' not in str(error):" \
+            unixnu/scripts/unixnu/bootimg.py
 
       - name: Initialize the Mu-Silicium submodules
         run: |
