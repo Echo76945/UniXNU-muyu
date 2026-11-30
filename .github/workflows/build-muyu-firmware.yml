@@ -556,7 +556,6 @@ jobs:
           test -f "$RUNNER_TEMP/m4-boot/boot.json"
           verify_log="$RUNNER_TEMP/m4-boot/bootimg-verify.log"
           set +e
-          python3 - "$out" "$RUNNER_TEMP/m4-boot/boot.json" "$fd" <<'PY' 2>&1 | tee "$verify_log"
           python3 - "$out" "$RUNNER_TEMP/m4-boot/boot.json" "$fd" <<'PY'
           import hashlib
           import json
