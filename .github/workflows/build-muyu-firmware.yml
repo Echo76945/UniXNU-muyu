@@ -230,6 +230,8 @@ jobs:
           git -C Mu-Silicium apply --ignore-space-change --unidiff-zero --check "$patch"
           git -C Mu-Silicium apply --ignore-space-change --unidiff-zero "$patch"
           git -C Mu-Silicium diff --stat
+          grep -q '.quad _Payload - _Head + FD_SIZE' \
+            Mu-Silicium/BootShim/BootShim.S
 
           # Keep EDK2 DSC/FDF paths package-relative. The downloaded OneCrypto
           # files live under RUNNER_TEMP, which EDK2 cannot use as a workspace path.

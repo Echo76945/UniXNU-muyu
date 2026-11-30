@@ -1,3 +1,16 @@
+diff --git a/BootShim/BootShim.S b/BootShim/BootShim.S
+--- a/BootShim/BootShim.S
++++ b/BootShim/BootShim.S
+@@ -7,7 +7,7 @@
+ _StackBase:
+   .quad FD_BASE         /* Text Offset */
+ 
+ _StackSize:
+-  .quad FD_SIZE         /* Image Size */
++  .quad _Payload - _Head + FD_SIZE /* Image Size */
+   .quad 0               /* Flags */
+   .quad 0               /* Reserved */
+   .quad 0               /* Reserved */
 diff --git a/Platforms/Xiaomi/muyuPkg/Include/DXE.inc b/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
 --- a/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
 +++ b/Platforms/Xiaomi/muyuPkg/Include/DXE.inc
