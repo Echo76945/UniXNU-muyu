@@ -10,7 +10,7 @@ on:
         required: true
         default: muyu-userland_defconfig
       steps:
-        description: Steps to build (nothing is uploaded except text logs; userdata needs about 16 GB of disk)
+        description: Steps to build (text logs are public; Apple-derived outputs use a 1-day encrypted artifact; userdata needs about 16 GB of disk)
         type: choice
         options:
           - kernel
@@ -79,23 +79,23 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: 22426fb46214796ec6613dc61428e1f2c226469d
+      SOURCE_REF: 5fb27f3eece0512210eecfea18c551600db8e5b3
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
-      DEVICE_REF: 79f8b39001ef59c34ca099aef5889f9f1f959138
-      DATA_SEED_REPOSITORY: Echo76945/UniXNU
+      DEVICE_REF: 449ae0d32dd6896e465974000739d2ef27dbe5ea
+      DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out the pinned UniXNU source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU
-          ref: 22426fb46214796ec6613dc61428e1f2c226469d
+          ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
       - name: Check out the pinned device repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU-muyu
-          ref: 79f8b39001ef59c34ca099aef5889f9f1f959138
+          ref: ${{ env.DEVICE_REF }}
           path: device
           token: ${{ secrets.UNIXNU_DEVICE_TOKEN || github.token }}
           persist-credentials: false
@@ -114,6 +114,7 @@ jobs:
           HAS_PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE != '' }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
+          python3 scripts/unixnu/test_kernel.py
           fail() { echo "::error::$1"; exit 1; }
           [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "source_repository must be owner/name"
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "source_ref must be a lowercase 40-character commit"
@@ -303,6 +304,38 @@ jobs:
             --trust-cache "$RUNNER_TEMP/trustcache" \
             --data-ramdisk "$RUNNER_TEMP/data.dbr"
 
+      - name: Export the Apple-derived outputs
+        id: export
+        if: success() && contains(inputs.steps, 'payload')
+        env:
+          WORK: ${{ steps.check.outputs.work }}
+          EXPORT_PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPORT_PASSPHRASE"
+          export_dir="$RUNNER_TEMP/m5-outputs"
+          mkdir -p "$export_dir"
+          # Keep the export to build outputs only. The source tree and IPSW stay on the runner.
+          tar -czf "$RUNNER_TEMP/m5-outputs.tar.gz" \
+            -C "$WORK" kernel payload
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -pass env:EXPORT_PASSPHRASE \
+            -in "$RUNNER_TEMP/m5-outputs.tar.gz" \
+            -out "$export_dir/m5-outputs.tar.gz.enc"
+          sha256sum "$export_dir/m5-outputs.tar.gz.enc" \
+            > "$export_dir/m5-outputs.tar.gz.enc.sha256"
+          test -s "$export_dir/m5-outputs.tar.gz.enc"
+
+      - name: Upload the encrypted M5 outputs
+        id: export-upload
+        if: success() && steps.export.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: muyu-m5-outputs-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/m5-outputs/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Collect the text logs
         id: logs
         if: always() && steps.check.outcome == 'success'
@@ -311,8 +344,8 @@ jobs:
           BOARD: ${{ steps.check.outputs.board }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
-          # Only *.log files are copied, with secrets and tokenized URLs redacted. Kernels, payloads, disk images,
-          # kernelcaches and IPSW members are never uploaded: they derive from Apple software.
+          # Public logs remain text-only and redacted. Apple-derived binaries are
+          # exported separately as an encrypted one-day private artifact.
           python3 - <<'PY'
           import os, re, shutil
           from pathlib import Path
@@ -354,6 +387,7 @@ jobs:
         env:
           BOARD: ${{ steps.check.outputs.board }}
           KERNEL: ${{ steps.kernel.outcome }}
+          EXPORT: ${{ steps.export.outcome }}
           USERDATA: ${{ steps.userdata.outcome }}
           PAYLOAD: ${{ steps.payload.outcome }}
         run: |
@@ -363,11 +397,12 @@ jobs:
             echo "| Step | Result |"
             echo "| --- | --- |"
             echo "| kernel | ${KERNEL:-skipped} |"
+            echo "| encrypted M5 export | ${EXPORT:-skipped} |"
             echo "| userdata | ${USERDATA:-skipped} |"
             echo "| payload | ${PAYLOAD:-skipped} |"
             echo
-            echo "This workflow only checks that the build works. It publishes text logs (7 days) and no images."
-            xcodebuild -version | head -n 1
+            echo "Public text logs use 7-day retention. Apple-derived kernel/payload outputs use a 1-day AES-256-CBC encrypted private artifact."
+            xcodebuild -version
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove proprietary inputs
@@ -379,4 +414,5 @@ jobs:
             "$RUNNER_TEMP/trustcache.json" \
             "$RUNNER_TEMP/muyu-data-seed.zip" "$RUNNER_TEMP/muyu-data-seed.tar.gz" \
             "$RUNNER_TEMP/muyu-data-seed.tar.gz.enc" \
+            "$RUNNER_TEMP/m5-outputs.tar.gz" "$RUNNER_TEMP/m5-outputs.tar.gz.enc" \
             "$RUNNER_TEMP/data-seed-run.json" "$RUNNER_TEMP/data-seed-artifacts.json"
