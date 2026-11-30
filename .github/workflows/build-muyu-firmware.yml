@@ -532,14 +532,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/m4-boot"
           test -f "$fd"
           test -f "$dtb"
-          ./unixnu bootimg \
+          bootimg_log="$RUNNER_TEMP/m4-boot/bootimg.log"
+          if ! ./unixnu bootimg \
             -D "$GITHUB_WORKSPACE/device" \
             --uefi "$GITHUB_WORKSPACE/Mu-Silicium" \
             --fd "$fd" \
             --dtb "$dtb" \
             --ramdisk none \
-            -o "$out"
+            -o "$out" 2>&1 | tee "$bootimg_log"; then
+            rc="${PIPESTATUS[0]}"
+            echo "::error::unixnu bootimg failed with status $rc"
+            while IFS= read -r line; do
+              echo "::error::bootimg: $line"
+            done < "$bootimg_log"
+            exit "$rc"
+          fi
           test -f "$RUNNER_TEMP/m4-boot/boot.json"
+          verify_log="$RUNNER_TEMP/m4-boot/bootimg-verify.log"
+          set +e
+          python3 - "$out" "$RUNNER_TEMP/m4-boot/boot.json" "$fd" <<'PY' 2>&1 | tee "$verify_log"
           python3 - "$out" "$RUNNER_TEMP/m4-boot/boot.json" "$fd" <<'PY'
           import hashlib
           import json
@@ -656,6 +667,31 @@ jobs:
               f"and a {len(tree)}-byte appended FDT"
           )
           PY
+          parser_rc="${PIPESTATUS[0]}"
+          set -e
+          if test "$parser_rc" -ne 0; then
+            echo "::error::boot image verifier failed with status $parser_rc"
+            while IFS= read -r line; do
+              echo "::error::boot verify: $line"
+            done < "$verify_log"
+            python3 - "$RUNNER_TEMP/m4-boot/boot.json" <<'PY'
+          import json
+          import sys
+
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          for key in (
+              "header_version", "ramdisk_bytes", "image_bytes", "image_sha256",
+              "kernel_sha256", "dtb_sha256", "fd_sha256",
+              "selected_fd_sha256", "shim_bytes", "hardware_tested",
+          ):
+              print(f"::error::boot.json {key}={report.get(key)!r}")
+          PY
+            od -An -tx1 -N96 "$out" > "$RUNNER_TEMP/m4-boot/header.txt"
+            while IFS= read -r line; do
+              echo "::error::boot header: $line"
+            done < "$RUNNER_TEMP/m4-boot/header.txt"
+            exit "$parser_rc"
+          fi
 
       - name: Collect verified firmware artifacts and provenance
         id: collect
