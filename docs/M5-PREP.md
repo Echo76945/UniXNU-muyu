@@ -25,6 +25,8 @@ encrypted output export to `muyu-macos.yml`.
    - steps: `kernel payload`
    - Xcode: `26.6`
    - runner: `macos-26-intel` if ARM runners stay queued
+   - ipsw_url:
+     `https://updates.cdn-apple.com/2026FallFCS/6074e110-d48d-40c2-b0e8-b611520941a3/iPad17,1,iPad17,2,iPad17,3,iPad17,4_27.0.1_24A446_Restore.ipsw`
    - data_seed_run_id: `46439426378`
    - data_seed_source_sha: `4da226e78b317e89f8b60793bd1c52a7851c39e8`
    - data_seed_packed_sha256:
