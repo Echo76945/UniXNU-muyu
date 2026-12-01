@@ -1,9 +1,11 @@
 # M5 BDS direct-start probe
 
-**Status:** the first BDS direct-start image executed on the device and showed
-only its yellow stage-1 marker. The six-stage follow-up build, artifact
-verification and offline composition all pass; its RAM-only device boot is
-pending. M5 remains pending until the device proves that XNU executed.
+**Status:** the six-stage image executed on the device and showed yellow then
+orange. The failure is therefore after the orange marker and before the blue
+direct-start marker; the next call in that image was the Qualcomm
+`DeviceBootManagerAfterConsole()`. The source has been reordered so UniXNU
+starts before that callback. M5 remains pending until the device proves that
+XNU executed.
 
 ## Observed failure
 
@@ -32,7 +34,7 @@ The follow-up uses six cumulative left-edge markers:
 
 1. Yellow is painted at entry to `PlatformBootManagerAfterConsole()`.
 2. Orange is painted after the platform console setup and immediately before
-   `DeviceBootManagerAfterConsole()`.
+   `StartUniXNUApplication()`.
 3. Blue is painted at entry to `StartUniXNUApplication()`.
 4. Cyan is painted after `GetSectionFromAnyFv()` finds UniXNU's
    `EFI_SECTION_PE32`.
@@ -41,14 +43,21 @@ The follow-up uses six cumulative left-edge markers:
 
 The patch does not construct a device path from BDS's loaded-image handle.
 UniXNU still scans all SimpleFileSystem handles for its configuration and
-payload. If the application returns, BDS continues to its existing Android
-fallback.
+payload. The direct start now runs before the Qualcomm
+`DeviceBootManagerAfterConsole()` implementation, which creates and signals
+the SD-card init event. If UniXNU returns, BDS still executes that callback and
+retains the existing Android fallback.
 
 Each left-edge block remains visible for at least 750 ms. The UniXNU
 application-entry top bar now remains visible for five seconds before the menu
 or loader can repaint it. The two indicators are independent: the left blocks
 locate firmware-side progress, while the top blocks locate application-side
 progress.
+
+The callback-reorder patch SHA-256 is
+`216b6bfe3064c1e4c5b9f0659e9c9f0fd38b68a37e0922c8a4b5e8d27d958a03`.
+Forward application, static verification, reverse restoration and clean-tree
+checking pass against the pinned Mu-Silicium checkout.
 
 The six-stage patch SHA-256 is
 `708693e74608f6219704e9cfc7fb4f2dd9e981c9ad4e213584caa0f2031097ee`.
@@ -136,13 +145,28 @@ pass. Two independent compose/prepare passes produced byte-identical base,
 payload and final boot images. Exact provenance is in
 `docs/evidence/M5-BDS-SIX-STAGE.json`.
 
+## Six-stage device result
+
+The authorized RAM-only boot ran at `2026-12-01T16:16:05+08:00`. Fastboot
+reported `Sending OKAY`, `Booting OKAY`, exit `0`, and `2.966` seconds total.
+The user observed yellow and orange left-edge stages. No blue, cyan, magenta or
+white stage appeared, the green top-edge bar did not appear, and the tablet
+flickered and rebooted to HyperOS.
+
+This places the failure after the orange marker and before the blue marker.
+The next operation in the six-stage image was the Qualcomm
+`DeviceBootManagerAfterConsole()`. Its source creates and signals the SD-card
+init event before returning. The callback-reorder source moves
+`StartUniXNUApplication()` ahead of that callback and executes the callback
+only if UniXNU returns.
+
 ## Device decision
 
 | Observation | Interpretation |
 | --- | --- |
 | No left-edge blocks | BDS did not enter `PlatformBootManagerAfterConsole()`, or no GOP was available |
 | One yellow left block | The callback was entered; a console-setup callback before orange did not complete |
-| Yellow and orange | Console setup completed; the device after-console callback or the transition to direct start did not complete |
+| Yellow and orange | Console setup completed; `StartUniXNUApplication()` did not reach its first statement |
 | Three blocks through blue | `StartUniXNUApplication()` was entered; the PE32 section lookup did not complete |
 | Four blocks through cyan | The UniXNU PE32 section was found; `LoadImage()` failed or did not return |
 | Five blocks through magenta | `LoadImage()` succeeded; `StartImage()` was not reached |
@@ -156,10 +180,10 @@ payload and final boot images. Exact provenance is in
 
 ## Next device action
 
-The six-stage image has not been sent to the device. A fresh explicit,
-single-use authorization is required for exactly one RAM-only `fastboot boot`
-of the candidate path above. Do not send the command until that authorization
-is received.
+The six-stage authorization is consumed. The callback-reorder source still
+needs a hosted firmware build, local artifact verification and a newly composed
+RAM-only candidate. A fresh explicit, single-use authorization is required
+before booting that new candidate.
 
 ## Safety
 

@@ -204,17 +204,19 @@ index fdf407b..8f55030 100644
    // Post Setup GOP
    PostGopSetup (&GopProtocol);
  
-@@ -123,8 +297,13 @@ PlatformBootManagerAfterConsole ()
+@@ -123,8 +297,15 @@ PlatformBootManagerAfterConsole ()
      YPos = ScreenHeight * 48 / 50;
    }
  
-+  // Mark the direct-start handoff after all earlier callbacks have returned.
++  // Mark the direct-start handoff after the earlier console callbacks.
 +  DrawUniXNUDirectStartProgress (GopProtocol, 2);
++
++  // Start UniXNU before the platform after-console callback. The Qualcomm
++  // implementation signals the SD-card init event here and can stall.
++  StartUniXNUApplication (GopProtocol);
 +
    // Execute Secondary After Console
    DeviceBootManagerAfterConsole ();
-+
-+  StartUniXNUApplication (GopProtocol);
  }
  
  VOID

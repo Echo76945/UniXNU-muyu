@@ -118,8 +118,8 @@ def main():
             ("GOP setup", "PostGopSetup (&GopProtocol);"),
             ("boot logo", "DisplayBootGraphic (BG_SYSTEM_LOGO);"),
             ("device-callback marker", "DrawUniXNUDirectStartProgress (GopProtocol, 2);"),
-            ("secondary after-console callback", "DeviceBootManagerAfterConsole ();"),
             ("direct UniXNU start", "StartUniXNUApplication (GopProtocol);"),
+            ("Android fallback after UniXNU returns", "DeviceBootManagerAfterConsole ();"),
         ),
     )
 
@@ -152,7 +152,7 @@ def main():
             {
                 "stage": 2,
                 "colour": "orange",
-                "meaning": "platform console setup completed before the device callback",
+                "meaning": "platform console setup completed before the direct UniXNU start",
             },
             {
                 "stage": 3,
