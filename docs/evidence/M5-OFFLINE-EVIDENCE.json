@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "offline_verified_device_test_pending",
+  "m5_pass": false,
+  "source": {
+    "run_id": 46556185903,
+    "attempt": 2,
+    "conclusion": "success",
+    "head_sha": "ff49bfc1332f7a640b7dfb001224aa4e70cf8924",
+    "url": "https://github.com/Echo76945/UniXNU-muyu/actions/runs/46556185903"
+  },
+  "artifact": {
+    "id": 15449845561,
+    "name": "muyu-m5-outputs-encrypted-46556185903-2",
+    "bytes": 56850939,
+    "sha256": "2d4d1145291ea2ab54911c71bbb0330dbc68a5e553882aae766fb159dadcb7be",
+    "github_digest_matched": true,
+    "embedded_encrypted_bytes": 56833184,
+    "embedded_encrypted_sha256": "c6571b2eb68bd0222e2031473327ba8441cbda0fbc79ca430e751a19fb202cf5",
+    "embedded_checksum_matched": true,
+    "decrypted_tar_bytes": 56833165,
+    "decrypted_tar_sha256": "5a1d045f04743a6324f89dc0fc61b12824f66c7d5541fe911ef0ef98d7b2972b"
+  },
+  "kernel": {
+    "local_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-outputs-plain\\kernel\\kernel.macho",
+    "bytes": 95780864,
+    "sha256": "859ee136674f85ce2b729a8ddc37b82310b8519cfec697f46591aad364dfe218",
+    "format": "MH_FILESET",
+    "architecture": "arm64e",
+    "metadata_matches": true,
+    "loadable": false,
+    "mapping_complete": false,
+    "runtime_qualified": false,
+    "missing_entries": 2,
+    "stubbed_entries": 19
+  },
+  "payload": {
+    "local_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-outputs-plain\\payload\\payload.img",
+    "bytes": 98566144,
+    "sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af",
+    "metadata_matches": true,
+    "embedded_kernel_sha256": "3eb44c45f18dc96f9602c387a751a314490291b03fd20dd949044f937e47fc87",
+    "adt_sha256": "e1b2ae5fd78eead5b243ef27a96bf8e2df780da1e8dc63c554a892835f8e09db",
+    "trust_cache_sha256": "dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf",
+    "data_seed_sha256": "258aa0382637b950b18116c0d7a96b0f40182c645f787a9b948bf20b00ceab80",
+    "fat32_traversal_matched": true
+  },
+  "boot_image": {
+    "local_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\boot\\muyu-m5-uefi-xnu.img",
+    "bytes": 101609472,
+    "sha256": "eddc01aa0512df7ca03ac770d2b27a188b3c173cfbbbf403d5bcb3d863265deb",
+    "header_version": 4,
+    "header_bytes": 1584,
+    "kernel_field_bytes": 3031699,
+    "kernel_field_sha256": "5c0b016a771315fea790e595e5ef0d45c45c14a47007a4e7a27b8007bdd347ec",
+    "kernel_field_matches_m4": true,
+    "ramdisk_bytes": 98566144,
+    "ramdisk_sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af",
+    "ramdisk_matches_payload": true,
+    "fd_sha256": "e31b5655d8232cc96d023b360779f5f7a291f9081752320623b325fb36d17a2f",
+    "dtb_sha256": "8c3c3d458d6aba40017d6ef230fca0b5bfbf858b3af312f5b474243bce6de535",
+    "structure_verified": true,
+    "device_boot_tested": false,
+    "hardware_tested": false,
+    "scope": "RAM-only fastboot boot candidate; no flash or persistent write"
+  },
+  "next_device_operation": {
+    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\boot\\muyu-m5-uefi-xnu.img",
+    "requires_explicit_authorization": true,
+    "writes_partition": false
+  }
+}
