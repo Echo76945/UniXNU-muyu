@@ -25,7 +25,7 @@ PAYLOAD_STAGES = (
 PAYLOAD_SETTLE_US = 250_000
 CONFIG_STAGES = (
     "configuration load started",
-    "SimpleFileSystem handles enumerated",
+    "payload SimpleFileSystem handle received",
     "payload ramdisk volume identified",
     "SimpleFileSystem protocol opened",
     "volume root opened",
@@ -180,15 +180,15 @@ def main():
     )
 
     require(
-        main_source.count("UniXNUPayloadProbe ();") == 1,
-        "Main.c must call the payload probe exactly once",
+        main_source.count("PayloadVolume = UniXNUPayloadProbe ();") == 1,
+        "Main.c must capture the payload-probe handle exactly once",
     )
     ordered(
         main_source,
         (
             ("connect all", "UniXNUConnectAll ();"),
-            ("payload probe", "UniXNUPayloadProbe ();"),
-            ("configuration load", "UniXNUConfigLoad (ImageHandle, &Config);"),
+            ("payload probe", "PayloadVolume = UniXNUPayloadProbe ();"),
+            ("configuration load", "UniXNUConfigLoad (ImageHandle, PayloadVolume, &Config);"),
         ),
     )
     require(
@@ -217,28 +217,25 @@ def main():
         ('"linux,initrd-end"', "initrd end property"),
         ("LocateHandleBuffer (ByProtocol, ProtocolGuid", "protocol enumeration"),
         ("PayloadProbeFindRamDiskHandle (", "cached ramdisk-handle lookup"),
-        ("UniXNUPayloadFileSystemHandle (", "cached ramdisk-handle accessor"),
+        ("return FileSystemHandle;", "returned ramdisk SFS handle"),
         ("&gEfiBlockIoProtocolGuid", "BlockIo lookup"),
         ("&gEfiSimpleFileSystemProtocolGuid", "SimpleFileSystem lookup"),
         ("Y          = Height - BarHeight", "bottom-edge placement"),
         ("UniXNUPayloadProbe (", "payload-probe implementation"),
     ):
         require(fragment in probe_source, f"payload probe is missing {description}")
-    accessor_start = probe_source.find("UniXNUPayloadFileSystemHandle (")
-    accessor_end = probe_source.find("PaintPayloadProbe (", accessor_start)
+    payload_probe_start = probe_source.find("UniXNUPayloadProbe (")
+    require(payload_probe_start >= 0, "cannot isolate the payload probe")
+    payload_probe_source = probe_source[payload_probe_start:]
     require(
-        accessor_start >= 0 and accessor_end > accessor_start,
-        "cannot isolate the ramdisk-handle accessor",
-    )
-    accessor_source = probe_source[accessor_start:accessor_end]
-    require(
-        "return PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid);"
-        in accessor_source,
-        "configuration load must perform a live ramdisk-handle lookup",
+        "FileSystemHandle = PayloadProbeFindRamDiskHandle (" in payload_probe_source
+        and "return FileSystemHandle;" in payload_probe_source,
+        "payload probe must return the same SFS handle used for stage 5",
     )
     require(
-        "mPayloadFileSystemHandle" not in probe_source,
-        "the ramdisk handle must not be retained in a static cache",
+        "EFI_HANDLE            PayloadVolume;" in main_source
+        and "PayloadVolume = UniXNUPayloadProbe ();" in main_source,
+        "Main.c must keep the returned payload handle in function scope",
     )
     ordered(
         probe_source,
@@ -304,13 +301,14 @@ def main():
         ("UniXNUConfigProbe (8, TRUE);", "file contents read"),
         ("UniXNUConfigProbe (9, TRUE);", "TOML parse"),
         ("UniXNUConfigProbe (10, Config->EntryCount != 0);", "entry discovery"),
-        ("RamDisk = UniXNUPayloadFileSystemHandle ();", "cached ramdisk volume"),
-        ("Loaded = TryVolume (Config, RamDisk, TRUE);", "prioritized ramdisk read"),
+        ("RamDiskSeen = (PayloadVolume != NULL);", "passed payload volume presence"),
+        ("Loaded = TryVolume (Config, PayloadVolume, TRUE);", "prioritized passed ramdisk read"),
     ):
         require(fragment in config_source, f"configuration probe is missing {description}")
     require(
-        "UniXNUPayloadFileSystemHandle (" in internal_source,
-        "cached ramdisk-handle declaration is missing",
+        "IN  EFI_HANDLE  PayloadVolume," in internal_source
+        and "IN  EFI_HANDLE  PayloadVolume," in config_source,
+        "payload-handle config parameter declaration/definition is missing",
     )
     for forbidden, description in (
         ("IsRamDiskVolume (", "duplicate ramdisk classifier"),
@@ -360,7 +358,7 @@ def main():
             "stage_order": list(CONFIG_STAGES),
             "settle_microseconds": CONFIG_SETTLE_US,
             "panel": "ten cumulative blocks below the top edge; pass is green, failure is red",
-            "ramdisk_handle_lookup": "live at configuration load",
+            "ramdisk_handle_lookup": "same handle returned by payload probe and passed to configuration load",
         },
         "files": {
             name: {

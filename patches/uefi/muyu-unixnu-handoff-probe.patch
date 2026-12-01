@@ -12,7 +12,7 @@ index 09dc570..c318828 100644
    if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)) &&
        (Loaded->LoadOptions != NULL) && (Loaded->LoadOptionsSize >= sizeof (mFirmwareMarker)) &&
 diff --git a/package/UniXNUPkg/Include/Library/UniXNULib.h b/package/UniXNUPkg/Include/Library/UniXNULib.h
-index a02ccf8..934c19d 100644
+index a02ccf8..647fb44 100644
 --- a/package/UniXNUPkg/Include/Library/UniXNULib.h
 +++ b/package/UniXNUPkg/Include/Library/UniXNULib.h
 @@ -44,4 +44,30 @@ UniXNURun (
@@ -39,7 +39,7 @@ index a02ccf8..934c19d 100644
 +  a non-empty /chosen initrd range, stage 4 is the ramdisk BlockIo path, and
 +  stage 5 is a SimpleFileSystem child of that path.
 +**/
-+VOID
++EFI_HANDLE
 +EFIAPI
 +UniXNUPayloadProbe (
 +  VOID
@@ -76,10 +76,10 @@ index 4b1e737..5aa2858 100644
    if (Entry->KextConfigError) {
      UniXNULog ("kext: invalid entry configuration; boot refused");
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Config.c b/package/UniXNUPkg/Library/UniXNULib/Config.c
-index 59db487..953b7f1 100644
+index 59db487..486bfb8 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Config.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Config.c
-@@ -1508,31 +1508,74 @@ STATIC
+@@ -1508,37 +1508,81 @@ STATIC
  BOOLEAN
  TryVolume (
    IN UNIXNU_CONFIG   *Config,
@@ -162,31 +162,35 @@ index 59db487..953b7f1 100644
    return TRUE;
  }
  
-@@ -1548,43 +1591,82 @@ UniXNUConfigLoad (
+ VOID
+ UniXNUConfigLoad (
+   IN  EFI_HANDLE  ImageHandle,
++  IN  EFI_HANDLE  PayloadVolume,
+   OUT UNIXNU_CONFIG   *Config
+   )
+ {
+@@ -1548,43 +1592,80 @@ UniXNUConfigLoad (
    UINTN                      Count;
    UINTN                      Index;
    BOOLEAN                    Loaded;
 +  BOOLEAN                    RamDiskSeen;
-+  EFI_HANDLE                 RamDisk;
    TOML_NODE                  *Root;
    CHAR8                      Error[96];
    CHAR16                     Label[64];
  
    ZeroMem (Config, sizeof (*Config));
    Loaded = FALSE;
-+  RamDiskSeen = FALSE;
-+  RamDisk = UniXNUPayloadFileSystemHandle ();
++  RamDiskSeen = (PayloadVolume != NULL);
 +  UniXNUConfigProbe (1, TRUE);
 +
 +  //
-+  // Repeat the same live lookup used by the payload probe. Retaining a handle
-+  // across calls did not survive on the device.
++  // Use the exact handle returned by the payload probe. Do not enumerate the
++  // protocol database a second time and risk selecting a different snapshot.
 +  //
-+  if (RamDisk != NULL) {
-+    RamDiskSeen = TRUE;
++  if (PayloadVolume != NULL) {
 +    UniXNUConfigProbe (2, TRUE);
 +    UniXNUConfigProbe (3, TRUE);
-+    Loaded = TryVolume (Config, RamDisk, TRUE);
++    Loaded = TryVolume (Config, PayloadVolume, TRUE);
 +  }
  
    //
@@ -196,7 +200,7 @@ index 59db487..953b7f1 100644
 -    Loaded = TryVolume (Config, Self->DeviceHandle);
 +  if (!Loaded && (Config->Error[0] == '\0') &&
 +      !EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Self)) &&
-+      ((RamDisk == NULL) || (Self->DeviceHandle != RamDisk)))
++      ((PayloadVolume == NULL) || (Self->DeviceHandle != PayloadVolume)))
 +  {
 +    Loaded = TryVolume (Config, Self->DeviceHandle, FALSE);
    }
@@ -207,7 +211,7 @@ index 59db487..953b7f1 100644
 +      UniXNUConfigProbe (2, TRUE);
        for (Index = 0; Index < Count && !Loaded && Config->Error[0] == '\0'; Index++) {
 -        Loaded = TryVolume (Config, Handles[Index]);
-+        if (Handles[Index] == RamDisk) {
++        if (Handles[Index] == PayloadVolume) {
 +          continue;
 +        }
 +
@@ -231,6 +235,7 @@ index 59db487..953b7f1 100644
    } else {
 +    if (!RamDiskSeen && (Config->Error[0] == '\0')) {
 +      UniXNUConfigProbe (3, FALSE);
++      AsciiStrCpyS (Config->Notice, sizeof (Config->Notice), "payload SFS handle missing");
 +    }
 +
      //
@@ -251,7 +256,7 @@ index 59db487..953b7f1 100644
  
      Status = TomlParse (mBuiltinConfig, sizeof (mBuiltinConfig) - 1, &Root, Error, sizeof (Error));
      ASSERT_EFI_ERROR (Status);
-@@ -1598,7 +1680,10 @@ UniXNUConfigLoad (
+@@ -1598,7 +1679,10 @@ UniXNUConfigLoad (
        // Only the actions are left. Say so instead of showing a menu that
        // looks complete.
        //
@@ -265,10 +270,10 @@ index 59db487..953b7f1 100644
  
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..6b36b69
+index 0000000..f894939
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,547 @@
+@@ -0,0 +1,542 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -417,15 +422,6 @@ index 0000000..6b36b69
 +
 +  FreePool (Handles);
 +  return Found;
-+}
-+
-+EFI_HANDLE
-+EFIAPI
-+UniXNUPayloadFileSystemHandle (
-+  VOID
-+  )
-+{
-+  return PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid);
 +}
 +
 +STATIC
@@ -769,13 +765,14 @@ index 0000000..6b36b69
 +  /chosen initrd range, the UniXNURamDiskDxe BlockIo path, and a SimpleFileSystem
 +  child of that path.
 +**/
-+VOID
++EFI_HANDLE
 +EFIAPI
 +UniXNUPayloadProbe (
 +  VOID
 +  )
 +{
 +  EFI_HOB_GUID_TYPE  *Hob;
++  EFI_HANDLE         FileSystemHandle;
 +  UINT64             Dtb;
 +  UINT64             Start;
 +  UINT64             End;
@@ -785,6 +782,7 @@ index 0000000..6b36b69
 +  Dtb   = 0;
 +  Start = 0;
 +  End   = 0;
++  FileSystemHandle = NULL;
 +  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
 +  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
 +    Stage = 1;
@@ -797,7 +795,8 @@ index 0000000..6b36b69
 +        Stage = 3;
 +        if (PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid) != NULL) {
 +          Stage = 4;
-+          if (PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid) != NULL) {
++          FileSystemHandle = PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid);
++          if (FileSystemHandle != NULL) {
 +            Stage = 5;
 +          }
 +        }
@@ -815,19 +814,33 @@ index 0000000..6b36b69
 +    End
 +    );
 +  PaintPayloadProbe (Stage);
++  return FileSystemHandle;
 +}
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-index e3a1220..a998a19 100644
+index e3a1220..43fb040 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
 +++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-@@ -314,10 +314,45 @@ UniXNUConfigLoad (
+@@ -311,13 +311,46 @@ typedef struct {
+ VOID
+ UniXNUConfigLoad (
+   IN  EFI_HANDLE  ImageHandle,
++  IN  EFI_HANDLE  PayloadVolume,
    OUT UNIXNU_CONFIG   *Config
    );
  
 +/**
++  Find the payload SimpleFileSystem handle and return it to the config loader.
++**/
++EFI_HANDLE
++EFIAPI
++UniXNUPayloadProbe (
++  VOID
++  );
++
++/**
 +  Record and paint a configuration-discovery stage.
 +
-+  Stage 1 starts config loading, stage 2 enumerates SimpleFileSystem handles,
++  Stage 1 starts config loading, stage 2 receives the payload SFS handle,
 +  stage 3 identifies the payload ramdisk, stages 4-8 follow the read path, and
 +  stages 9-10 cover TOML parsing and entry discovery.
 +**/
@@ -836,18 +849,6 @@ index e3a1220..a998a19 100644
 +UniXNUConfigProbe (
 +  IN UINTN    Stage,
 +  IN BOOLEAN  Success
-+  );
-+
-+/**
-+  Locate the payload SimpleFileSystem handle at configuration-load time.
-+
-+  This deliberately repeats the same lookup used by UniXNUPayloadProbe()
-+  instead of retaining a handle across calls.
-+**/
-+EFI_HANDLE
-+EFIAPI
-+UniXNUPayloadFileSystemHandle (
-+  VOID
 +  );
 +
  // ---------------------------------------------------------------------------
@@ -866,7 +867,7 @@ index e3a1220..a998a19 100644
  EFI_STATUS
  UniXNUReadFile (
    IN  EFI_HANDLE    Volume,
-@@ -326,6 +358,19 @@ UniXNUReadFile (
+@@ -326,6 +359,19 @@ UniXNUReadFile (
    OUT UINTN         *Size
    );
  
@@ -887,18 +888,28 @@ index e3a1220..a998a19 100644
  UniXNUFileExists (
    IN EFI_HANDLE    Volume,
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Main.c b/package/UniXNUPkg/Library/UniXNULib/Main.c
-index c54a57a..1407d1d 100644
+index c54a57a..2ce13c5 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Main.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Main.c
-@@ -84,6 +84,8 @@ UniXNURun (
+@@ -57,6 +57,7 @@ UniXNURun (
+   UNIXNU_CONFIG        Config;
+   UNIXNU_UI            Ui;
+   UNIXNU_INJECT_STATS  Stats;
++  EFI_HANDLE            PayloadVolume;
+   UINTN            Index;
+   BOOLEAN          Countdown;
+   UNIXNU_ENTRY         *Entry;
+@@ -84,7 +85,9 @@ UniXNURun (
    //
    UniXNUConnectAll ();
  
-+  UniXNUPayloadProbe ();
+-  UniXNUConfigLoad (ImageHandle, &Config);
++  PayloadVolume = UniXNUPayloadProbe ();
 +
-   UniXNUConfigLoad (ImageHandle, &Config);
++  UniXNUConfigLoad (ImageHandle, PayloadVolume, &Config);
    UniXNULog (
      "config: %u entries, %u drivers, %u dt patches, %u acpi tables, %u slices, %u kits loaded, %u skipped",
+     (UINT32)Config.EntryCount,
 diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
 index 2128590..49e9d9c 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf

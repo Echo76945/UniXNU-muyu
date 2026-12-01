@@ -138,16 +138,16 @@
     "m5_pass": false
   },
   "configuration_read_probe": {
-    "status": "device_boot_completed_visual_result_pending",
+    "status": "root_cause_identified_direct_handle_fix_pending_build",
     "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
-    "patch_sha256": "bc233dcc412e73f47b75994d464edd66aa77f416fc7e29285ea3b02583d921af",
+      "patch_sha256": "af68545d1575eb2d15e3b9ae11da4a2ac1bd1c08c3770964347aa91f6685aea8",
     "clean_apply_check": true,
     "reverse_apply_check": true,
     "verifier_status": "pass",
     "stage_count": 10,
     "stage_order": [
       "configuration load started",
-      "SimpleFileSystem handles enumerated",
+        "payload SimpleFileSystem handle received",
       "payload ramdisk volume identified",
       "SimpleFileSystem protocol opened",
       "volume root opened",
@@ -158,6 +158,23 @@
       "boot entries discovered"
     ],
     "display": "green passed blocks, red first failing block, dark-gray unvisited blocks",
+    "latest_device_observation": {
+      "workflow_run_id": 46645641429,
+      "payload_probe_green_blocks": 5,
+      "configuration_probe_green_blocks": 2,
+      "configuration_probe_first_red_stage": 3,
+      "menu_source": "built-in configuration",
+      "interpretation": "the configuration-time SFS-handle rediscovery returned NULL; UniXNUReadFile/TOML were not reached",
+      "shortened_payload_probe_delay_microseconds": 250000,
+      "short_delay_changed_result": false
+    },
+    "root_cause_fix": {
+      "description": "return the exact SFS handle found by payload stage 5 and pass it through UniXNURun to UniXNUConfigLoad instead of rediscovering it",
+      "clean_apply_check": true,
+      "reverse_apply_check": true,
+      "verifier_status": "pass",
+      "device_tested": false
+    },
     "build": {
       "run_id": 46636247727,
       "head_sha": "d1325c357496d99648a64d8ab35226cf94cb58ae",
