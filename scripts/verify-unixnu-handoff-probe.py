@@ -224,6 +224,22 @@ def main():
         ("UniXNUPayloadProbe (", "payload-probe implementation"),
     ):
         require(fragment in probe_source, f"payload probe is missing {description}")
+    accessor_start = probe_source.find("UniXNUPayloadFileSystemHandle (")
+    accessor_end = probe_source.find("PaintPayloadProbe (", accessor_start)
+    require(
+        accessor_start >= 0 and accessor_end > accessor_start,
+        "cannot isolate the ramdisk-handle accessor",
+    )
+    accessor_source = probe_source[accessor_start:accessor_end]
+    require(
+        "return PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid);"
+        in accessor_source,
+        "configuration load must perform a live ramdisk-handle lookup",
+    )
+    require(
+        "mPayloadFileSystemHandle" not in probe_source,
+        "the ramdisk handle must not be retained in a static cache",
+    )
     ordered(
         probe_source,
         (
@@ -233,8 +249,7 @@ def main():
             ("BlockIo", "PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid)"),
             (
                 "SimpleFileSystem",
-                "PayloadProbeFindRamDiskHandle (\n"
-                "                                       &gEfiSimpleFileSystemProtocolGuid",
+                "PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid)",
             ),
         ),
     )
@@ -345,7 +360,7 @@ def main():
             "stage_order": list(CONFIG_STAGES),
             "settle_microseconds": CONFIG_SETTLE_US,
             "panel": "ten cumulative blocks below the top edge; pass is green, failure is red",
-            "ramdisk_handle_reuse": True,
+            "ramdisk_handle_lookup": "live at configuration load",
         },
         "files": {
             name: {

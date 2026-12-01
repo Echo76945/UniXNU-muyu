@@ -179,8 +179,8 @@ index 59db487..953b7f1 100644
 +  UniXNUConfigProbe (1, TRUE);
 +
 +  //
-+  // The payload probe already found and validated this volume. Reuse that
-+  // handle instead of rediscovering it after the probe stalls.
++  // Repeat the same live lookup used by the payload probe. Retaining a handle
++  // across calls did not survive on the device.
 +  //
 +  if (RamDisk != NULL) {
 +    RamDiskSeen = TRUE;
@@ -268,7 +268,7 @@ new file mode 100644
 index 0000000..6b36b69
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,552 @@
+@@ -0,0 +1,547 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -307,7 +307,6 @@ index 0000000..6b36b69
 +STATIC BOOLEAN  mConfigProbeSeen;
 +STATIC BOOLEAN  mConfigProbeSuccess;
 +STATIC UINTN    mConfigProbeStage;
-+STATIC EFI_HANDLE  mPayloadFileSystemHandle;
 +
 +STATIC
 +UINT64
@@ -426,7 +425,7 @@ index 0000000..6b36b69
 +  VOID
 +  )
 +{
-+  return mPayloadFileSystemHandle;
++  return PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid);
 +}
 +
 +STATIC
@@ -782,12 +781,11 @@ index 0000000..6b36b69
 +  UINT64             End;
 +  UINTN              Stage;
 +
-+  Stage                    = 0;
-+  Dtb                      = 0;
-+  Start                    = 0;
-+  End                      = 0;
-+  mPayloadFileSystemHandle = NULL;
-+  Hob                      = GetFirstGuidHob (&mEntryArgHobGuid);
++  Stage = 0;
++  Dtb   = 0;
++  Start = 0;
++  End   = 0;
++  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
 +  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
 +    Stage = 1;
 +    Dtb   = ReadUnaligned64 ((CONST UINT64 *)GET_GUID_HOB_DATA (Hob));
@@ -799,10 +797,7 @@ index 0000000..6b36b69
 +        Stage = 3;
 +        if (PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid) != NULL) {
 +          Stage = 4;
-+          mPayloadFileSystemHandle = PayloadProbeFindRamDiskHandle (
-+                                       &gEfiSimpleFileSystemProtocolGuid
-+                                       );
-+          if (mPayloadFileSystemHandle != NULL) {
++          if (PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid) != NULL) {
 +            Stage = 5;
 +          }
 +        }
@@ -825,7 +820,7 @@ diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/
 index e3a1220..a998a19 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
 +++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-@@ -314,10 +314,42 @@ UniXNUConfigLoad (
+@@ -314,10 +314,45 @@ UniXNUConfigLoad (
    OUT UNIXNU_CONFIG   *Config
    );
  
@@ -844,7 +839,10 @@ index e3a1220..a998a19 100644
 +  );
 +
 +/**
-+  Return the payload SimpleFileSystem handle found by UniXNUPayloadProbe().
++  Locate the payload SimpleFileSystem handle at configuration-load time.
++
++  This deliberately repeats the same lookup used by UniXNUPayloadProbe()
++  instead of retaining a handle across calls.
 +**/
 +EFI_HANDLE
 +EFIAPI
