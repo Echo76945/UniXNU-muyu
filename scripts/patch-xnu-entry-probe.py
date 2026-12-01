@@ -405,11 +405,76 @@ def file_offset(va):
     raise SystemExit(f'{va:#x} is not in a file-backed segment of this kernel')
 
 
+def shift_layout(data):
+    """Shift the pinned probe layout to this kernel without requiring LLVM symbol tools."""
+    global ENTRY_VA, START_FIRST_CPU, MMU_ENABLE_VA, AFTER_MMU_VA, PANIC_VA, VINFO_VA, PANIC_CAVE_END, CAVES
+    delta = unixthread_pc(data) - ENTRY_VA
+    if delta:
+        ENTRY_VA += delta
+        START_FIRST_CPU += delta
+        MMU_ENABLE_VA += delta
+        AFTER_MMU_VA += delta
+        PANIC_CAVE_END += delta
+        CAVES = {stage: va + delta for stage, va in CAVES.items()}
+        PANIC_VA += delta
+        VINFO_VA += delta
+    return delta
+
+
 def branch(from_va, to_va):
     delta = (to_va - from_va) // 4
     if (to_va - from_va) % 4 or not -(1 << 25) <= delta < (1 << 25):
         raise SystemExit('Branch out of range')
     return 0x14000000 | (delta & 0x3FFFFFF)
+
+
+def mov_immediate(register, value, width):
+    """Encode MOVZ/MOVK for the zero and 0xffff halves this fill probe uses."""
+    if register < 0 or register > 31 or width not in (32, 64) or not 0 <= value < (1 << width):
+        raise SystemExit('Invalid fill-probe immediate')
+    sf = 0xD2800000 if width == 64 else 0x52800000
+    kf = 0x72800000 if width == 32 else 0xF2800000
+    words = []
+    shifts = range(0, width, 16)
+    for index, shift in enumerate(shifts):
+        part = (value >> shift) & 0xFFFF
+        if part or index == 0:
+            words.append((sf if index == 0 else kf) | (index << 21) | (part << 5) | register)
+    return words
+
+
+def fill_screen_code(colour, base, size):
+    """Return the hand-encoded AArch64 fill loop used when LLVM is unavailable."""
+    words = []
+    if base is None:
+        words += [0xF9401401]  # ldr x1, [x0, #0x28] : boot_args Video[0]
+    else:
+        words += mov_immediate(1, base, 64)
+    if size is None:
+        words += [
+            0xF9401C02,  # ldr x2, [x0, #0x38] : Video[2] row bytes
+            0xF9402403,  # ldr x3, [x0, #0x48] : Video[4] height
+            0x9B037C42,  # mul x2, x2, x3
+            0xD343FC42,  # lsr x2, x2, #3
+            0xD37DF042,  # lsl x2, x2, #3
+        ]
+    else:
+        words += mov_immediate(2, size, 64)
+    words += mov_immediate(6, colour, 32)
+    loop = len(words)
+    words += [
+        0x28811826,  # stp w6, w6, [x1], #8
+        0xF1002042,  # subs x2, x2, #8
+    ]
+    branch_index = len(words)
+    # AArch64 branches are relative to the branch instruction itself, not the next PC.
+    words.append(0x54000008 | (((loop - branch_index) & 0x7FFFF) << 5))  # b.hi loop
+    words += [
+        0xD5033F9F,  # dsb sy
+        0xD503205F,  # wfe
+        0x17FFFFFF,  # b .-4
+    ]
+    return b''.join(struct.pack('<I', word) for word in words)
 
 
 def assemble(source, va, symbols, workdir):
@@ -455,18 +520,27 @@ def main():
         raise SystemExit('--fb-probe-text must be one line of printable ASCII without quotes')
     data = bytearray(args.kernel.read_bytes())
     load_segments(data)
-    kernel_names = rebase(args.kernel, data)
+    # The whole-screen fill only needs the Mach-O layout and fixed probe cave.
+    # Keep it usable on a Windows host that has Python but no LLVM toolchain.
+    kernel_names = rebase(args.kernel, data) if args.fill_screen is None else {}
+    if args.fill_screen is not None:
+        shift_layout(data)
 
     def word(va):
         return struct.unpack_from('<I', data, file_offset(va))[0]
 
-    expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU), MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600}
+    expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU)}
+    if args.fill_screen is None:
+        expected.update({MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600})
     for va, value in expected.items():
         if word(va) != value:
             raise SystemExit(f'{va:#x} holds {word(va):#010x}, expected {value:#010x}: not the kernel these probes are for')
-    for va in CAVES.values():
-        if any(data[file_offset(va):file_offset(va) + CAVE_SIZE]):
-            raise SystemExit(f'Padding at {va:#x} is not empty')
+    if args.fill_screen is None:
+        for va in CAVES.values():
+            if any(data[file_offset(va):file_offset(va) + CAVE_SIZE]):
+                raise SystemExit(f'Padding at {va:#x} is not empty')
+    # A fill probe deliberately replaces the verified artifact's panic-screen
+    # cave and parks at the kernel entry, before any panic path can be reached.
 
     # (site, cave stage, symbols the cave is linked with)
     # The frame-buffer probe parks right after PE_create_console, so the entry bars
@@ -522,10 +596,15 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
-            source = (sources[stage] if stage in sources else
-                      RESET_BEFORE if (stage == 4 and args.reset_before) else
-                      SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay))
-            code = assemble(source, CAVES[stage], symbols, Path(tmp))
+            if args.fill_screen is not None:
+                width, height = args.fill_size if args.fill_size else (0, 0)
+                size = width * height * 4 if args.fill_size else None
+                code = fill_screen_code(args.fill_screen & 0xFFFFFFFF, args.fill_base, size)
+            else:
+                source = (sources[stage] if stage in sources else
+                          RESET_BEFORE if (stage == 4 and args.reset_before) else
+                          SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay))
+                code = assemble(source, CAVES[stage], symbols, Path(tmp))
             if len(code) > CAVE_SIZE:
                 raise SystemExit(f'Stage {stage} code is too large')
             data[file_offset(CAVES[stage]):file_offset(CAVES[stage]) + len(code)] = code
@@ -561,7 +640,8 @@ def main():
         description += (f', panic screen ({len(code):#x} bytes at {entry:#x}; common funnel at {common:#x};'
                         f' {trace_frames} frame link(s))')
     args.kernel.write_bytes(data)
-    bars = 'stage 1 blue bar, stage 2 magenta bar, ' if sites and not args.panic_screen else ''
+    bars = ('stage 1 blue bar, stage 2 magenta bar, '
+            if sites and not args.panic_screen and args.fill_screen is None else '')
     print(f'patched {args.kernel.name}: {bars}{description}')
 
 if __name__ == '__main__':

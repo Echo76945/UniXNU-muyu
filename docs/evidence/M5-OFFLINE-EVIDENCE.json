@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "offline_verified_device_test_pending",
+  "status": "offline_verified_device_boot_attempted_entry_not_proven",
   "m5_pass": false,
   "source": {
     "run_id": 46556185903,
@@ -61,13 +61,30 @@
     "fd_sha256": "e31b5655d8232cc96d023b360779f5f7a291f9081752320623b325fb36d17a2f",
     "dtb_sha256": "8c3c3d458d6aba40017d6ef230fca0b5bfbf858b3af312f5b474243bce6de535",
     "structure_verified": true,
-    "device_boot_tested": false,
-    "hardware_tested": false,
+    "device_boot_tested": true,
+    "hardware_tested": true,
     "scope": "RAM-only fastboot boot candidate; no flash or persistent write"
   },
+  "device_attempt": {
+    "timestamp": "2026-12-01T13:18:15+08:00",
+    "serial": "8c0eb373",
+    "fastboot_result": "Sending OKAY; Booting OKAY; exit 0",
+    "host_log": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-boot-attempt-20261201-131815.txt",
+    "observed_result": "black scrolling text followed by automatic restart; no attributable XNU proof",
+    "returned_to_hyperos": true,
+    "bootreason": "bootloader",
+    "photograph": {
+      "sha256": "0b2e25b6cf2a5e4500f6c7585440b473f7f1c47e411800c58b343b27df26e754",
+      "exif_datetime_original": "2026-11-30T22:09:34",
+      "accepted_as_this_run_evidence": false,
+      "reason": "byte-identical reuse of the archived M4 Project Silicium photograph"
+    }
+  },
   "next_device_operation": {
-    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\boot\\muyu-m5-uefi-xnu.img",
+    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill.img",
     "requires_explicit_authorization": true,
-    "writes_partition": false
+    "writes_partition": false,
+    "image_sha256": "e274df744a1c78263d4e8599ae188f3041228065c6f478e2542835f79d0e54ae",
+    "decision": "solid green panel proves XNU entry executed and the splash framebuffer is reachable"
   }
 }

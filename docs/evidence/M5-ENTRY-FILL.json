@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "prepared_offline_verified_device_boot_pending",
+  "source": {
+    "run_id": 46556185903,
+    "attempt": 2,
+    "base_boot_sha256": "eddc01aa0512df7ca03ac770d2b27a188b3c173cfbbbf403d5bcb3d863265deb",
+    "base_payload_sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af"
+  },
+  "device_attempt": {
+    "timestamp": "2026-12-01T13:18:15+08:00",
+    "fastboot_accepted": true,
+    "returned_to_hyperos": true,
+    "bootreason": "bootloader",
+    "xnu_entry_proven": false,
+    "old_photo_excluded_sha256": "0b2e25b6cf2a5e4500f6c7585440b473f7f1c47e411800c58b343b27df26e754",
+    "old_photo_exif_datetime": "2026-11-30T22:09:34"
+  },
+  "output": {
+    "boot_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill.img",
+    "boot_bytes": 101609472,
+    "boot_sha256": "e274df744a1c78263d4e8599ae188f3041228065c6f478e2542835f79d0e54ae",
+    "payload_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill-payload.img",
+    "payload_bytes": 98566144,
+    "payload_sha256": "460d7bac075d6ae08dfc86c65aa68dba0553eb105dd073dd030c3a62288dca5a",
+    "patched_kernel_sha256": "7c6c930c89fdea7e9dd380b6b8ee32ec12430ef38224bb5f9ad9b125d53bd63a"
+  },
+  "probe": {
+    "entry_va": "0xfffffff00aeed488",
+    "cave_va": "0xfffffff00aeed500",
+    "colour": "0xff00ff00",
+    "framebuffer_base": "0xe3940000",
+    "width": 3200,
+    "height": 2136,
+    "framebuffer_bytes": 27340800,
+    "behavior": "fill the splash framebuffer and park at XNU entry"
+  },
+  "integrity": {
+    "boot_header_version": 4,
+    "kernel_field_bytes": 3031699,
+    "kernel_field_sha256": "5c0b016a771315fea790e595e5ef0d45c45c14a47007a4e7a27b8007bdd347ec",
+    "kernel_field_unchanged": true,
+    "ramdisk_matches_payload": true,
+    "post_hmac_reseal_idempotent": true
+  },
+  "next_device_operation": {
+    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill.img",
+    "requires_explicit_authorization": true,
+    "writes_partition": false,
+    "pass_if": "the panel becomes and remains solid green, preferably with a new timestamped photograph",
+    "m5_pass": false
+  }
+}

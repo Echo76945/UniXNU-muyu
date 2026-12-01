@@ -1,10 +1,17 @@
 # M5 offline build evidence
 
-**Status:** offline package verified, physical XNU boot still pending.
+**Status:** offline package verified; one device boot attempted without
+attributable XNU evidence. A deterministic entry-fill diagnostic is prepared.
 
 This evidence proves that the successful GitHub Actions outputs were downloaded,
 authenticated, decrypted, cross-checked, and packed into a RAM-only Android boot
 image. It does not prove that XNU loaded or executed on the device.
+
+The subsequent RAM-only boot was accepted by fastboot at
+`2026-12-01T13:18:15+08:00`, but the device returned to HyperOS and reported
+`ro.boot.bootreason=bootloader`. The photograph supplied after the attempt was
+the already-archived M4 image from `2026-11-30 22:09:34`; its SHA-256 and EXIF
+time are unchanged, so it cannot establish this run's XNU behavior.
 
 ## Source run
 
@@ -110,12 +117,15 @@ must remain incomplete unless the device produces attributable evidence.
 
 ## Next device operation
 
-The candidate is intended for:
+The original candidate boot was attempted without attributable XNU evidence.
+The next diagnostic uses:
 
 ```text
-fastboot boot D:\muyu\artifacts\m5-run-46556185903\boot\muyu-m5-uefi-xnu.img
+fastboot boot D:\muyu\artifacts\m5-run-46556185903\entry-fill\muyu-m5-entry-fill.img
 ```
 
-This is RAM-only and does not flash a partition. It requires explicit user
-authorization before execution. Do not use `fastboot flash`, erase, restore, or
-relock commands.
+This entry-fill image is RAM-only and does not flash a partition. It paints the
+physical splash framebuffer at `0xE3940000`, size `3200x2136`, with
+`0xFF00FF00` at the XNU entry and parks. It requires explicit user authorization
+before execution. Do not use `fastboot flash`, erase, restore, or relock
+commands. Full details are in `docs/M5-ENTRY-FILL.md`.
