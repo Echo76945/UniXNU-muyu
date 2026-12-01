@@ -138,7 +138,7 @@
     "m5_pass": false
   },
   "configuration_read_probe": {
-    "status": "source_patch_ready_device_test_pending",
+    "status": "device_boot_completed_visual_result_pending",
     "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
     "patch_sha256": "bc233dcc412e73f47b75994d464edd66aa77f416fc7e29285ea3b02583d921af",
     "clean_apply_check": true,
@@ -157,7 +157,82 @@
       "TOML parsed",
       "boot entries discovered"
     ],
-    "display": "green passed blocks, red first failing block, dark-gray unvisited blocks"
+    "display": "green passed blocks, red first failing block, dark-gray unvisited blocks",
+    "build": {
+      "run_id": 46636247727,
+      "head_sha": "d1325c357496d99648a64d8ab35226cf94cb58ae",
+      "conclusion": "success",
+      "artifact_id": 15481204885,
+      "artifact_name": "muyu-uefi-fd-46636247727-1",
+      "artifact_bytes": 4508630,
+      "artifact_sha256": "858e0eb404f82fc7a4d17050cbd2e99f20fa372ab87b16d5b3e039b9afedd4af",
+      "sha256sums_entries": 29,
+      "sha256sums_checked": 29,
+      "sha256sums_failed": 0,
+      "fd_sha256": "f97890656ad0ed930c61663e71bc7f0a11887dcad6297b6ca33f8f8fd2d2dad9",
+      "uefi_boot_sha256": "f85e8a96fe05a12e04e2b839ca8e39672e134a6780bc268ae2987c6b80161230",
+      "kernel_field_sha256": "8ac989f944c774291f71d47b54d57249bf0edaa0d6b7e926e5d6843df89592b2"
+    },
+    "candidate": {
+      "path": "D:\\muyu\\artifacts\\m5-config-probe-run-46636247727\\entry-reset-6\\muyu-m5-entry-reset.img",
+      "bytes": 101609472,
+      "sha256": "fac5e40b9a941cbd1ba874459af560f3790be4e4a54b4f2dc404e313f62c7bbc",
+      "compose_report_sha256": "3e7db775e75b5f1394a87199df10e7c87daa75f42f28b5769ab9539f572f6106",
+      "payload_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset-repro\\muyu-m5-entry-reset-payload.img",
+      "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+      "embedded_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5"
+    },
+    "offline_verification": {
+      "entry_probe": {
+        "status": "pass",
+        "report_sha256": "48159e605749a2ff8cefea58b5e29c8851176e94e425e3764a89ee290c8e9d4f"
+      },
+      "adt": {
+        "status": "pass",
+        "report_sha256": "9d8f2f4ae23b979e5fbbc1111a2af93c34c4e159c7d39f5d1913cd7bffedf548",
+        "nodes": 20,
+        "window_bytes": 5100273664,
+        "window_is_contiguous": true
+      },
+      "boot_fdt": {
+        "status": "pass",
+        "report_sha256": "de24f5cd9eb4e06ccf89f04d1aa26adec22765610cd63a217651c83ad0d0340a",
+        "dtb_sha256": "2825642579aad226975365938f4eaeef7f87ddcb5811da536e10fac93e6e04f6",
+        "model": "Qualcomm Technologies, Inc. Muyu based on SM8635",
+        "initrd_start": "0x1000000",
+        "initrd_end": "0x6e00000"
+      }
+    },
+    "device_test": {
+      "attempted": true,
+      "serial": "8c0eb373",
+      "operation": "fastboot boot",
+      "writes_partition": false,
+      "command_started": "2026-12-01T19:34:37.7619674+08:00",
+      "fastboot_returned": "2026-12-01T19:34:40.5273133+08:00",
+      "fastboot_exit_code": 0,
+      "fastboot_output": [
+        "Sending 'boot.img' (99228 KB) OKAY",
+        "Booting OKAY",
+        "Finished. Total time: 2.735s"
+      ],
+      "adb_returned": "2026-12-01T19:36:07.9397282+08:00",
+      "boot_id": "1a68eb8b-446a-4718-b160-a1f2136f754e",
+      "boot_completed": true,
+      "boot_completed_observed": "2026-12-01T19:36:20.4776255+08:00",
+      "bootreason": "reboot,fastboot",
+      "kernel_btime": "2026-12-01T19:35:55+08:00"
+    },
+    "visual_observation": {
+      "status": "pending",
+      "do_not_infer_from_adb_timing": true,
+      "required_observations": [
+        "number of green blocks in the ten-stage row",
+        "first red block, if any",
+        "config read N/10 footer text, if present",
+        "menu configuration source and boot-entry status"
+      ]
+    }
   },
   "reproducibility": {
     "green_run_fd_sha256": "f5c7b37510c36f59b961ee89be0d85eb3b26fd5fbac7538627f50be0a2ce7370",
