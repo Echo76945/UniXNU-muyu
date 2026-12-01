@@ -216,6 +216,8 @@ def main():
         ('"linux,initrd-start"', "initrd start property"),
         ('"linux,initrd-end"', "initrd end property"),
         ("LocateHandleBuffer (ByProtocol, ProtocolGuid", "protocol enumeration"),
+        ("PayloadProbeFindRamDiskHandle (", "cached ramdisk-handle lookup"),
+        ("UniXNUPayloadFileSystemHandle (", "cached ramdisk-handle accessor"),
         ("&gEfiBlockIoProtocolGuid", "BlockIo lookup"),
         ("&gEfiSimpleFileSystemProtocolGuid", "SimpleFileSystem lookup"),
         ("Y          = Height - BarHeight", "bottom-edge placement"),
@@ -228,10 +230,11 @@ def main():
             ("entry HOB", "GetFirstGuidHob (&mEntryArgHobGuid)"),
             ("FDT header", "FdtCheckHeader"),
             ("initrd range", "PayloadProbeInitrdRange"),
-            ("BlockIo", "PayloadProbeHasRamDiskProtocol (&gEfiBlockIoProtocolGuid)"),
+            ("BlockIo", "PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid)"),
             (
                 "SimpleFileSystem",
-                "PayloadProbeHasRamDiskProtocol (&gEfiSimpleFileSystemProtocolGuid)",
+                "PayloadProbeFindRamDiskHandle (\n"
+                "                                       &gEfiSimpleFileSystemProtocolGuid",
             ),
         ),
     )
@@ -286,10 +289,22 @@ def main():
         ("UniXNUConfigProbe (8, TRUE);", "file contents read"),
         ("UniXNUConfigProbe (9, TRUE);", "TOML parse"),
         ("UniXNUConfigProbe (10, Config->EntryCount != 0);", "entry discovery"),
-        ("0xA9C6827C, 0x1BD8, 0x410C", "ramdisk vendor GUID"),
-        ("IsRamDiskVolume (", "ramdisk volume classifier"),
+        ("RamDisk = UniXNUPayloadFileSystemHandle ();", "cached ramdisk volume"),
+        ("Loaded = TryVolume (Config, RamDisk, TRUE);", "prioritized ramdisk read"),
     ):
         require(fragment in config_source, f"configuration probe is missing {description}")
+    require(
+        "UniXNUPayloadFileSystemHandle (" in internal_source,
+        "cached ramdisk-handle declaration is missing",
+    )
+    for forbidden, description in (
+        ("IsRamDiskVolume (", "duplicate ramdisk classifier"),
+        ("mRamDiskVendorGuid", "duplicate ramdisk GUID"),
+    ):
+        require(
+            forbidden not in config_source,
+            f"configuration probe still has {description}",
+        )
     for fragment, description in (
         ("PaintConfigProbe ();", "configuration probe painter"),
         ("Colour.Green    = 0xFF;", "passing-stage colour"),
@@ -330,6 +345,7 @@ def main():
             "stage_order": list(CONFIG_STAGES),
             "settle_microseconds": CONFIG_SETTLE_US,
             "panel": "ten cumulative blocks below the top edge; pass is green, failure is red",
+            "ramdisk_handle_reuse": True,
         },
         "files": {
             name: {

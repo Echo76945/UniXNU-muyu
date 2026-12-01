@@ -76,36 +76,16 @@ index 4b1e737..5aa2858 100644
    if (Entry->KextConfigError) {
      UniXNULog ("kext: invalid entry configuration; boot refused");
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Config.c b/package/UniXNUPkg/Library/UniXNULib/Config.c
-index 59db487..ca28464 100644
+index 59db487..953b7f1 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Config.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Config.c
-@@ -10,6 +10,7 @@
- #include "Internal.h"
- 
- #include <Library/FdtLib.h>
-+#include <Protocol/DevicePath.h>
- 
- //
- // UniXNU targets AArch64 UEFI only.
-@@ -25,6 +26,10 @@
- #define UNIXNU_KITS_DIR    "Kits"
- #define UNIXNU_KIT_MANIFEST  L"Kit.toml"
- 
-+STATIC CONST EFI_GUID  mRamDiskVendorGuid = {
-+  0xA9C6827C, 0x1BD8, 0x410C, { 0x88, 0x5A, 0xC4, 0x65, 0x00, 0xF7, 0xD8, 0x36 }
-+};
-+
- //
- // Used when no configuration file is found. Parsed with the same code path
- // as a file; removable-media loaders found on other volumes are added in
-@@ -1506,33 +1511,109 @@ ApplyRoot (
- 
- STATIC
+@@ -1508,31 +1508,74 @@ STATIC
  BOOLEAN
--TryVolume (
--  IN UNIXNU_CONFIG   *Config,
-+IsRamDiskVolume (
-   IN EFI_HANDLE  Volume
+ TryVolume (
+   IN UNIXNU_CONFIG   *Config,
+-  IN EFI_HANDLE  Volume
++  IN EFI_HANDLE      Volume,
++  IN BOOLEAN         RamDisk
    )
  {
 -  EFI_STATUS  Status;
@@ -113,42 +93,8 @@ index 59db487..ca28464 100644
 -  UINTN       Size;
 -  TOML_NODE   *Root;
 -  CHAR8       Error[96];
-+  EFI_DEVICE_PATH_PROTOCOL  *Path;
-+
-+  if ((Volume == NULL) ||
-+      EFI_ERROR (gBS->HandleProtocol (Volume, &gEfiDevicePathProtocolGuid, (VOID **)&Path)))
-+  {
-+    return FALSE;
-+  }
-+
-+  while (!IsDevicePathEnd (Path)) {
-+    if (DevicePathNodeLength (Path) < sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
-+      return FALSE;
-+    }
- 
+-
 -  Status = UniXNUReadFile (Volume, (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath), (VOID **)&Text, &Size);
-+    if ((DevicePathType (Path) == HARDWARE_DEVICE_PATH) &&
-+        (DevicePathSubType (Path) == HW_VENDOR_DP) &&
-+        (DevicePathNodeLength (Path) >= sizeof (VENDOR_DEVICE_PATH)) &&
-+        CompareGuid (&((CONST VENDOR_DEVICE_PATH *)Path)->Guid, &mRamDiskVendorGuid))
-+    {
-+      return TRUE;
-+    }
-+
-+    Path = NextDevicePathNode (Path);
-+  }
-+
-+  return FALSE;
-+}
-+
-+STATIC
-+BOOLEAN
-+TryVolume (
-+  IN UNIXNU_CONFIG   *Config,
-+  IN EFI_HANDLE      Volume,
-+  IN BOOLEAN         RamDisk
-+  )
-+{
 +  EFI_STATUS             Status;
 +  UNIXNU_READ_FILE_STEP  FailureStep;
 +  EFI_STATUS             FailureStatus;
@@ -216,12 +162,12 @@ index 59db487..ca28464 100644
    return TRUE;
  }
  
-@@ -1548,43 +1629,74 @@ UniXNUConfigLoad (
+@@ -1548,43 +1591,82 @@ UniXNUConfigLoad (
    UINTN                      Count;
    UINTN                      Index;
    BOOLEAN                    Loaded;
 +  BOOLEAN                    RamDiskSeen;
-+  BOOLEAN                    SelfIsRamDisk;
++  EFI_HANDLE                 RamDisk;
    TOML_NODE                  *Root;
    CHAR8                      Error[96];
    CHAR16                     Label[64];
@@ -229,22 +175,30 @@ index 59db487..ca28464 100644
    ZeroMem (Config, sizeof (*Config));
    Loaded = FALSE;
 +  RamDiskSeen = FALSE;
-+  SelfIsRamDisk = FALSE;
++  RamDisk = UniXNUPayloadFileSystemHandle ();
 +  UniXNUConfigProbe (1, TRUE);
++
++  //
++  // The payload probe already found and validated this volume. Reuse that
++  // handle instead of rediscovering it after the probe stalls.
++  //
++  if (RamDisk != NULL) {
++    RamDiskSeen = TRUE;
++    UniXNUConfigProbe (2, TRUE);
++    UniXNUConfigProbe (3, TRUE);
++    Loaded = TryVolume (Config, RamDisk, TRUE);
++  }
  
    //
    // The volume UniXNU was started from wins; then every other volume.
    //
-   if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Self))) {
+-  if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Self))) {
 -    Loaded = TryVolume (Config, Self->DeviceHandle);
-+    SelfIsRamDisk = IsRamDiskVolume (Self->DeviceHandle);
-+    if (SelfIsRamDisk) {
-+      RamDiskSeen = TRUE;
-+      UniXNUConfigProbe (2, TRUE);
-+      UniXNUConfigProbe (3, TRUE);
-+    }
-+
-+    Loaded = TryVolume (Config, Self->DeviceHandle, SelfIsRamDisk);
++  if (!Loaded && (Config->Error[0] == '\0') &&
++      !EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Self)) &&
++      ((RamDisk == NULL) || (Self->DeviceHandle != RamDisk)))
++  {
++    Loaded = TryVolume (Config, Self->DeviceHandle, FALSE);
    }
  
    if (!Loaded && (Config->Error[0] == '\0')) {
@@ -253,15 +207,11 @@ index 59db487..ca28464 100644
 +      UniXNUConfigProbe (2, TRUE);
        for (Index = 0; Index < Count && !Loaded && Config->Error[0] == '\0'; Index++) {
 -        Loaded = TryVolume (Config, Handles[Index]);
-+        BOOLEAN  IsRamDisk = IsRamDiskVolume (Handles[Index]);
-+
-+        if (IsRamDisk) {
-+          RamDiskSeen = TRUE;
-+          UniXNUConfigProbe (2, TRUE);
-+          UniXNUConfigProbe (3, TRUE);
++        if (Handles[Index] == RamDisk) {
++          continue;
 +        }
 +
-+        Loaded = TryVolume (Config, Handles[Index], IsRamDisk);
++        Loaded = TryVolume (Config, Handles[Index], FALSE);
        }
  
        FreePool (Handles);
@@ -271,6 +221,11 @@ index 59db487..ca28464 100644
    }
  
    if (Loaded) {
++    UniXNUConfigProbe (2, TRUE);
++    UniXNUConfigProbe (3, TRUE);
++    UniXNUConfigProbe (8, TRUE);
++    UniXNUConfigProbe (9, TRUE);
++    UniXNUConfigProbe (10, Config->EntryCount != 0);
 +    Config->Notice[0] = '\0';
      UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
    } else {
@@ -296,7 +251,7 @@ index 59db487..ca28464 100644
  
      Status = TomlParse (mBuiltinConfig, sizeof (mBuiltinConfig) - 1, &Root, Error, sizeof (Error));
      ASSERT_EFI_ERROR (Status);
-@@ -1598,7 +1710,10 @@ UniXNUConfigLoad (
+@@ -1598,7 +1680,10 @@ UniXNUConfigLoad (
        // Only the actions are left. Say so instead of showing a menu that
        // looks complete.
        //
@@ -310,10 +265,10 @@ index 59db487..ca28464 100644
  
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..6504ac2
+index 0000000..6b36b69
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,552 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -352,6 +307,7 @@ index 0000000..6504ac2
 +STATIC BOOLEAN  mConfigProbeSeen;
 +STATIC BOOLEAN  mConfigProbeSuccess;
 +STATIC UINTN    mConfigProbeStage;
++STATIC EFI_HANDLE  mPayloadFileSystemHandle;
 +
 +STATIC
 +UINT64
@@ -432,8 +388,8 @@ index 0000000..6504ac2
 +}
 +
 +STATIC
-+BOOLEAN
-+PayloadProbeHasRamDiskProtocol (
++EFI_HANDLE
++PayloadProbeFindRamDiskHandle (
 +  IN EFI_GUID  *ProtocolGuid
 +  )
 +{
@@ -442,24 +398,35 @@ index 0000000..6504ac2
 +  EFI_STATUS                Status;
 +  UINTN                     Count;
 +  UINTN                     Index;
-+  BOOLEAN                   Found;
++  EFI_HANDLE                Found;
 +
 +  Handles = NULL;
 +  Status  = gBS->LocateHandleBuffer (ByProtocol, ProtocolGuid, NULL, &Count, &Handles);
 +  if (EFI_ERROR (Status)) {
-+    return FALSE;
++    return NULL;
 +  }
 +
-+  Found = FALSE;
-+  for (Index = 0; Index < Count && !Found; Index++) {
++  Found = NULL;
++  for (Index = 0; Index < Count && (Found == NULL); Index++) {
 +    Path = NULL;
 +    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiDevicePathProtocolGuid, (VOID **)&Path))) {
-+      Found = PayloadProbeDevicePath (Path);
++      if (PayloadProbeDevicePath (Path)) {
++        Found = Handles[Index];
++      }
 +    }
 +  }
 +
 +  FreePool (Handles);
 +  return Found;
++}
++
++EFI_HANDLE
++EFIAPI
++UniXNUPayloadFileSystemHandle (
++  VOID
++  )
++{
++  return mPayloadFileSystemHandle;
 +}
 +
 +STATIC
@@ -815,11 +782,12 @@ index 0000000..6504ac2
 +  UINT64             End;
 +  UINTN              Stage;
 +
-+  Stage = 0;
-+  Dtb   = 0;
-+  Start = 0;
-+  End   = 0;
-+  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
++  Stage                    = 0;
++  Dtb                      = 0;
++  Start                    = 0;
++  End                      = 0;
++  mPayloadFileSystemHandle = NULL;
++  Hob                      = GetFirstGuidHob (&mEntryArgHobGuid);
 +  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
 +    Stage = 1;
 +    Dtb   = ReadUnaligned64 ((CONST UINT64 *)GET_GUID_HOB_DATA (Hob));
@@ -829,9 +797,12 @@ index 0000000..6504ac2
 +      Stage = 2;
 +      if (PayloadProbeInitrdRange ((VOID *)(UINTN)Dtb, &Start, &End)) {
 +        Stage = 3;
-+        if (PayloadProbeHasRamDiskProtocol (&gEfiBlockIoProtocolGuid)) {
++        if (PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid) != NULL) {
 +          Stage = 4;
-+          if (PayloadProbeHasRamDiskProtocol (&gEfiSimpleFileSystemProtocolGuid)) {
++          mPayloadFileSystemHandle = PayloadProbeFindRamDiskHandle (
++                                       &gEfiSimpleFileSystemProtocolGuid
++                                       );
++          if (mPayloadFileSystemHandle != NULL) {
 +            Stage = 5;
 +          }
 +        }
@@ -851,10 +822,10 @@ index 0000000..6504ac2
 +  PaintPayloadProbe (Stage);
 +}
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-index e3a1220..68ea619 100644
+index e3a1220..a998a19 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
 +++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-@@ -314,10 +314,33 @@ UniXNUConfigLoad (
+@@ -314,10 +314,42 @@ UniXNUConfigLoad (
    OUT UNIXNU_CONFIG   *Config
    );
  
@@ -870,6 +841,15 @@ index e3a1220..68ea619 100644
 +UniXNUConfigProbe (
 +  IN UINTN    Stage,
 +  IN BOOLEAN  Success
++  );
++
++/**
++  Return the payload SimpleFileSystem handle found by UniXNUPayloadProbe().
++**/
++EFI_HANDLE
++EFIAPI
++UniXNUPayloadFileSystemHandle (
++  VOID
 +  );
 +
  // ---------------------------------------------------------------------------
@@ -888,7 +868,7 @@ index e3a1220..68ea619 100644
  EFI_STATUS
  UniXNUReadFile (
    IN  EFI_HANDLE    Volume,
-@@ -326,6 +349,19 @@ UniXNUReadFile (
+@@ -326,6 +358,19 @@ UniXNUReadFile (
    OUT UINTN         *Size
    );
  
