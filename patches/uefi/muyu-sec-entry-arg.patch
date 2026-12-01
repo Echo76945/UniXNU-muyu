@@ -1,89 +1,201 @@
+diff --git a/Silicon/Silicium/SiliciumPkg/Sec/AArch64/Helper.S b/Silicon/Silicium/SiliciumPkg/Sec/AArch64/Helper.S
+index 053012d..e8df3ac 100644
+--- a/Silicon/Silicium/SiliciumPkg/Sec/AArch64/Helper.S
++++ b/Silicon/Silicium/SiliciumPkg/Sec/AArch64/Helper.S
+@@ -44,4 +44,64 @@ ASM_FUNC (SetupExceptionLevel2)
+ 
+   ret
+ 
++//
++// Cleans and invalidates every data cache level up to the Level of Coherence
++// by set/way. The previous stage runs with caches on, while SEC writes its
++// HOB list and heap with the MMU and caches off. Leaving those stale lines in
++// place can hide the SEC writes or let them be overwritten when caches resume.
++// Cleaning preserves what the previous stage wrote before invalidating.
++// Corrupts x0-x11; callable with the MMU on or off.
++//
++ASM_FUNC (SecCleanInvalidateDataCacheAll)
++  dmb   sy
++  mrs   x0, clidr_el1
++  and   x3, x0, #0x7000000          // LoC, shifted
++  lsr   x3, x3, #23                 // LoC * 2
++  cbz   x3, 5f
++  mrs   x1, id_aa64mmfr2_el1
++  ubfx  x8, x1, #20, #4             // CCIDX
++  mov   x10, #0                     // level * 2
++1:
++  add   x2, x10, x10, lsr #1
++  lsr   x1, x0, x2
++  and   x1, x1, #7                  // cache type of this level
++  cmp   x1, #2
++  b.lt  4f                          // no data cache here
++  msr   csselr_el1, x10
++  isb
++  mrs   x1, ccsidr_el1
++  and   x2, x1, #7
++  add   x2, x2, #4                  // log2 (line bytes)
++  cbz   x8, 6f
++  ubfx  x4, x1, #3, #21             // CCIDX: associativity - 1
++  ubfx  x7, x1, #32, #24            // CCIDX: sets - 1
++  b     7f
++6:
++  ubfx  x4, x1, #3, #10             // associativity - 1
++  ubfx  x7, x1, #13, #15            // sets - 1
++7:
++  clz   w5, w4                      // bit position of the way field
++2:
++  mov   x9, x4
++3:
++  lsl   x6, x9, x5
++  orr   x11, x10, x6                // way and level
++  lsl   x6, x7, x2
++  orr   x11, x11, x6                // set
++  dc    cisw, x11
++  subs  x9, x9, #1
++  b.ge  3b
++  subs  x7, x7, #1
++  b.ge  2b
++4:
++  add   x10, x10, #2
++  cmp   x3, x10
++  b.gt  1b
++5:
++  mov   x10, #0
++  msr   csselr_el1, x10
++  dsb   sy
++  isb
++  ret
++
+ ASM_FUNCTION_REMOVE_IF_UNREFERENCED
 diff --git a/Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S b/Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S
-index 0c05ffa..5c8d930 100644
+index 0c05ffa..c337bcf 100644
 --- a/Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S
 +++ b/Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S
-@@ -13,6 +13,10 @@
+@@ -13,6 +13,23 @@
  .set CTRL_SPAN_BIT, BIT23
  
  ASM_FUNC (_ModuleEntryPoint)
-+  // Keep the firmware's x0 (the device tree pointer) across the platform
-+  // initialisation; x19 is callee-saved, so the calls below preserve it.
-+  mov   x19, x0
++  // The previous stage may enter with SPSel=0. Exceptions are then taken on
++  // the stale SP_EL1 instead of the stack set up below, so select SP_ELx
++  // first; the stack pointer written in MainEntryPoint is then SP_EL1.
++  msr   SPSel, #1
++  isb
++
++  // SEC is about to make its first store, so clean the cache lines the
++  // previous stage filled first. Keep x0 in x20 across the cache helper.
++  mov   x20, x0
++  bl    ASM_PFX (SecCleanInvalidateDataCacheAll)
++  mov   x0, x20
++
++  // Keep the firmware's x0 (the device tree pointer) in a slot in SEC's
++  // entry section before platform initialisation.
++  adr   x1, ASM_PFX (gSecEntryArg0)
++  str   x0, [x1]
 +
    // Do Platform Specific Initialization
    bl    ASM_PFX (PlatformAssemblyInitialize)
  
-@@ -50,14 +54,15 @@ ASM_PFX (MainEntryPoint):
-   cmp   x0, x2
-   b.lt  0b
- 
--  // Set Jump Location
--  ldr   x0, =ASM_PFX (SecEntry)
-+  // Pass the device tree pointer as SecEntry's first argument
-+  mov   x0, x19
- 
-   // Clear Frame Pointer
-   mov   x29, xzr
- 
-   // Jump to C Code
--  blr   x0
-+  ldr   x16, =ASM_PFX (SecEntry)
-+  blr   x16
+@@ -61,3 +78,9 @@ ASM_PFX (MainEntryPoint):
  
    // Do Infinite Spin
    b     .
++
++  // First argument of the previous stage, written once at entry.
++  .align 3
++  .global ASM_PFX (gSecEntryArg0)
++ASM_PFX (gSecEntryArg0):
++  .quad 0
 diff --git a/Silicon/Silicium/SiliciumPkg/Sec/Sec.c b/Silicon/Silicium/SiliciumPkg/Sec/Sec.c
-index 8d586b3..8f512da 100644
+index 8d586b3..4b82fd4 100644
 --- a/Silicon/Silicium/SiliciumPkg/Sec/Sec.c
 +++ b/Silicon/Silicium/SiliciumPkg/Sec/Sec.c
-@@ -18,6 +18,16 @@
+@@ -18,6 +18,12 @@
  
  #include "Sec.h"
  
-+//
-+// The device tree pointer the firmware passed in x0. UniXNURamDiskDxe
-+// looks it up through this GUID to publish the payload volume.
-+//
-+STATIC CONST EFI_GUID  mEntryArgHobGuid = {
-+  0xDAEE82E6, 0x8090, 0x4E72, { 0xBF, 0xB9, 0x78, 0xC1, 0x3C, 0xD4, 0xE3, 0x59 }
-+};
++// First argument (x0) of the previous stage, saved by ModuleEntryPoint.S.
++extern UINT64  gSecEntryArg0;
 +
-+STATIC UINT64  mEntryArg = 0;
++// Helper.S: clean and invalidate every data cache level by set/way.
++extern VOID  SecCleanInvalidateDataCacheAll (VOID);
 +
  #ifndef MDEPKG_NDEBUG
  STATIC
  VOID
-@@ -118,6 +128,19 @@ SecMain (VOID)
+@@ -130,9 +136,22 @@ SecMain (VOID)
      return;
    }
  
+   // Run Library Cconstructors
+   ProcessLibraryConstructorList ();
+ 
 +  //
-+  // Publish the device tree pointer the firmware handed over in x0.
++  // Publish the first argument the previous stage entered SEC with. A
++  // Linux-style loader passes the FDT address in x0. Build the HOB after all
++  // SEC library constructors have run, but before the firmware volume is
++  // decompressed and handed to DXE.
 +  //
-+  DEBUG ((DEBUG_ERROR, "UNIXNUSEC: entry argument 0x%lx\n", mEntryArg));
-+  if (mEntryArg != 0) {
-+    UINT64  *EntryArg;
++  {
++    UINT64  EntryArg;
 +
-+    EntryArg = BuildGuidHob (&mEntryArgHobGuid, sizeof (UINT64));
-+    if (EntryArg != NULL) {
-+      *EntryArg = mEntryArg;
-+    }
++    EntryArg = gSecEntryArg0;
++    BuildGuidDataHob (&gSiliciumEntryArgHobGuid, &EntryArg, sizeof (EntryArg));
 +  }
 +
-   // Build CPU HOB
-   BuildCpuHob (ArmGetPhysicalAddressBits (), PcdGet8 (PcdPrePiCpuIoSize));
- 
-@@ -148,8 +173,12 @@ SecMain (VOID)
+   // Decompress all FVs
+   Status = DecompressFirstFv ();
+   if (EFI_ERROR (Status)) {
+@@ -148,8 +167,12 @@ SecMain (VOID)
  }
  
  VOID
--SecEntry (VOID)
-+SecEntry (
-+  IN UINT64  Dtb
-+  )
+ SecEntry (VOID)
  {
-+  mEntryArg = Dtb;
++  // Clean and invalidate the previous stage's cache lines before SEC writes
++  // its HOB list and heap with the MMU and caches off.
++  SecCleanInvalidateDataCacheAll ();
 +
    // Disable Data Cache
    ArmDisableDataCache ();
+ 
+@@ -159,9 +182,10 @@ SecMain (VOID)
+   // Enable Instruction Cache
+   ArmEnableInstructionCache ();
+ 
+-  // Invalidate Stack & UEFI FD D-Cache
+-  InvalidateDataCacheRange ((VOID *)FixedPcdGet64 (PcdCPUCoresStackBase), FixedPcdGet32 (PcdCPUCorePrimaryStackSize));
+-  InvalidateDataCacheRange ((VOID *)FixedPcdGet64 (PcdFdBaseAddress),     FixedPcdGet32 (PcdFdSize));
++  // Write back and invalidate Stack & UEFI FD D-Cache. A plain invalidate
++  // would discard the entry slot and live stack frames if data caching is on.
++  WriteBackInvalidateDataCacheRange ((VOID *)FixedPcdGet64 (PcdCPUCoresStackBase), FixedPcdGet32 (PcdCPUCorePrimaryStackSize));
++  WriteBackInvalidateDataCacheRange ((VOID *)FixedPcdGet64 (PcdFdBaseAddress),     FixedPcdGet32 (PcdFdSize));
+ 
+   // Verify Exception Vector Table
+   ASSERT (((UINTN)SecVectorTable & ARM_VECTOR_TABLE_ALIGNMENT) == 0);
+diff --git a/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf b/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf
+index 79afd19..3a0a8a9 100644
+--- a/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf
++++ b/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf
+@@ -52,6 +52,7 @@
+ 
+ [Guids]
+   gArmMpCoreInfoGuid
++  gSiliciumEntryArgHobGuid
+ 
+ [Pcd]
+   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+diff --git a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dec b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dec
+index 99cd697..d6a355d 100644
+--- a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dec
++++ b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dec
+@@ -10,6 +10,10 @@
+ [Guids]
+   gSiliciumPkgTokenSpaceGuid          = { 0x055720A6, 0xA739, 0x0047, { 0xBE, 0xC1, 0x67, 0xFC, 0x38, 0x34, 0x54, 0x53 } }
+ 
++  # HOB holding the first argument (x0) the previous stage entered SEC with.
++  # A Linux-style boot loader passes the physical address of a flattened DT.
++  gSiliciumEntryArgHobGuid            = { 0xDAEE82E6, 0x8090, 0x4E72, { 0xBF, 0xB9, 0x78, 0xC1, 0x3C, 0xD4, 0xE3, 0x59 } }
++
+ [Protocols]
+   gKeypadDeviceProtocolGuid           = { 0xA412C1AC, 0x0295, 0x4AE3, { 0xB5, 0x9F, 0x52, 0x23, 0x1F, 0x26, 0x55, 0x4D } }
  
