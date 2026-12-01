@@ -86,6 +86,20 @@ The patch starts UniXNU directly at the end of
 or on a device path built from BDS's loaded-image handle. The verifier checks
 the load/start order and records both source hashes in the firmware artifact.
 
+`muyu-sec-entry-arg.patch` applies after the integration patch to the pinned
+Mu-Silicium SEC. Upstream SEC starts a new call chain by overwriting x0, so the
+device-tree pointer supplied by the bootloader never reaches DXE.
+`UniXNURamDiskDxe` consequently reports `no entry argument HOB`, the payload
+FAT volume never appears, and the UniXNU menu falls back to its built-in
+configuration with `no boot entry found`.
+
+The patch saves x0 in the AArch64 callee-saved x19 register across platform
+assembly initialization, passes it into `SecEntry`, and publishes it as a
+`UINT64` in HOB `DAEE82E6-8090-4E72-BFB9-78C13CD4E359` after SEC memory
+initialization. The workflow applies and verifies the source handoff, while
+`verify-firmware-fd.py` requires the unique `UNIXNUSEC: entry argument` marker
+in the expanded FVMAIN so a firmware built without the producer cannot pass.
+
 `muyu-darwinboot-stage-probe.patch` applies to pinned DarwinBoot
 `5243c68ec332a227fe3680cd5da6d5a0e127035c`, which UniXNU
 `5fb27f3eece0512210eecfea18c551600db8e5b3` records. It adds four persistent

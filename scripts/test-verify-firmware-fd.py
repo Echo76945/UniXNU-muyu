@@ -134,6 +134,16 @@ class FirmwareVolumeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "extended header size"):
             verifier.parse_fv(volume, 0, "test FV")
 
+    def test_sec_entry_argument_constants(self):
+        self.assertEqual(
+            str(verifier.ENTRY_ARG_GUID),
+            "daee82e6-8090-4e72-bfb9-78c13cd4e359",
+        )
+        self.assertEqual(
+            verifier.ENTRY_ARG_MARKER,
+            b"UNIXNUSEC: entry argument",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

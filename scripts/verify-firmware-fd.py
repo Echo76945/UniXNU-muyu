@@ -14,6 +14,8 @@ FD_SIZE = 0x300000
 MAX_FV = 64 << 20
 LZMA_GUID = uuid.UUID("ee4e5898-3914-4259-9d6e-dc7bd79403cf")
 FVMAIN_GUID = uuid.UUID("cd8d4c84-20ad-4073-8a28-3400fae05941")
+ENTRY_ARG_GUID = uuid.UUID("daee82e6-8090-4e72-bfb9-78c13cd4e359")
+ENTRY_ARG_MARKER = b"UNIXNUSEC: entry argument"
 REQUIRED_MODULES = {
     "UniXNU": uuid.UUID("9b665204-a133-47a2-9396-9e2b370a4e25"),
     "UniXNUDxe": uuid.UUID("29b950cf-586d-49ea-9d71-f88645ccdaf6"),
@@ -161,6 +163,12 @@ def verify(path):
     inner = parse_fv(expanded, 8, "FVMAIN")
     if inner["name_guid"] is None or inner["name_guid"].lower() != str(FVMAIN_GUID):
         fail(f"FVMAIN name GUID is {inner['name_guid']}, expected {FVMAIN_GUID}")
+    entry_arg_guid_count = expanded.count(ENTRY_ARG_GUID.bytes_le)
+    entry_arg_marker_count = expanded.count(ENTRY_ARG_MARKER)
+    if entry_arg_marker_count == 0:
+        fail("FVMAIN does not contain the SEC entry-argument producer")
+    if entry_arg_guid_count == 0:
+        fail("FVMAIN does not contain the SEC entry-argument HOB GUID")
 
     present = {item["guid"].lower() for item in inner["files"]}
     required = {}
@@ -191,6 +199,12 @@ def verify(path):
             "files": inner["files"],
         },
         "required_modules": required,
+        "sec_entry_argument": {
+            "guid": str(ENTRY_ARG_GUID),
+            "guid_occurrences": entry_arg_guid_count,
+            "producer_marker": ENTRY_ARG_MARKER.decode("ascii"),
+            "producer_marker_occurrences": entry_arg_marker_count,
+        },
         "valid": True,
         "hardware_tested": False,
         "m4_status": "BLOCKED",
