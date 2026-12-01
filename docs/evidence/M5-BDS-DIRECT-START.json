@@ -119,9 +119,17 @@
   },
   "follow_up_diagnostic": {
     "status": "offline_verified_device_boot_pending",
+    "source_run_id": 46603954348,
+    "artifact_id": 15465197200,
     "patch_sha256": "708693e74608f6219704e9cfc7fb4f2dd9e981c9ad4e213584caa0f2031097ee",
-    "patched_boot_manager_sha256": "6f59cabcf8d6508a183b622375079fb100fc80d731611d07f84e213eef285d47",
-    "patched_boot_manager_inf_sha256": "5136a7d77c26f614424075c44d3f67dd7f747f655247e07f27e7f5c715b4781d",
+    "patched_boot_manager_sha256_lf": "61e6248e2cdac33d0a7993b8db05c075d04c8e4a625a60269ff82cb41c517054",
+    "patched_boot_manager_inf_sha256_lf": "0e0a415ccc1d459a9366fa0353d203ec459a99bccfd63d782ed752b1189d874a",
+    "patched_boot_manager_sha256_crlf": "6f59cabcf8d6508a183b622375079fb100fc80d731611d07f84e213eef285d47",
+    "patched_boot_manager_inf_sha256_crlf": "5136a7d77c26f614424075c44d3f67dd7f747f655247e07f27e7f5c715b4781d",
+    "firmware_fd_sha256": "c84a72b89b4eaba309578e46aaec619447777f48d6b7c4fdafe87b9356ade230",
+    "uefi_boot_sha256": "e61024971a88919e34ea7d91261a429736a822375cbee8a40350360337a8eda1",
+    "final_candidate_sha256": "f492b81bc816b48babb0466e4a1cbf33f838bfbae304f80bff149fc716911713",
+    "evidence_file": "docs/evidence/M5-BDS-SIX-STAGE.json",
     "progress_count": 6,
     "progress_blocks": [
       {

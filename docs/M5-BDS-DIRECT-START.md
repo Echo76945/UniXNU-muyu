@@ -1,9 +1,9 @@
 # M5 BDS direct-start probe
 
 **Status:** the first BDS direct-start image executed on the device and showed
-only its yellow stage-1 marker. A six-stage follow-up is prepared and statically
-verified; its RAM-only device boot is pending. M5 remains pending until the
-device proves that XNU executed.
+only its yellow stage-1 marker. The six-stage follow-up build, artifact
+verification and offline composition all pass; its RAM-only device boot is
+pending. M5 remains pending until the device proves that XNU executed.
 
 ## Observed failure
 
@@ -100,6 +100,42 @@ tablet rebooted to HyperOS. This proves that
 could not distinguish a fault before `StartUniXNUApplication()` from failure
 inside the firmware-volume lookup.
 
+## Six-stage offline build
+
+Hosted run `46603954348` completed successfully from
+`f4ba29d5945b58008b96155407f7988db9ff8e19`. Artifact
+`muyu-uefi-fd-46603954348-1` is artifact ID `15465197200`; its ZIP is
+`4495471` bytes with SHA-256
+`1ddc02c1ad3c9fa74e217579eba65b545e4e07631fd934a1a2f5aed78627a902`.
+All `28/28` entries in `SHA256SUMS.txt` pass.
+
+- UEFI FD SHA-256:
+  `c84a72b89b4eaba309578e46aaec619447777f48d6b7c4fdafe87b9356ade230`
+- UEFI boot image SHA-256:
+  `e61024971a88919e34ea7d91261a429736a822375cbee8a40350360337a8eda1`
+- Patched `BootManager.c` SHA-256 on Linux/LF:
+  `61e6248e2cdac33d0a7993b8db05c075d04c8e4a625a60269ff82cb41c517054`
+- Patched `BootManagerLib.inf` SHA-256 on Linux/LF:
+  `0e0a415ccc1d459a9366fa0353d203ec459a99bccfd63d782ed752b1189d874a`
+
+The verified UEFI boot image was composed with the existing verified payload
+and the six-second XNU entry-reset probe. The RAM-only candidate is:
+
+`D:\muyu\artifacts\m5-six-stage-run-46603954348\entry-reset-6\muyu-m5-entry-reset.img`
+
+- Bytes: `101609472`
+- SHA-256:
+  `f492b81bc816b48babb0466e4a1cbf33f838bfbae304f80bff149fc716911713`
+- Payload SHA-256:
+  `5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816`
+- Embedded kernel SHA-256:
+  `13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5`
+
+The firmware verifier, BDS verifier, entry-probe verifier and ADT verifier all
+pass. Two independent compose/prepare passes produced byte-identical base,
+payload and final boot images. Exact provenance is in
+`docs/evidence/M5-BDS-SIX-STAGE.json`.
+
 ## Device decision
 
 | Observation | Interpretation |
@@ -117,6 +153,13 @@ inside the firmware-volume lookup.
 | Four dark-gray or green bottom blocks | DarwinBoot's patched `Boot()` was entered |
 | Four green bottom blocks plus top bar | DarwinBoot reached `DarwinEnter` |
 | Left blocks plus `muyu: UniXNU ...` text | The firmware-side status text confirms the corresponding failure |
+
+## Next device action
+
+The six-stage image has not been sent to the device. A fresh explicit,
+single-use authorization is required for exactly one RAM-only `fastboot boot`
+of the candidate path above. Do not send the command until that authorization
+is received.
 
 ## Safety
 
