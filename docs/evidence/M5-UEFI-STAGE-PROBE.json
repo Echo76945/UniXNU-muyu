@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "hosted_build_and_offline_packaging_pass_device_observation_pending",
+  "status": "device_test_no_darwinboot_bottom_blocks_pre_handoff_probe_prepared",
   "m5_pass": false,
   "source": {
     "run_id": 46589491990,
@@ -82,15 +82,85 @@
     "root_policies_placeholder_zeroed": true
   },
   "device_test": {
-    "attempted": false,
-    "authorization_required": true,
+    "attempted": true,
+    "authorization": "explicit_single_use_consumed",
+    "started_at": "2026-12-01T14:31:46+08:00",
+    "finished_at": "2026-12-01T14:31:49+08:00",
     "writes_partition": false,
-    "boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\entry-reset-6\\muyu-m5-entry-reset.img"
+    "boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\entry-reset-6\\muyu-m5-entry-reset.img",
+    "fastboot": {
+      "sending": "OKAY",
+      "booting": "OKAY",
+      "exit_code": 0,
+      "total_seconds": 2.719,
+      "log_path": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\m5-stage-probe-boot-attempt-20261201.txt",
+      "log_bytes": 1038,
+      "log_sha256": "18866291c093e8daf79ca99ceadc783a36a5e118c9e3920270009bc4bfe9fda7"
+    },
+    "recovery": {
+      "adb_returned_at": "2026-12-01T14:32:41+08:00",
+      "sys_boot_completed": 1,
+      "ro_boot_bootreason": "bootloader",
+      "boot_id": "81f7ff2c-a0f8-4782-8253-1194bc23464d"
+    },
+    "observation": {
+      "sequence": [
+        "UEFI driver-loading text",
+        "QSEE/SMC compatibility errors",
+        "Project Silicium logo",
+        "brief flicker and reboot to HyperOS"
+      ],
+      "qsee_or_smc_text": [
+        "QseeResponse->result = 0xE",
+        "Status = 0x7",
+        "QseeResponse->result = 0xE",
+        "Status = 0x7",
+        "SMC Invoke call failed ret 0x10",
+        "IQSEEComCompatAppLoader_loadFromBuffer failed ret = 16"
+      ],
+      "bottom_dark_blocks": 0,
+      "bottom_green_blocks": 0,
+      "darwin_enter_top_bar": false,
+      "conclusion": "DarwinBoot post-GOP Boot() probe was not reached; the failure point is earlier and remains ambiguous"
+    },
+    "photos": {
+      "project_silicium": {
+        "path": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\photos\\stage-probe-20261201-01-silicium.jpg",
+        "bytes": 1807778,
+        "sha256": "b7ffaf29b8329bd16966a8224c286d6da96191c0f385503a59cd9bc886a57b95"
+      },
+      "qsee_smc_errors": {
+        "path": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\photos\\stage-probe-20261201-02-driver-error.jpg",
+        "bytes": 2534687,
+        "sha256": "dc4d6c69331466926e6fa4a704789cc566eb74994f4f5c02eb79f84af503aae3"
+      },
+      "driver_loading": {
+        "path": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\photos\\stage-probe-20261201-03-driver-load.jpg",
+        "bytes": 3065907,
+        "sha256": "37c9346edb3202b2b6d57a3c054b77abc472d983560e61c208b115ce597e8bb9"
+      }
+    }
+  },
+  "follow_up_probe": {
+    "document": "docs/M5-HANDOFF-PROBE.md",
+    "unixnu_sha": "5fb27f3eece0512210eecfea18c551600db8e5b3",
+    "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
+    "patch_sha256": "cddfb9476c79236c58f106e7946a8c59070994bd1d9fb1f195966e33c890ba7f",
+    "static_verifier": "scripts/verify-unixnu-handoff-probe.py",
+    "stage_count": 4,
+    "stage_order": [
+      "UniXNU application entry",
+      "UniXNUBootEntry called",
+      "loader protocol located",
+      "immediately before Loader->Boot"
+    ],
+    "hosted_build_status": "pending"
   },
   "safety": {
-    "device_operation_performed": false,
+    "device_operation_performed": true,
     "partition_written": false,
-    "fastboot_boot_sent": false,
+    "fastboot_boot_sent": true,
+    "authorization_consumed": true,
     "flash_erase_restore_format_or_relock": false
   }
 }

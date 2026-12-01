@@ -1,8 +1,10 @@
 # M5 UEFI stage probe
 
-**Status:** hosted firmware build and offline RAM-only packaging PASS; device
-observation pending. M5 itself remains pending until the physical device proves
-that XNU executed.
+**Status:** hosted firmware build, offline RAM-only packaging and one authorized
+device test completed. The device did not paint any DarwinBoot stage block, so
+the probe did not prove that `Boot()` was reached. A separate pre-DarwinBoot
+handoff probe is now being built. M5 remains pending until the physical device
+proves that XNU executed.
 
 ## Why this probe exists
 
@@ -131,21 +133,79 @@ between boot ramdisk and payload, and POST HMAC metadata.
 The evidence is recorded in
 `docs/evidence/M5-UEFI-STAGE-PROBE.json`.
 
-## Device test pending
+## Device test
 
-No device operation was performed for this image. The previous single-use
-`fastboot boot` authorization was consumed by the twenty-second entry-reset
-attempt, so a new explicit authorization is required before booting:
+After explicit authorization, the image was booted RAM-only at
+`2026-12-01T14:31:46+08:00`:
 
 ```text
 fastboot boot D:\muyu\artifacts\m5-stage-probe-run-46589491990\entry-reset-6\muyu-m5-entry-reset.img
 ```
 
-The operator should report the bottom-edge blocks and whether the top green
-`DarwinEnter` bar appears. A successful stage-probe observation would narrow
-the handoff failure, but M5 remains pending until XNU execution itself is
-proven. Never use `fastboot flash`, erase, restore, format or relock for this
-diagnostic.
+Fastboot reported `Sending OKAY`, `Booting OKAY`, exit `0`, and finished in
+`2.719` seconds. ADB returned at approximately `14:32:41`; Android reported
+`sys.boot_completed=1`, `ro.boot.bootreason=bootloader`, and boot ID
+`81f7ff2c-a0f8-4782-8253-1194bc23464d`.
+
+The observed display sequence was:
+
+1. UEFI driver-loading text.
+2. QSEE/SMC compatibility errors.
+3. The Project Silicium logo.
+4. A brief flicker, then a reboot into HyperOS.
+
+The visible QSEE text included:
+
+```text
+QseeResponse->result = 0xE
+Status = 0x7
+QseeResponse->result = 0xE
+Status = 0x7
+SMC Invoke call failed ret 0x10
+IQSEEComCompatAppLoader_loadFromBuffer failed ret = 16
+```
+
+These errors come from the prebuilt `ScmDxeCompat.efi` path and are not, by
+themselves, evidence that they caused the later reset.
+
+No bottom-edge blocks appeared, including the four dark-gray baseline blocks.
+The top green `DarwinEnter` bar did not appear either. Therefore this test
+proves only that DarwinBoot did not reach the post-GOP probe in `Boot()`; it
+does not distinguish failure before starting `UniXNU.efi`, failure in the
+UniXNU boot manager, failure to find the loader protocol, or a crash in early
+DarwinBoot before `ReadBootVideo()`.
+
+Host log:
+
+`D:\muyu\artifacts\m5-stage-probe-run-46589491990\m5-stage-probe-boot-attempt-20261201.txt`
+
+- Bytes: `1038`
+- SHA-256:
+  `18866291c093e8daf79ca99ceadc783a36a5e118c9e3920270009bc4bfe9fda7`
+
+Photographs:
+
+| Observation | File | SHA-256 |
+| --- | --- | --- |
+| Driver loading | `photos/stage-probe-20261201-03-driver-load.jpg` | `37c9346edb3202b2b6d57a3c054b77abc472d983560e61c208b115ce597e8bb9` |
+| QSEE/SMC errors | `photos/stage-probe-20261201-02-driver-error.jpg` | `dc4d6c69331466926e6fa4a704789cc566eb74994f4f5c02eb79f84af503aae3` |
+| Project Silicium | `photos/stage-probe-20261201-01-silicium.jpg` | `b7ffaf29b8329bd16966a8224c286d6da96191c0f385503a59cd9bc886a57b95` |
+
+This authorization has been consumed. No additional device boot is permitted
+without a new explicit authorization. Never use `fastboot flash`, erase,
+restore, format or relock for this diagnostic.
+
+## Pre-DarwinBoot follow-up
+
+The follow-up image adds four cumulative blocks along the top edge:
+
+1. `UniXNUApplicationEntry()` started.
+2. `UniXNUBootEntry()` was called.
+3. The DarwinBoot loader protocol was located.
+4. Immediately before `Loader->Boot()`.
+
+These blocks are separate from DarwinBoot's bottom-edge stages. The exact
+decision table and build provenance are in `docs/M5-HANDOFF-PROBE.md`.
 
 ## Safety
 
