@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "hosted_build_and_offline_packaging_pass_device_observation_pending",
+  "m5_pass": false,
+  "source": {
+    "run_id": 46589491990,
+    "attempt": 1,
+    "conclusion": "success",
+    "head_sha": "4c0f6a305ea8dd9e56f9d5fd8e7220fde6bcafae",
+    "url": "https://github.com/Echo76945/UniXNU-muyu/actions/runs/46589491990"
+  },
+  "artifact": {
+    "id": 15458259480,
+    "name": "muyu-uefi-fd-46589491990-1",
+    "bytes": 4488075,
+    "sha256": "83a7de78702e0b1cf7e7649177e0de79cf093cd203868ae760af8883704ca581",
+    "sha256sums_entries": 26,
+    "sha256sums_checked": 26,
+    "sha256sums_failed": 0
+  },
+  "firmware": {
+    "fd_bytes": 3145728,
+    "fd_sha256": "6b879d2e5d905e74cb32eb8debcebd7a6f96aebddd90c4551f5f3eb5756daa2a",
+    "uefi_boot_bytes": 3043328,
+    "uefi_boot_sha256": "e330c1b888790a65a2f65d1751257f4fcb7f8c438c3a67d3055ee038addd3e42",
+    "kernel_field_bytes": 3032079,
+    "kernel_field_sha256": "5b2ec6ce001cc304c2b2ebd8ea70fa413082f32855a4da0ff342e72681dd946f",
+    "darwinboot_sha": "5243c68ec332a227fe3680cd5da6d5a0e127035c",
+    "patched_driver_sha256": "17a2f57db8ef6714836757e367a2ccd2e7d5e23153862e3317cac3577d1acbec",
+    "patch_diff_sha256": "216671127ca3fa4b64a5754ee297c80d94a791f9a211130aa5069694619d35ed",
+    "stage_verification": "pass",
+    "stage_count": 4,
+    "stage_order": [
+      "kernel read and parsed",
+      "device tree and sidecars validated",
+      "memory window populated",
+      "final memory map prepared"
+    ],
+    "handoff_marker": "top green bar in DarwinEnter"
+  },
+  "composed_base": {
+    "path": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\composed-base\\muyu-m5-stage-base.img",
+    "bytes": 101609472,
+    "sha256": "653fcd0ae87d4a043d72c02b9932b44ca6d89d37c38539d80497f02411f754eb",
+    "input_payload_sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af",
+    "ramdisk_matches_payload": true,
+    "header_compatible": true
+  },
+  "final_candidate": {
+    "path": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\entry-reset-6\\muyu-m5-entry-reset.img",
+    "bytes": 101609472,
+    "sha256": "138c8ce4de0bb674d9f14329065337533ac4ed90384a713c51dc795c4df77475",
+    "payload_bytes": 98566144,
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "patched_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5",
+    "post_hmac_metadata_sha256": "6586b965a713ee64d9e9434fb99d48c74c465f720c4dd84cfaf5442150b27a80",
+    "entry_va": "0xfffffff00aeed488",
+    "entry_target_va": "0xfffffff00aeed500",
+    "probe_code_bytes": 64,
+    "reset_delay_seconds": 6,
+    "boot_ramdisk_matches_payload": true,
+    "post_hmac_metadata_matches_kernel": true
+  },
+  "reproducibility": {
+    "independent_output_directory": "D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\entry-reset-6-repro",
+    "base_identical": true,
+    "payload_identical": true,
+    "final_boot_identical": true,
+    "base_sha256": "653fcd0ae87d4a043d72c02b9932b44ca6d89d37c38539d80497f02411f754eb",
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "final_boot_sha256": "138c8ce4de0bb674d9f14329065337533ac4ed90384a713c51dc795c4df77475"
+  },
+  "adt_verification": {
+    "status": "pass",
+    "adt_bytes": 13420,
+    "adt_sha256": "e1b2ae5fd78eead5b243ef27a96bf8e2df780da1e8dc63c554a892835f8e09db",
+    "nodes": 20,
+    "root": "/device-tree",
+    "ramdisk_placeholder_zeroed": true,
+    "trustcache_placeholder_zeroed": true,
+    "root_policies_placeholder_zeroed": true
+  },
+  "device_test": {
+    "attempted": false,
+    "authorization_required": true,
+    "writes_partition": false,
+    "boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-stage-probe-run-46589491990\\entry-reset-6\\muyu-m5-entry-reset.img"
+  },
+  "safety": {
+    "device_operation_performed": false,
+    "partition_written": false,
+    "fastboot_boot_sent": false,
+    "flash_erase_restore_format_or_relock": false
+  }
+}
