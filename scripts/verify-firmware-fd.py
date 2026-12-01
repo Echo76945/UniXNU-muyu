@@ -152,6 +152,24 @@ def decompress_fvmain(firmware, outer):
     return matches[0][1]
 
 
+def verify_sec_entry_argument(outer_fv, expanded_fvmain):
+    guid_bytes = ENTRY_ARG_GUID.bytes_le
+    outer_guid_count = outer_fv.count(guid_bytes)
+    outer_marker_count = outer_fv.count(ENTRY_ARG_MARKER)
+    if outer_marker_count == 0:
+        fail("outer FVMAIN_COMPACT does not contain the SEC entry-argument producer")
+    if outer_guid_count == 0:
+        fail("outer FVMAIN_COMPACT does not contain the SEC entry-argument HOB GUID")
+    return {
+        "guid": str(ENTRY_ARG_GUID),
+        "producer_container": "outer FVMAIN_COMPACT",
+        "guid_occurrences": outer_guid_count,
+        "producer_marker": ENTRY_ARG_MARKER.decode("ascii"),
+        "producer_marker_occurrences": outer_marker_count,
+        "inner_fvmain_guid_occurrences": expanded_fvmain.count(guid_bytes),
+    }
+
+
 def verify(path):
     data = path.read_bytes()
     if len(data) != FD_SIZE:
@@ -163,12 +181,10 @@ def verify(path):
     inner = parse_fv(expanded, 8, "FVMAIN")
     if inner["name_guid"] is None or inner["name_guid"].lower() != str(FVMAIN_GUID):
         fail(f"FVMAIN name GUID is {inner['name_guid']}, expected {FVMAIN_GUID}")
-    entry_arg_guid_count = expanded.count(ENTRY_ARG_GUID.bytes_le)
-    entry_arg_marker_count = expanded.count(ENTRY_ARG_MARKER)
-    if entry_arg_marker_count == 0:
-        fail("FVMAIN does not contain the SEC entry-argument producer")
-    if entry_arg_guid_count == 0:
-        fail("FVMAIN does not contain the SEC entry-argument HOB GUID")
+    sec_entry_argument = verify_sec_entry_argument(
+        data[:outer["length"]],
+        expanded,
+    )
 
     present = {item["guid"].lower() for item in inner["files"]}
     required = {}
@@ -199,12 +215,7 @@ def verify(path):
             "files": inner["files"],
         },
         "required_modules": required,
-        "sec_entry_argument": {
-            "guid": str(ENTRY_ARG_GUID),
-            "guid_occurrences": entry_arg_guid_count,
-            "producer_marker": ENTRY_ARG_MARKER.decode("ascii"),
-            "producer_marker_occurrences": entry_arg_marker_count,
-        },
+        "sec_entry_argument": sec_entry_argument,
         "valid": True,
         "hardware_tested": False,
         "m4_status": "BLOCKED",

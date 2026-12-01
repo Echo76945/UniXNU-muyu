@@ -144,6 +144,29 @@ class FirmwareVolumeTests(unittest.TestCase):
             b"UNIXNUSEC: entry argument",
         )
 
+    def test_sec_entry_argument_is_required_in_outer_fv(self):
+        outer = (
+            verifier.ENTRY_ARG_GUID.bytes_le
+            + verifier.ENTRY_ARG_MARKER
+        )
+
+        report = verifier.verify_sec_entry_argument(outer, b"")
+
+        self.assertEqual(report["producer_container"], "outer FVMAIN_COMPACT")
+        self.assertEqual(report["guid_occurrences"], 1)
+        self.assertEqual(report["producer_marker_occurrences"], 1)
+        self.assertEqual(report["inner_fvmain_guid_occurrences"], 0)
+
+    def test_sec_entry_argument_marker_missing_outside_inner_fv_is_rejected(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            "outer FVMAIN_COMPACT does not contain the SEC entry-argument producer",
+        ):
+            verifier.verify_sec_entry_argument(
+                verifier.ENTRY_ARG_GUID.bytes_le,
+                verifier.ENTRY_ARG_MARKER,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

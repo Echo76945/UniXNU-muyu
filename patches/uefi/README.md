@@ -98,7 +98,9 @@ assembly initialization, passes it into `SecEntry`, and publishes it as a
 `UINT64` in HOB `DAEE82E6-8090-4E72-BFB9-78C13CD4E359` after SEC memory
 initialization. The workflow applies and verifies the source handoff, while
 `verify-firmware-fd.py` requires the unique `UNIXNUSEC: entry argument` marker
-in the expanded FVMAIN so a firmware built without the producer cannot pass.
+and GUID in the uncompressed outer `FVMAIN_COMPACT` volume so a firmware built
+without the producer cannot pass. The inner LZMA-expanded FVMAIN remains
+responsible for the DXE consumer modules.
 
 `muyu-darwinboot-stage-probe.patch` applies to pinned DarwinBoot
 `5243c68ec332a227fe3680cd5da6d5a0e127035c`, which UniXNU
