@@ -75,6 +75,17 @@ its full-width `DarwinEnter` bar. The workflow applies the patch, verifies the
 call order, includes the new source in the captured diff and records the
 verification report in the firmware artifact.
 
+`muyu-bds-direct-unixnu-start.patch` applies to the pinned Mu-Silicium
+BootManagerLib after the integration patch. The most recent physical-device
+run displayed `UniXNUDxe.efi` in the driver map but no stage-1 handoff block,
+which means the application entry was not reached before BDS selected Android.
+The patch starts UniXNU directly at the end of
+`PlatformBootManagerAfterConsole()` by reading `UniXNU.efi`'s PE32 section with
+`GetSectionFromAnyFv()` and passing that buffer to `LoadImage()` and
+`StartImage()`. This avoids relying on the registrar's late `BootOrder` update
+or on a device path built from BDS's loaded-image handle. The verifier checks
+the load/start order and records both source hashes in the firmware artifact.
+
 `muyu-darwinboot-stage-probe.patch` applies to pinned DarwinBoot
 `5243c68ec332a227fe3680cd5da6d5a0e127035c`, which UniXNU
 `5fb27f3eece0512210eecfea18c551600db8e5b3` records. It adds four persistent

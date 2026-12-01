@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "hosted_build_offline_packaging_and_reproducibility_pass_device_test_pending",
+  "status": "device_test_completed_no_handoff_block_bds_direct_start_prepared",
   "m5_pass": false,
   "source": {
     "run_id": 46594841884,
@@ -114,15 +114,38 @@
     "root_policies_placeholder_zeroed": true
   },
   "device_test": {
-    "attempted": false,
-    "authorization_required": true,
+    "attempted": true,
+    "authorized": true,
+    "started_at": "2026-12-01T15:19:09.8771631+08:00",
+    "finished_at": "2026-12-01T15:19:14.7494519+08:00",
+    "fastboot_exit": 0,
+    "sending_status": "OKAY",
+    "sending_seconds": 2.462,
+    "booting_status": "OKAY",
+    "booting_seconds": 0.185,
+    "adb_returned_at": "2026-12-01T15:20:05.6151282+08:00",
+    "boot_completed": "1",
+    "bootreason": "bootloader",
+    "boot_id": "b1eb36ce-1325-49e4-bc1b-c7938caf5372",
+    "top_edge_stage_blocks_observed": 0,
+    "bottom_edge_stage_blocks_observed": 0,
+    "darwin_enter_bar_observed": false,
+    "visible_sequence": [
+      "UEFI driver-loading text",
+      "QSEE/SMC compatibility errors",
+      "Project Silicium logo",
+      "brief flicker",
+      "reboot to HyperOS"
+    ],
+    "result": "no_handoff_probe_stage_observed",
+    "interpretation": "UniXNU application entry was not proven; the next probe starts UniXNU directly from BDS after console initialization",
     "writes_partition": false,
     "boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-handoff-probe-run-46594841884\\entry-reset-6\\muyu-m5-entry-reset.img"
   },
   "safety": {
-    "device_operation_performed": false,
+    "device_operation_performed": true,
     "partition_written": false,
-    "fastboot_boot_sent": false,
+    "fastboot_boot_sent": true,
     "flash_erase_restore_format_or_relock": false
   }
 }

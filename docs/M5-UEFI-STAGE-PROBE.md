@@ -207,7 +207,11 @@ The follow-up image adds four cumulative blocks along the top edge:
 These blocks are separate from DarwinBoot's bottom-edge stages. The exact
 decision table and build provenance are in `docs/M5-HANDOFF-PROBE.md`.
 Hosted build `46594841884` and the independent RAM-only packaging pass both
-succeeded; the next device test requires a new explicit authorization.
+succeeded. The authorized handoff-probe boot at `15:19:09+08:00` again showed
+no top or bottom probe block and returned to HyperOS. Because `UniXNUDxe.efi`
+was mapped but `UniXNUApplicationEntry()` was not reached, the next diagnostic
+starts UniXNU directly from BDS after console initialization. A new explicit
+authorization is required before testing that image.
 
 ## Safety
 

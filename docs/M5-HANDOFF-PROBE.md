@@ -1,8 +1,10 @@
 # M5 pre-DarwinBoot handoff probe
 
-**Status:** hosted build, artifact verification, offline RAM-only packaging and
-byte-for-byte reproducibility PASS; device observation pending. M5 remains
-pending until the physical device proves that XNU executed.
+**Status:** hosted build, artifact verification, offline RAM-only packaging,
+byte-for-byte reproducibility and one authorized device test complete. The
+device did not paint any handoff block, so UniXNU application entry was not
+proven. A BDS direct-start probe is now prepared. M5 remains pending until the
+physical device proves that XNU executed.
 
 ## Why this probe exists
 
@@ -109,19 +111,35 @@ pass produced a byte-identical base, payload and final boot image.
 
 Exact provenance is in `docs/evidence/M5-HANDOFF-PROBE.json`.
 
-## Device test pending
+## Device test
 
-No device operation was performed for the handoff image. The previous
-single-use `fastboot boot` authorization was consumed by the DarwinBoot
-bottom-stage image. A new explicit authorization is required before running:
+After explicit authorization, the handoff image was booted RAM-only at
+`2026-12-01T15:19:09+08:00`:
 
 ```text
 fastboot boot D:\muyu\artifacts\m5-handoff-probe-run-46594841884\entry-reset-6\muyu-m5-entry-reset.img
 ```
 
-The operator should report the number of green top-edge blocks, the number of
-green bottom-edge blocks, and whether the full-width top `DarwinEnter` bar
-appears.
+Fastboot reported `Sending OKAY`, `Booting OKAY`, exit `0`, and finished in
+`2.715` seconds; the complete host command span was `4.872` seconds. ADB
+returned at `2026-12-01T15:20:05+08:00`; Android reported
+`sys.boot_completed=1`, `ro.boot.bootreason=bootloader`, and boot ID
+`b1eb36ce-1325-49e4-bc1b-c7938caf5372`.
+
+The display again showed the UEFI driver-loading text, QSEE/SMC compatibility
+errors and the Project Silicium logo, followed by a brief flicker and reset to
+HyperOS. No top-edge handoff block appeared, including the stage-1 block at the
+first executable statement of `UniXNUApplicationEntry()`. No bottom block or
+`DarwinEnter` bar appeared.
+
+The driver-loading text includes `UniXNUDxe.efi`, proving that the image was
+mapped but not that its entry point completed before BDS selected Android.
+The next diagnostic is
+`patches/uefi/muyu-bds-direct-unixnu-start.patch`; its decision table is in
+`docs/M5-BDS-DIRECT-START.md`.
+
+This authorization has been consumed. No additional device boot is permitted
+without a new explicit authorization.
 
 ## Safety
 

@@ -1,0 +1,95 @@
+diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
+--- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
++++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
+@@ -8,6 +8,8 @@
+ 
+ #include <Library/PcdLib.h>
+ #include <Library/DebugLib.h>
++#include <Library/DxeServicesLib.h>
++#include <Pi/PiFirmwareFile.h>
+ #include <Library/AcpiTableUpdateLib.h>
+ #include <Library/DeviceBootManagerLib.h>
+ #include <Library/PlatformBootManagerLib.h>
+@@ -32,6 +35,11 @@ STATIC UINTN YPos = 0;
+ //
+ STATIC CONST CHAR8 *ComboMessage = "[Volume Up] Boot Manager";
+ 
++// UniXNU.efi in the firmware volume (FILE_GUID in UniXNUPkg/Application/UniXNU).
++STATIC EFI_GUID mUniXNUFileGuid = {
++  0x9B665204, 0xA133, 0x47A2, { 0x93, 0x96, 0x9E, 0x2B, 0x37, 0x0A, 0x4E, 0x25 }
++};
++
+ VOID
+ EFIAPI
+ PlatformBootManagerBeforeConsole ()
+@@ -94,6 +101,50 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
+   *GopProtocol = LocalGopProtocol;
+ }
+ 
++// Start UniXNU directly after BDS has initialized the console.
++//
++// On this platform BDS starts selecting a fallback before the registrar DXE's
++// BootOrder update is visible. Reading the PE32 section from any FV and loading
++// it with a source buffer avoids the incomplete FV device path that BDS can
++// build from its own loaded-image handle.
++STATIC
++VOID
++StartUniXNUApplication (
++  VOID
++  )
++{
++  EFI_STATUS  Status;
++  EFI_HANDLE  Image;
++  VOID        *Buffer;
++  UINTN       Size;
++
++  Buffer = NULL;
++  Size   = 0;
++  Status = GetSectionFromAnyFv (
++             &mUniXNUFileGuid,
++             EFI_SECTION_PE32,
++             0,
++             &Buffer,
++             &Size
++             );
++  if (EFI_ERROR (Status)) {
++    Print (L"muyu: UniXNU not in any firmware volume (%r)\n", Status);
++    return;
++  }
++
++  Image  = NULL;
++  Status = gBS->LoadImage (FALSE, gImageHandle, NULL, Buffer, Size, &Image);
++  FreePool (Buffer);
++  if (EFI_ERROR (Status)) {
++    Print (L"muyu: UniXNU LoadImage failed (%r)\n", Status);
++    return;
++  }
++
++  Print (L"muyu: UniXNU starting\n");
++  Status = gBS->StartImage (Image, NULL, NULL);
++  Print (L"muyu: UniXNU returned (%r)\n", Status);
++}
++
+ VOID
+ EFIAPI
+ PlatformBootManagerAfterConsole ()
+@@ -126,6 +177,8 @@ PlatformBootManagerAfterConsole ()
+ 
+   // Execute Secondary After Console
+   DeviceBootManagerAfterConsole ();
++
++  StartUniXNUApplication ();
+ }
+ 
+ VOID
+diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf
+--- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf
++++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf
+@@ -30,6 +30,7 @@
+   PcdLib
+   DebugLib
+   AcpiTableUpdateLib
++  DxeServicesLib
+   DeviceBootManagerLib
+   UefiRuntimeServicesTableLib
+   UefiBootServicesTableLib
