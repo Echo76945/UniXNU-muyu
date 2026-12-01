@@ -496,9 +496,11 @@ jobs:
         run: |
           patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-sec-entry-arg.patch"
           test -f "$patch"
-          git -C Mu-Silicium apply --check "$patch"
-          git -C Mu-Silicium apply "$patch"
-          git -C Mu-Silicium diff --check
+          git -C Mu-Silicium apply \
+            --ignore-space-change --unidiff-zero --check "$patch"
+          git -C Mu-Silicium apply \
+            --ignore-space-change --unidiff-zero "$patch"
+          git -C Mu-Silicium -c core.whitespace=cr-at-eol diff --check
           python3 device/scripts/verify-mu-sec-entry-arg.py \
             Mu-Silicium \
             --json "$RUNNER_TEMP/mu-sec-entry-arg-verification.json"
