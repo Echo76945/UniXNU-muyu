@@ -164,6 +164,43 @@ jobs:
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
           fi
 
+      - name: Provide LLVM binary compatibility
+        if: contains(inputs.steps, 'payload')
+        run: |
+          set -euo pipefail
+          llvm_bin="$RUNNER_TEMP/llvm-bin"
+          mkdir -p "$llvm_bin"
+          for tool in llvm-nm llvm-objcopy llvm-size llvm-readelf; do
+            candidates=()
+            xcode_tool="$(xcrun --find "$tool" 2>/dev/null || true)"
+            brew_prefix="$(brew --prefix llvm 2>/dev/null || true)"
+            candidates+=("$xcode_tool" "$brew_prefix/bin/$tool")
+            found=''
+            for candidate in "${candidates[@]}"; do
+              if [ -n "$candidate" ] && [ -x "$candidate" ] && "$candidate" --version >/dev/null 2>&1; then
+                ln -sfn "$candidate" "$llvm_bin/$tool"
+                printf '%s -> %s\n' "$llvm_bin/$tool" "$candidate"
+                found="$candidate"
+                break
+              fi
+            done
+            if [ -z "$found" ]; then
+              echo "::error::No working $tool was provided by Xcode or Homebrew LLVM" >&2
+              exit 1
+            fi
+          done
+          # GitHub prepends GITHUB_PATH entries, so these validated tools win
+          # over stale Homebrew keg-only links found by util.tool().
+          echo "$llvm_bin" >> "$GITHUB_PATH"
+          export PATH="$llvm_bin:$PATH"
+          hash -r
+          for tool in llvm-nm llvm-objcopy llvm-size llvm-readelf; do
+            resolved="$(command -v "$tool")"
+            test -x "$resolved"
+            "$tool" --version >/dev/null
+            printf '%-15s %s\n' "$tool" "$resolved"
+          done
+
       - name: Report the runner toolchain
         run: |
           sw_vers
