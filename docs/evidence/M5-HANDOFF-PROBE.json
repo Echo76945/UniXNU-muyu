@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "hosted_build_offline_packaging_and_reproducibility_pass_device_test_pending",
+  "m5_pass": false,
+  "source": {
+    "run_id": 46594841884,
+    "attempt": 1,
+    "conclusion": "success",
+    "head_sha": "cb4bb3f95bba6a2585b6c2d8c8763d63527ebbb1",
+    "url": "https://github.com/Echo76945/UniXNU-muyu/actions/runs/46594841884",
+    "unixnu_sha": "5fb27f3eece0512210eecfea18c551600db8e5b3",
+    "darwinboot_sha": "5243c68ec332a227fe3680cd5da6d5a0e127035c",
+    "handoff_patch_sha256": "cddfb9476c79236c58f106e7946a8c59070994bd1d9fb1f195966e33c890ba7f",
+    "stage_patch_sha256": "216671127ca3fa4b64a5754ee297c80d94a791f9a211130aa5069694619d35ed",
+    "unixnu_diff_sha256": "df0f5ea484ad23258bf3b08f49fa1bbf3c2f3661fee87eda7639400ce5c0dee3"
+  },
+  "artifact": {
+    "id": 15461172308,
+    "name": "muyu-uefi-fd-46594841884-1",
+    "bytes": 4492481,
+    "zip_sha256": "573defd2a775df97bd0f67e741daea0270003b603aed69eb6a6cf07a4201c46a",
+    "sha256sums_sha256": "de7390c5779880ec352d2d054a6fb226903b2ea9097813f04837f6ded605e007",
+    "sha256sums_entries": 27,
+    "sha256sums_checked": 27,
+    "sha256sums_failed": 0
+  },
+  "firmware": {
+    "fd_bytes": 3145728,
+    "fd_sha256": "854d83fc954de776bea9b399fd53aa3f3a7e92623f86378ecb1d4efa44c4b95f",
+    "firmware_verification_sha256": "57d2ee49ffb4cc09fa1c90a1362d0d3d2d4897ad36e4011b53d115ffa028a04e",
+    "local_verification_sha256": "ab0b15b345f62ca83558da41b811bcd7870465abb9ae6cfd543a6f9d5012369d",
+    "required_modules_present": 6,
+    "uefi_boot_bytes": 3043328,
+    "uefi_boot_sha256": "db8d4d075d4a8c3121fe86a3793baf8e8bc2b0b999ace07d8c43eb6edf7bf22e",
+    "kernel_field_bytes": 3032300,
+    "kernel_field_sha256": "58e3ae7dcf099fb925d52403c0638c969f24ad67a960659be1ef6599085dd246"
+  },
+  "handoff_probe": {
+    "status": "pass",
+    "report_sha256": "296f6b44c6ff7e62e6bc9236f7e6ff7ae3d82e55a10906eda858f65b0add7ae3",
+    "stage_count": 4,
+    "stage_order": [
+      "UniXNU application entry",
+      "UniXNUBootEntry called",
+      "loader protocol located",
+      "immediately before Loader->Boot"
+    ],
+    "panel": "four cumulative blocks along the top edge",
+    "settle_microseconds": 250000,
+    "source_sha256": {
+      "application": "dce3f7bc9f2b5be7e33584573c2f16b310c95e7a9b4a83b49b609b69f632e2e7",
+      "boot": "af51fc06d0f5e5e38d6aa3941b6c823ea5e9c02cd40b8a072e4bb20739ab9226",
+      "header": "466da88850412791ff533427423f599ff3f81636ced81b26794103fc6794e1be",
+      "library": "97516158217778f245165dd178b893f80dcdda5a10c001320d74d59f0ae0a83f",
+      "probe": "348aa2de2612232d8ffad8f18db25f7a60afdd286fa2884954404b7785d18e76"
+    }
+  },
+  "darwinboot_probe": {
+    "status": "pass",
+    "report_sha256": "be5b74312125606da34c82d6cec0e03e1fd28c6d3cd1712e127d082e181e3209",
+    "driver_sha256": "17a2f57db8ef6714836757e367a2ccd2e7d5e23153862e3317cac3577d1acbec",
+    "stage_count": 4,
+    "stage_order": [
+      "kernel read and parsed",
+      "device tree and sidecars validated",
+      "memory window populated",
+      "final memory map prepared"
+    ],
+    "handoff_marker": "top green bar in DarwinEnter"
+  },
+  "composed_base": {
+    "path": "D:\\muyu\\artifacts\\m5-handoff-probe-run-46594841884\\composed-base\\muyu-m5-handoff-base.img",
+    "bytes": 101609472,
+    "sha256": "a2dad8ac2828a0b4597a4acc723e6a0c6da12c11e7e6052a3e0e5d38c814539d",
+    "report_sha256": "42a83b6a8ca28afea3cd7282bc935760c26139928f0e5a291c8d98594e32ac99",
+    "input_payload_sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af",
+    "ramdisk_matches_payload": true,
+    "header_compatible": true
+  },
+  "final_candidate": {
+    "path": "D:\\muyu\\artifacts\\m5-handoff-probe-run-46594841884\\entry-reset-6\\muyu-m5-entry-reset.img",
+    "bytes": 101609472,
+    "sha256": "5f83c7e9b41b867fa0826b3153a3d8ff3b536618d256258b690248fc915fd8bf",
+    "prepare_report_sha256": "19d2ef83646671ba2f66aa0453605cde66971aa0ed8941300739c7b0cc87881a",
+    "payload_bytes": 98566144,
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "patched_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5",
+    "post_hmac_metadata_sha256": "6586b965a713ee64d9e9434fb99d48c74c465f720c4dd84cfaf5442150b27a80",
+    "entry_va": "0xfffffff00aeed488",
+    "entry_target_va": "0xfffffff00aeed500",
+    "probe_code_bytes": 64,
+    "reset_delay_seconds": 6,
+    "boot_ramdisk_matches_payload": true,
+    "post_hmac_metadata_matches_kernel": true
+  },
+  "reproducibility": {
+    "independent_output_directory": "D:\\muyu\\artifacts\\m5-handoff-probe-run-46594841884\\entry-reset-6-repro",
+    "base_identical": true,
+    "payload_identical": true,
+    "final_boot_identical": true,
+    "base_sha256": "a2dad8ac2828a0b4597a4acc723e6a0c6da12c11e7e6052a3e0e5d38c814539d",
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "final_boot_sha256": "5f83c7e9b41b867fa0826b3153a3d8ff3b536618d256258b690248fc915fd8bf"
+  },
+  "adt_verification": {
+    "status": "pass",
+    "adt_bytes": 13420,
+    "adt_sha256": "e1b2ae5fd78eead5b243ef27a96bf8e2df780da1e8dc63c554a892835f8e09db",
+    "nodes": 20,
+    "root": "/device-tree",
+    "ramdisk_placeholder_zeroed": true,
+    "trustcache_placeholder_zeroed": true,
+    "root_policies_placeholder_zeroed": true
+  },
+  "device_test": {
+    "attempted": false,
+    "authorization_required": true,
+    "writes_partition": false,
+    "boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-handoff-probe-run-46594841884\\entry-reset-6\\muyu-m5-entry-reset.img"
+  },
+  "safety": {
+    "device_operation_performed": false,
+    "partition_written": false,
+    "fastboot_boot_sent": false,
+    "flash_erase_restore_format_or_relock": false
+  }
+}
