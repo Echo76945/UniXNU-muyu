@@ -1,11 +1,12 @@
 # M5 BDS direct-start probe
 
-**Status:** the six-stage image executed on the device and showed yellow then
-orange. The failure is therefore after the orange marker and before the blue
-direct-start marker; the next call in that image was the Qualcomm
-`DeviceBootManagerAfterConsole()`. The source has been reordered so UniXNU
-starts before that callback. M5 remains pending until the device proves that
-XNU executed.
+**Status:** the callback-reorder image executed on the device and showed
+yellow, orange, blue and cyan. It then printed
+`DxeImageVerificationLib: image is not authorized by db!` and reset to HyperOS.
+This proves that BDS found UniXNU but `LoadImage()` identified the source
+buffer as a non-FV image and enforced the Secure Boot database policy. The
+source now loads the same PE32 through a complete firmware-volume file device
+path. M5 remains pending until the device proves that XNU executed.
 
 ## Observed failure
 
@@ -195,6 +196,65 @@ compose/prepare pass produced byte-identical base, payload and final boot
 images. Exact provenance is in
 `docs/evidence/M5-BDS-CALLBACK-REORDER.json`.
 
+## Callback-reorder device result
+
+The authorized RAM-only image showed yellow, orange, blue and cyan left-edge
+blocks. The next visible line was:
+
+```text
+DxeImageVerificationLib: image is not authorized by db!
+```
+
+The display then flickered and rebooted to HyperOS. No magenta or white block
+and no green top-edge block appeared. This is the expected failure signature
+for the old `FilePath=NULL + Buffer` load: the PE32 section was found, but the
+Security2 handler classified its source as `IMAGE_UNKNOWN`, checked the
+untrusted image against `db`, and returned access denied.
+
+The patch now enumerates firmware-volume handles, reads the UniXNU PE32
+section, builds `DevicePathFromHandle(FvHandle) + MEDIA_FW_VOL_FILEPATH`, and
+passes that complete path with the source buffer to `LoadImage()`. The
+Security2 handler can then classify the image as `IMAGE_FROM_FV`, whose
+platform policy is `ALWAYS_EXECUTE`, without disabling image verification.
+
+## FV-path offline build
+
+Hosted run `46611349673` completed successfully from
+`adc88bbbaf4008963c497ec76da5adedae8a8b23`. Artifact
+`muyu-uefi-fd-46611349673-1` is artifact ID `15467777590`; it is `4496181`
+bytes with SHA-256
+`be6333e9bc0fa9126f7619bebe41acc2aa19b5afe032b8ebfdd9798510bb6c3e`.
+All `28/28` entries in `SHA256SUMS.txt` pass.
+
+The verified firmware hashes are:
+
+- FD SHA-256:
+  `83043e93eeffd33865798eb1c46307a36dba705b79e8e3b49e065fa30e7121ba`
+- UEFI boot image SHA-256:
+  `aabbc0e60e727498ee2eee916c45af0594d561a6e9ea3fff3806570ff58feefd`
+- FV-path patch SHA-256:
+  `ea7e326c2330b82b2117bc3eddd1f60bec807875deafc379b22948fb22346f9e`
+- BDS verification report SHA-256:
+  `b561848709b036092b3ce81b7bcbd22675f5ae91f814df489d1b4928de9ea65c`
+
+The new UEFI boot image was composed with the existing verified payload and
+the six-second XNU entry-reset probe. The FV-path RAM-only candidate is:
+
+`D:\muyu\artifacts\m5-fv-path-run-46611349673\entry-reset-6\muyu-m5-entry-reset.img`
+
+- Bytes: `101609472`
+- SHA-256:
+  `db889d420747587ff7f2e8b3e20ef5ccbd24bc20a236a36140fc007a683fffdc`
+- Payload SHA-256:
+  `5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816`
+- Embedded kernel SHA-256:
+  `13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5`
+
+The firmware, BDS, entry-probe and ADT verifiers pass. A second independent
+compose/prepare pass reproduced the base, payload and final boot image
+byte-for-byte. Exact provenance is in
+`docs/evidence/M5-BDS-FV-PATH.json`.
+
 ## Device decision
 
 | Observation | Interpretation |
@@ -203,7 +263,7 @@ images. Exact provenance is in
 | One yellow left block | The callback was entered; a console-setup callback before orange did not complete |
 | Yellow and orange | Console setup completed; `StartUniXNUApplication()` did not reach its first statement |
 | Three blocks through blue | `StartUniXNUApplication()` was entered; the PE32 section lookup did not complete |
-| Four blocks through cyan | The UniXNU PE32 section was found; `LoadImage()` failed or did not return |
+| Four blocks through cyan | The UniXNU PE32 section and its FV path were found; `LoadImage()` failed or did not return |
 | Five blocks through magenta | `LoadImage()` succeeded; `StartImage()` was not reached |
 | Six blocks through white | `StartImage()` was called |
 | Six left blocks, no green top block | UniXNU did not reach its first application statement |
@@ -215,9 +275,13 @@ images. Exact provenance is in
 
 ## Next device action
 
-The six-stage authorization is consumed. The callback-reorder candidate is
+The callback-reorder authorization is consumed. The FV-path candidate is
 built, verified and ready for exactly one RAM-only `fastboot boot`. A fresh
-explicit, single-use authorization is required before sending that command.
+explicit, single-use authorization is required before sending:
+
+```powershell
+D:\muyu\platform-tools\fastboot.exe -s 8c0eb373 boot D:\muyu\artifacts\m5-fv-path-run-46611349673\entry-reset-6\muyu-m5-entry-reset.img
+```
 
 ## Safety
 

@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "offline_verified_device_boot_pending",
+  "m5_pass": false,
+  "source": {
+    "run_id": 46611349673,
+    "attempt": 1,
+    "conclusion": "success",
+    "head_sha": "adc88bbbaf4008963c497ec76da5adedae8a8b23",
+    "url": "https://github.com/Echo76945/UniXNU-muyu/actions/runs/46611349673",
+    "unixnu_sha": "5fb27f3eece0512210eecfea18c551600db8e5b3",
+    "mu_silicium_sha": "30cadfb43a8c2a234117a5503ca5b5c0058116c1",
+    "mu_basecore_sha": "c96049e1353260dadb7477a5ab70dec868db6c65",
+    "darwinboot_sha": "5243c68ec332a227fe3680cd5da6d5a0e127035c",
+    "bds_patch_sha256": "ea7e326c2330b82b2117bc3eddd1f60bec807875deafc379b22948fb22346f9e",
+    "bds_verifier_sha256": "0b7646ae4ae1a7fcb460f6e95392854ed577ec7a6fd55e9535943d3b1cf1712a"
+  },
+  "artifact": {
+    "id": 15467777590,
+    "name": "muyu-uefi-fd-46611349673-1",
+    "bytes": 4496181,
+    "zip_sha256": "be6333e9bc0fa9126f7619bebe41acc2aa19b5afe032b8ebfdd9798510bb6c3e",
+    "sha256sums_sha256": "79841d4abd166716d1f3e2b594ae53c565e336ec8217cd5c1997fbad7ef7822f",
+    "sha256sums_entries": 28,
+    "sha256sums_checked": 28,
+    "sha256sums_failed": 0
+  },
+  "firmware": {
+    "fd_bytes": 3145728,
+    "fd_sha256": "83043e93eeffd33865798eb1c46307a36dba705b79e8e3b49e065fa30e7121ba",
+    "workflow_verification_sha256": "73e61fc5f869d79bb6c9400479c4c6e838d14d8fd7a13db8a1b5691b238427a5",
+    "local_verification_sha256": "d8c2268600f2a0ce57d478843ec0de1db0e0b5a12d1930abe6d519c5f8caea4f",
+    "bds_verification_sha256": "b561848709b036092b3ce81b7bcbd22675f5ae91f814df489d1b4928de9ea65c",
+    "uefi_boot_bytes": 3043328,
+    "uefi_boot_sha256": "aabbc0e60e727498ee2eee916c45af0594d561a6e9ea3fff3806570ff58feefd",
+    "boot_report_sha256": "c2cd44ebcb3ccdb45f9dbb8743d2b5276daca78efe6bb134e5d81a3a83f952ab",
+    "kernel_field_bytes": 3032709,
+    "kernel_field_sha256": "f0c9c513d0a39db77f6779b4e3992f924d4ac24bfe35a6295e6707138bf60eb7",
+    "valid": true,
+    "hardware_tested": false,
+    "m4_status": "BLOCKED"
+  },
+  "bds_fv_path_authorization": {
+    "application_guid": "9B665204-A133-47A2-9396-9E2B370A4E25",
+    "previous_failure": "DxeImageVerificationLib denied the source-buffer load because FilePath was NULL and the image was classified as IMAGE_UNKNOWN",
+    "mechanism": [
+      "LocateHandleBuffer for gEfiFirmwareVolume2ProtocolGuid",
+      "ReadSection EFI_SECTION_PE32 for the UniXNU file GUID",
+      "DevicePathFromHandle on the firmware-volume handle",
+      "append MEDIA_FW_VOL_FILEPATH for the UniXNU file GUID",
+      "call LoadImage with the complete FV file path and source buffer"
+    ],
+    "authorization_policy": "IMAGE_FROM_FV maps to ALWAYS_EXECUTE; Secure Boot image verification remains enabled",
+    "expected_device_transition": "cyan to magenta when LoadImage accepts the FV-path and source-buffer pair",
+    "patched_boot_manager_sha256": "c774908680f444c00a07f68650baef044116497d4aa4b96d04d28eba01af344f",
+    "patched_boot_manager_inf_sha256": "2d6dbd17610ae2f4cdbeca3ee0ab71dcf3818fe67f4c7c970b0439390f0053ee",
+    "progress_count": 6,
+    "progress_colours": [
+      "yellow",
+      "orange",
+      "blue",
+      "cyan",
+      "magenta",
+      "white"
+    ]
+  },
+  "composed_base": {
+    "path": "D:\\muyu\\artifacts\\m5-fv-path-run-46611349673\\ram-only\\muyu-m5-fv-path.img",
+    "bytes": 101609472,
+    "sha256": "3e7c4621a9f65086f51d0fe760c6be4677e7af8f7a96d521506a64269b64dbbb",
+    "report_sha256": "a1ef8b5911ed708531460ad65ed5b16f0647329cc861501a66ea183f128cfed0",
+    "template_boot_sha256": "eddc01aa0512df7ca03ac770d2b27a188b3c173cfbbbf403d5bcb3d863265deb",
+    "input_payload_sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af",
+    "ramdisk_matches_payload": true,
+    "header_compatible": true
+  },
+  "final_candidate": {
+    "path": "D:\\muyu\\artifacts\\m5-fv-path-run-46611349673\\entry-reset-6\\muyu-m5-entry-reset.img",
+    "bytes": 101609472,
+    "sha256": "db889d420747587ff7f2e8b3e20ef5ccbd24bc20a236a36140fc007a683fffdc",
+    "prepare_report_sha256": "3cb3e44762ec75b80844bf191b33236cc4f00046b9bc71f6a1c52c1bb909ee88",
+    "verify_report_sha256": "345724e7cd6cf2bd14741e260a4ae58812b6a8c5fa720fc1d5d8e4b25ccf362a",
+    "payload_bytes": 98566144,
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "patched_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5",
+    "post_hmac_metadata_sha256": "6586b965a713ee64d9e9434fb99d48c74c465f720c4dd84cfaf5442150b27a80",
+    "entry_va": "0xfffffff00aeed488",
+    "entry_target_va": "0xfffffff00aeed500",
+    "probe_code_bytes": 64,
+    "reset_delay_seconds": 6,
+    "boot_ramdisk_matches_payload": true,
+    "post_hmac_metadata_matches_kernel": true
+  },
+  "reproducibility": {
+    "independent_output_directory": "D:\\muyu\\artifacts\\m5-fv-path-run-46611349673\\entry-reset-6-repeat",
+    "base_identical": true,
+    "payload_identical": true,
+    "final_boot_identical": true,
+    "base_sha256": "3e7c4621a9f65086f51d0fe760c6be4677e7af8f7a96d521506a64269b64dbbb",
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "final_boot_sha256": "db889d420747587ff7f2e8b3e20ef5ccbd24bc20a236a36140fc007a683fffdc"
+  },
+  "adt_verification": {
+    "status": "pass",
+    "report_sha256": "c6ea78529401e2cb1bc55fa564ceb8f51c05953995177b97dfb94000ff67bf63",
+    "adt_bytes": 13420,
+    "adt_sha256": "e1b2ae5fd78eead5b243ef27a96bf8e2df780da1e8dc63c554a892835f8e09db",
+    "nodes": 20,
+    "root": "/device-tree",
+    "ramdisk_placeholder_zeroed": true,
+    "trustcache_placeholder_zeroed": true,
+    "root_policies_placeholder_zeroed": true
+  },
+  "device_test": {
+    "attempted": false,
+    "authorization": "not_requested",
+    "device_state_at_preparation": "adb_online_hyperos",
+    "writes_partition": false,
+    "planned_boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-fv-path-run-46611349673\\entry-reset-6\\muyu-m5-entry-reset.img"
+  },
+  "safety": {
+    "device_operation_performed": false,
+    "partition_written": false,
+    "fastboot_boot_sent": false,
+    "flash_erase_restore_format_or_relock": false
+  }
+}
