@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -183,6 +184,9 @@ def main():
     parser.add_argument('--fill-base', type=lambda value: int(value, 0), default=0xE3940000)
     parser.add_argument('--fill-size', default='3200x2136')
     parser.add_argument('--reset-delay', type=int, default=6)
+    parser.add_argument('--menu-timeout', type=int)
+    parser.add_argument('--menu-fallback-timeout', type=int)
+    parser.add_argument('--menu-title')
     args = parser.parse_args()
 
     width = height = None
@@ -202,10 +206,44 @@ def main():
         boot_path.unlink()
 
     fat = Fat32(args.payload)
+    config_name = 'EFI/UniXNU/unixnu.toml'
     kernel_name = 'EFI/UniXNU/Payloads/kernel.macho'
     metadata_name = kernel_name + '.crypto-hmac.json'
+    original_config = fat.read_file(config_name)
     original_kernel = fat.read_file(kernel_name)
     original_metadata = fat.read_file(metadata_name)
+    patched_config = original_config
+    if args.menu_title is not None:
+        title_pattern = (
+            rb'(?m)(^id[ \t]*=[ \t]*"xnu"[ \t]*\r?\n'
+            rb'^title[ \t]*=[ \t]*)("[^"\r\n]*")'
+        )
+        title_replacement = (
+            rb'\1' + f'{json.dumps(args.menu_title)}'.encode('ascii')
+        )
+        patched_config, replacements = re.subn(
+            title_pattern, title_replacement, patched_config
+        )
+        if replacements != 1:
+            raise SystemExit(
+                f'Expected exactly one entry title line, found {replacements}'
+            )
+    if args.menu_timeout is not None:
+        timeout_pattern = rb'(?m)^timeout[ \t]*=[ \t]*-?[0-9]+[ \t]*$'
+        replacement = f'timeout = {args.menu_timeout}'.encode('ascii')
+        if args.menu_fallback_timeout is not None:
+            if args.menu_fallback_timeout < 1:
+                raise SystemExit('Menu fallback timeout must be at least one second')
+            replacement += (
+                f'\nfallback_timeout = {args.menu_fallback_timeout}'.encode('ascii')
+            )
+        patched_config, replacements = re.subn(
+            timeout_pattern, replacement, patched_config
+        )
+        if replacements != 1:
+            raise SystemExit(
+                f'Expected exactly one [boot] timeout line, found {replacements}'
+            )
     with tempfile.TemporaryDirectory(prefix='m5-entry-fill-') as temporary:
         temporary = Path(temporary)
         kernel = temporary / 'kernel.macho'
@@ -241,6 +279,7 @@ def main():
         patched_kernel = kernel.read_bytes()
     fat.write_file(kernel_name, patched_kernel)
     fat.write_file(metadata_name, metadata)
+    fat.write_file(config_name, patched_config)
     payload_path.write_bytes(fat.data)
     boot_report = patch_boot_ramdisk(args.boot, boot_path, bytes(fat.data))
     report = {
@@ -260,6 +299,13 @@ def main():
             'original_crypto_metadata_bytes': len(original_metadata),
             'crypto_metadata_bytes': len(metadata),
             'crypto_metadata_sha256': hashlib.sha256(metadata).hexdigest(),
+        },
+        'config': {
+            'original_sha256': hashlib.sha256(original_config).hexdigest(),
+            'patched_sha256': hashlib.sha256(patched_config).hexdigest(),
+            'menu_timeout': args.menu_timeout,
+            'menu_fallback_timeout': args.menu_fallback_timeout,
+            'menu_title': args.menu_title,
         },
         'probe': (
             {
