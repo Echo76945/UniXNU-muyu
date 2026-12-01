@@ -77,10 +77,10 @@ index 4b1e737..5aa2858 100644
      UniXNULog ("kext: invalid entry configuration; boot refused");
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..d24eae6
+index 0000000..ba3c852
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,397 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -91,6 +91,7 @@ index 0000000..d24eae6
 +
 +#include "Internal.h"
 +
++#include <Pi/PiBootMode.h>
 +#include <Pi/PiHob.h>
 +#include <Library/FdtLib.h>
 +#include <Library/HobLib.h>

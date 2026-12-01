@@ -179,6 +179,7 @@ def main():
         ),
         ("0xDAEE82E6, 0x8090, 0x4E72", "entry-argument HOB GUID"),
         ("0xA9C6827C, 0x1BD8, 0x410C", "ramdisk vendor GUID"),
+        ("#include <Pi/PiBootMode.h>", "PI boot-mode definition"),
         ("#include <Pi/PiHob.h>", "HOB structure definitions"),
         ("GetFirstGuidHob (&mEntryArgHobGuid)", "SEC HOB lookup"),
         ("FdtCheckHeader", "FDT header validation"),
