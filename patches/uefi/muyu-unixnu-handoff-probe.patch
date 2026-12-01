@@ -942,23 +942,64 @@ index 2128590..49e9d9c 100644
    PcdLib
    PrintLib
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Volume.c b/package/UniXNUPkg/Library/UniXNULib/Volume.c
-index 15b602c..be0a471 100644
+index 15b602c..b16f838 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Volume.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Volume.c
-@@ -194,38 +194,132 @@ GetInfo (
-   return Info;
+@@ -165,67 +165,131 @@ OpenPath (
  }
  
-+STATIC
+ STATIC
+-EFI_FILE_INFO *
+-GetInfo (
+-  IN EFI_FILE_PROTOCOL  *File
++EFI_STATUS
++RecordReadFileFailure (
++  IN  EFI_STATUS             Status,
++  IN  UNIXNU_READ_FILE_STEP  Step,
++  OUT UNIXNU_READ_FILE_STEP  *FailureStep OPTIONAL,
++  OUT EFI_STATUS             *FailureStatus OPTIONAL
+   )
+ {
+-  EFI_STATUS     Status;
+-  UINTN          Size;
+-  EFI_FILE_INFO  *Info;
+-
+-  Size   = 0;
+-  Status = File->GetInfo (File, &gEfiFileInfoGuid, &Size, NULL);
+-  if (Status != EFI_BUFFER_TOO_SMALL) {
+-    return NULL;
+-  }
+-
+-  Info = AllocatePool (Size);
+-  if (Info == NULL) {
+-    return NULL;
++  if (FailureStep != NULL) {
++    *FailureStep = Step;
+   }
+ 
+-  Status = File->GetInfo (File, &gEfiFileInfoGuid, &Size, Info);
+-  if (EFI_ERROR (Status)) {
+-    FreePool (Info);
+-    return NULL;
++  if (FailureStatus != NULL) {
++    *FailureStatus = Status;
+   }
+ 
+-  return Info;
++  return Status;
+ }
+ 
  EFI_STATUS
 -UniXNUReadFile (
 -  IN  EFI_HANDLE    Volume,
 -  IN  CONST CHAR16  *Path,
 -  OUT VOID          **Buffer,
 -  OUT UINTN         *Size
-+RecordReadFileFailure (
-+  IN  EFI_STATUS             Status,
-+  IN  UNIXNU_READ_FILE_STEP  Step,
++UniXNUReadFileWithProgress (
++  IN  EFI_HANDLE             Volume,
++  IN  CONST CHAR16           *Path,
++  OUT VOID                   **Buffer,
++  OUT UINTN                  *Size,
 +  OUT UNIXNU_READ_FILE_STEP  *FailureStep OPTIONAL,
 +  OUT EFI_STATUS             *FailureStatus OPTIONAL
    )
@@ -968,27 +1009,6 @@ index 15b602c..be0a471 100644
 -  EFI_FILE_INFO      *Info;
 -  UINTN              ReadSize;
 -  VOID               *Data;
-+  if (FailureStep != NULL) {
-+    *FailureStep = Step;
-+  }
-+
-+  if (FailureStatus != NULL) {
-+    *FailureStatus = Status;
-+  }
-+
-+  return Status;
-+}
-+
-+EFI_STATUS
-+UniXNUReadFileWithProgress (
-+  IN  EFI_HANDLE             Volume,
-+  IN  CONST CHAR16           *Path,
-+  OUT VOID                   **Buffer,
-+  OUT UINTN                  *Size,
-+  OUT UNIXNU_READ_FILE_STEP  *FailureStep OPTIONAL,
-+  OUT EFI_STATUS             *FailureStatus OPTIONAL
-+  )
-+{
 +  EFI_STATUS                       Status;
 +  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
 +  EFI_FILE_PROTOCOL                *Root;
@@ -1007,7 +1027,8 @@ index 15b602c..be0a471 100644
 +  if (FailureStatus != NULL) {
 +    *FailureStatus = EFI_SUCCESS;
 +  }
-+
+ 
+-  Status = OpenPath (Volume, Path, &File);
 +  if (Volume == NULL) {
 +    return RecordReadFileFailure (
 +             EFI_NOT_FOUND,
@@ -1016,8 +1037,7 @@ index 15b602c..be0a471 100644
 +             FailureStatus
 +             );
 +  }
- 
--  Status = OpenPath (Volume, Path, &File);
++
 +  Status = gBS->HandleProtocol (
 +                  Volume,
 +                  &gEfiSimpleFileSystemProtocolGuid,
@@ -1094,7 +1114,7 @@ index 15b602c..be0a471 100644
    }
  
    ReadSize = (UINTN)Info->FileSize;
-@@ -237,14 +331,24 @@ UniXNUReadFile (
+@@ -237,14 +301,24 @@ UniXNUReadFile (
    Data = AllocateZeroPool (ReadSize + 1);
    if (Data == NULL) {
      File->Close (File);
@@ -1121,7 +1141,7 @@ index 15b602c..be0a471 100644
    }
  
    *Buffer = Data;
-@@ -252,6 +356,17 @@ UniXNUReadFile (
+@@ -252,6 +326,17 @@ UniXNUReadFile (
    return EFI_SUCCESS;
  }
  

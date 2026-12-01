@@ -140,7 +140,7 @@
   "configuration_read_probe": {
     "status": "source_patch_ready_device_test_pending",
     "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
-    "patch_sha256": "bb6d100df0cebd14e0e2d67536dd2325477b7759f27e068ffeb818063f7de00d",
+    "patch_sha256": "bc233dcc412e73f47b75994d464edd66aa77f416fc7e29285ea3b02583d921af",
     "clean_apply_check": true,
     "reverse_apply_check": true,
     "verifier_status": "pass",
