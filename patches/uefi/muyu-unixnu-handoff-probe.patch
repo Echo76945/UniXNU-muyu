@@ -12,10 +12,10 @@ index 09dc570..c318828 100644
    if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)) &&
        (Loaded->LoadOptions != NULL) && (Loaded->LoadOptionsSize >= sizeof (mFirmwareMarker)) &&
 diff --git a/package/UniXNUPkg/Include/Library/UniXNULib.h b/package/UniXNUPkg/Include/Library/UniXNULib.h
-index a02ccf8..395b05a 100644
+index a02ccf8..934c19d 100644
 --- a/package/UniXNUPkg/Include/Library/UniXNULib.h
 +++ b/package/UniXNUPkg/Include/Library/UniXNULib.h
-@@ -44,4 +44,17 @@ UniXNURun (
+@@ -44,4 +44,30 @@ UniXNURun (
    IN UNIXNU_HOST  Host
    );
  
@@ -30,6 +30,19 @@ index a02ccf8..395b05a 100644
 +EFIAPI
 +UniXNUHandoffProbe (
 +  IN UINTN  Stage
++  );
++
++/**
++  Paint cumulative bottom-edge blocks for the payload-discovery chain.
++
++  Stage 1 is the SEC entry-argument HOB, stage 2 is a readable FDT, stage 3 is
++  a non-empty /chosen initrd range, stage 4 is the ramdisk BlockIo path, and
++  stage 5 is a SimpleFileSystem child of that path.
++**/
++VOID
++EFIAPI
++UniXNUPayloadProbe (
++  VOID
 +  );
 +
  #endif
@@ -64,24 +77,248 @@ index 4b1e737..5aa2858 100644
      UniXNULog ("kext: invalid entry configuration; boot refused");
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..ccc6126
+index 0000000..05432c2
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,395 @@
 +/** @file
-+  Persistent top-edge blocks for the UniXNU-to-DarwinBoot handoff.
++  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
++  Mu-Silicium to UniXNU payload handoff.
 +
 +  Copyright (c) 2026, UniXNU contributors. All rights reserved.
 +  SPDX-License-Identifier: BSD-2-Clause-Patent
 +**/
 +
-+#include <Uefi.h>
-+#include <Library/UefiBootServicesTableLib.h>
-+#include <Protocol/GraphicsOutput.h>
++#include "Internal.h"
++
++#include <Library/FdtLib.h>
++#include <Library/HobLib.h>
++#include <Protocol/BlockIo.h>
 +
 +#define HANDOFF_PROBE_COUNT            4
 +#define HANDOFF_PROBE_ENTRY_SETTLE_US  5000000
 +#define HANDOFF_PROBE_SETTLE_US        250000
++
++#define PAYLOAD_PROBE_COUNT            5
++#define PAYLOAD_PROBE_SETTLE_US        8000000
++#define PAYLOAD_PROBE_MAX_BYTES        (2ULL * 1024 * 1024 * 1024)
++
++STATIC CONST EFI_GUID  mEntryArgHobGuid = {
++  0xDAEE82E6, 0x8090, 0x4E72, { 0xBF, 0xB9, 0x78, 0xC1, 0x3C, 0xD4, 0xE3, 0x59 }
++};
++
++STATIC CONST EFI_GUID  mRamDiskVendorGuid = {
++  0xA9C6827C, 0x1BD8, 0x410C, { 0x88, 0x5A, 0xC4, 0x65, 0x00, 0xF7, 0xD8, 0x36 }
++};
++
++STATIC
++UINT64
++PayloadProbeReadCells (
++  IN CONST VOID  *Data,
++  IN UINT32      Cells
++  )
++{
++  if (Cells == 2) {
++    return Fdt64ToCpu (ReadUnaligned64 (Data));
++  }
++
++  return Fdt32ToCpu (ReadUnaligned32 (Data));
++}
++
++STATIC
++BOOLEAN
++PayloadProbeInitrdRange (
++  IN  CONST VOID  *Fdt,
++  OUT UINT64      *Start,
++  OUT UINT64      *End
++  )
++{
++  INT32       Chosen;
++  CONST VOID  *StartProp;
++  CONST VOID  *EndProp;
++  INT32       StartLength;
++  INT32       EndLength;
++
++  Chosen = FdtPathOffset (Fdt, "/chosen");
++  if (Chosen < 0) {
++    return FALSE;
++  }
++
++  StartProp = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
++  EndProp   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
++  if ((StartProp == NULL) || (EndProp == NULL) ||
++      ((StartLength != 4) && (StartLength != 8)) ||
++      ((EndLength != 4) && (EndLength != 8)))
++  {
++    return FALSE;
++  }
++
++  *Start = PayloadProbeReadCells (StartProp, StartLength / 4);
++  *End   = PayloadProbeReadCells (EndProp, EndLength / 4);
++  return (*End > *Start) &&
++         ((*End - *Start) >= 512) &&
++         ((*End - *Start) <= PAYLOAD_PROBE_MAX_BYTES);
++}
++
++STATIC
++BOOLEAN
++PayloadProbeDevicePath (
++  IN CONST EFI_DEVICE_PATH_PROTOCOL  *Path
++  )
++{
++  if (Path == NULL) {
++    return FALSE;
++  }
++
++  while (!IsDevicePathEnd (Path)) {
++    if (DevicePathNodeLength (Path) < sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
++      return FALSE;
++    }
++
++    if ((DevicePathType (Path) == HARDWARE_DEVICE_PATH) &&
++        (DevicePathSubType (Path) == HW_VENDOR_DP) &&
++        (DevicePathNodeLength (Path) >= sizeof (VENDOR_DEVICE_PATH)) &&
++        CompareGuid (&((CONST VENDOR_DEVICE_PATH *)Path)->Guid, &mRamDiskVendorGuid))
++    {
++      return TRUE;
++    }
++
++    Path = NextDevicePathNode (Path);
++  }
++
++  return FALSE;
++}
++
++STATIC
++BOOLEAN
++PayloadProbeHasRamDiskProtocol (
++  IN EFI_GUID  *ProtocolGuid
++  )
++{
++  EFI_DEVICE_PATH_PROTOCOL  *Path;
++  EFI_HANDLE                *Handles;
++  EFI_STATUS                Status;
++  UINTN                     Count;
++  UINTN                     Index;
++  BOOLEAN                   Found;
++
++  Handles = NULL;
++  Status  = gBS->LocateHandleBuffer (ByProtocol, ProtocolGuid, NULL, &Count, &Handles);
++  if (EFI_ERROR (Status)) {
++    return FALSE;
++  }
++
++  Found = FALSE;
++  for (Index = 0; Index < Count && !Found; Index++) {
++    Path = NULL;
++    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiDevicePathProtocolGuid, (VOID **)&Path))) {
++      Found = PayloadProbeDevicePath (Path);
++    }
++  }
++
++  FreePool (Handles);
++  return Found;
++}
++
++STATIC
++VOID
++PaintPayloadProbe (
++  IN UINTN  Stage
++  )
++{
++  EFI_GRAPHICS_OUTPUT_PROTOCOL     *Gop;
++  EFI_GRAPHICS_OUTPUT_BLT_PIXEL    Colour;
++  EFI_STATUS                       Status;
++  UINT32                           BarHeight;
++  UINT32                           BlockEnd;
++  UINT32                           BlockStart;
++  UINT32                           BlockWidth;
++  UINT32                           Gap;
++  UINT32                           Height;
++  UINT32                           Index;
++  UINT32                           Width;
++  UINT32                           Y;
++
++  if (Stage > PAYLOAD_PROBE_COUNT) {
++    return;
++  }
++
++  Gop    = NULL;
++  Status = EFI_NOT_FOUND;
++  if (gST->ConsoleOutHandle != NULL) {
++    Status = gBS->HandleProtocol (
++                    gST->ConsoleOutHandle,
++                    &gEfiGraphicsOutputProtocolGuid,
++                    (VOID **)&Gop
++                    );
++  }
++
++  if (EFI_ERROR (Status)) {
++    Status = gBS->LocateProtocol (
++                    &gEfiGraphicsOutputProtocolGuid,
++                    NULL,
++                    (VOID **)&Gop
++                    );
++  }
++
++  if (EFI_ERROR (Status) ||
++      (Gop == NULL) ||
++      (Gop->Mode == NULL) ||
++      (Gop->Mode->Info == NULL))
++  {
++    return;
++  }
++
++  Width  = Gop->Mode->Info->HorizontalResolution;
++  Height = Gop->Mode->Info->VerticalResolution;
++  if ((Width < PAYLOAD_PROBE_COUNT * 4) || (Height < 128)) {
++    return;
++  }
++
++  BarHeight  = Height / 64;
++  BarHeight  = MAX (BarHeight, 24U);
++  BlockWidth = Width / PAYLOAD_PROBE_COUNT;
++  Gap        = Width / 256;
++  Y          = Height - BarHeight;
++
++  for (Index = 0; Index < PAYLOAD_PROBE_COUNT; Index++) {
++    BlockStart = Index * BlockWidth + Gap / 2;
++    BlockEnd   = (Index + 1) * BlockWidth - Gap / 2;
++    if (Index + 1 == PAYLOAD_PROBE_COUNT) {
++      BlockEnd = Width;
++    }
++
++    if (Index < Stage) {
++      Colour.Red      = 0x00;
++      Colour.Green    = 0xFF;
++      Colour.Blue     = 0x00;
++      Colour.Reserved = 0x00;
++    } else {
++      Colour.Red      = 0x20;
++      Colour.Green    = 0x20;
++      Colour.Blue     = 0x20;
++      Colour.Reserved = 0x00;
++    }
++
++    Status = Gop->Blt (
++                    Gop,
++                    &Colour,
++                    EfiBltVideoFill,
++                    0,
++                    0,
++                    BlockStart,
++                    Y,
++                    BlockEnd - BlockStart,
++                    BarHeight,
++                    0
++                    );
++    if (EFI_ERROR (Status)) {
++      return;
++    }
++  }
++
++  gBS->Stall (PAYLOAD_PROBE_SETTLE_US);
++}
 +
 +VOID
 +EFIAPI
@@ -183,8 +420,77 @@ index 0000000..ccc6126
 +    gBS->Stall (HANDOFF_PROBE_SETTLE_US);
 +  }
 +}
++
++/**
++  Paint cumulative payload-chain blocks along the bottom edge after
++  ConnectController() has run.
++
++  The stages are the SEC entry-argument HOB, a readable FDT, a non-empty
++  /chosen initrd range, the UniXNURamDiskDxe BlockIo path, and a SimpleFileSystem
++  child of that path.
++**/
++VOID
++EFIAPI
++UniXNUPayloadProbe (
++  VOID
++  )
++{
++  EFI_HOB_GUID_TYPE  *Hob;
++  UINT64             Dtb;
++  UINT64             Start;
++  UINT64             End;
++  UINTN              Stage;
++
++  Stage = 0;
++  Dtb   = 0;
++  Start = 0;
++  End   = 0;
++  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
++  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
++    Stage = 1;
++    Dtb   = ReadUnaligned64 ((CONST UINT64 *)GET_GUID_HOB_DATA (Hob));
++    if ((Dtb != 0) && ((Dtb & 3) == 0) &&
++        (FdtCheckHeader ((VOID *)(UINTN)Dtb) == 0))
++    {
++      Stage = 2;
++      if (PayloadProbeInitrdRange ((VOID *)(UINTN)Dtb, &Start, &End)) {
++        Stage = 3;
++        if (PayloadProbeHasRamDiskProtocol (&gEfiBlockIoProtocolGuid)) {
++          Stage = 4;
++          if (PayloadProbeHasRamDiskProtocol (&gEfiSimpleFileSystemProtocolGuid)) {
++            Stage = 5;
++          }
++        }
++      }
++    }
++  }
++
++  UniXNULog (
++    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx",
++    (UINT32)Stage,
++    PAYLOAD_PROBE_COUNT,
++    (Hob != NULL) ? 1U : 0U,
++    Dtb,
++    Start,
++    End
++    );
++  PaintPayloadProbe (Stage);
++}
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Main.c b/package/UniXNUPkg/Library/UniXNULib/Main.c
+index c54a57a..1407d1d 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Main.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Main.c
+@@ -84,6 +84,8 @@ UniXNURun (
+   //
+   UniXNUConnectAll ();
+ 
++  UniXNUPayloadProbe ();
++
+   UniXNUConfigLoad (ImageHandle, &Config);
+   UniXNULog (
+     "config: %u entries, %u drivers, %u dt patches, %u acpi tables, %u slices, %u kits loaded, %u skipped",
 diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
-index 2128590..d812675 100644
+index 2128590..49e9d9c 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
 +++ b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
 @@ -19,6 +19,7 @@
@@ -195,3 +501,11 @@ index 2128590..d812675 100644
    Inject.c
    Kext.c
    Logo.c
+@@ -40,6 +41,7 @@
+   DebugLib
+   DevicePathLib
+   FdtLib
++  HobLib
+   MemoryAllocationLib
+   PcdLib
+   PrintLib

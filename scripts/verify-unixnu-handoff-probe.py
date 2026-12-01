@@ -15,6 +15,14 @@ STAGES = (
 )
 ENTRY_SETTLE_US = 5_000_000
 STAGE_SETTLE_US = 250_000
+PAYLOAD_STAGES = (
+    "SEC entry-argument HOB",
+    "readable firmware FDT",
+    "non-empty /chosen initrd range",
+    "ramdisk BlockIo device path",
+    "ramdisk SimpleFileSystem child",
+)
+PAYLOAD_SETTLE_US = 8_000_000
 
 
 def require(condition, message):
@@ -45,14 +53,16 @@ def main():
         checkout / "package/UniXNUPkg/Application/UniXNU/UniXNU.c"
     )
     boot = checkout / "package/UniXNUPkg/Library/UniXNULib/Boot.c"
+    main = checkout / "package/UniXNUPkg/Library/UniXNULib/Main.c"
     header = checkout / "package/UniXNUPkg/Include/Library/UniXNULib.h"
     library = checkout / "package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf"
     probe = checkout / "package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c"
-    for path in (application, boot, header, library, probe):
+    for path in (application, boot, main, header, library, probe):
         require(path.is_file(), f"missing patched source: {path}")
 
     application_source = application.read_text(encoding="utf-8")
     boot_source = boot.read_text(encoding="utf-8")
+    main_source = main.read_text(encoding="utf-8")
     header_source = header.read_text(encoding="utf-8")
     library_source = library.read_text(encoding="utf-8")
     probe_source = probe.read_text(encoding="utf-8")
@@ -140,9 +150,65 @@ def main():
         "UniXNULib.inf does not build HandoffProbe.c",
     )
 
+    require(
+        main_source.count("UniXNUPayloadProbe ();") == 1,
+        "Main.c must call the payload probe exactly once",
+    )
+    ordered(
+        main_source,
+        (
+            ("connect all", "UniXNUConnectAll ();"),
+            ("payload probe", "UniXNUPayloadProbe ();"),
+            ("configuration load", "UniXNUConfigLoad (ImageHandle, &Config);"),
+        ),
+    )
+    require(
+        "UniXNUPayloadProbe (" in header_source,
+        "public payload-probe declaration is missing",
+    )
+    require(
+        "  HobLib" in library_source,
+        "UniXNULib.inf does not consume HobLib",
+    )
+
+    for fragment, description in (
+        ("PAYLOAD_PROBE_COUNT            5", "five payload stages"),
+        (
+            f"PAYLOAD_PROBE_SETTLE_US        {PAYLOAD_SETTLE_US}",
+            "payload-stage settle interval",
+        ),
+        ("0xDAEE82E6, 0x8090, 0x4E72", "entry-argument HOB GUID"),
+        ("0xA9C6827C, 0x1BD8, 0x410C", "ramdisk vendor GUID"),
+        ("GetFirstGuidHob (&mEntryArgHobGuid)", "SEC HOB lookup"),
+        ("FdtCheckHeader", "FDT header validation"),
+        ('FdtPathOffset (Fdt, "/chosen")', "/chosen lookup"),
+        ('"linux,initrd-start"', "initrd start property"),
+        ('"linux,initrd-end"', "initrd end property"),
+        ("LocateHandleBuffer (ByProtocol, ProtocolGuid", "protocol enumeration"),
+        ("&gEfiBlockIoProtocolGuid", "BlockIo lookup"),
+        ("&gEfiSimpleFileSystemProtocolGuid", "SimpleFileSystem lookup"),
+        ("Y          = Height - BarHeight", "bottom-edge placement"),
+        ("UniXNUPayloadProbe (", "payload-probe implementation"),
+    ):
+        require(fragment in probe_source, f"payload probe is missing {description}")
+    ordered(
+        probe_source,
+        (
+            ("entry HOB", "GetFirstGuidHob (&mEntryArgHobGuid)"),
+            ("FDT header", "FdtCheckHeader"),
+            ("initrd range", "PayloadProbeInitrdRange"),
+            ("BlockIo", "PayloadProbeHasRamDiskProtocol (&gEfiBlockIoProtocolGuid)"),
+            (
+                "SimpleFileSystem",
+                "PayloadProbeHasRamDiskProtocol (&gEfiSimpleFileSystemProtocolGuid)",
+            ),
+        ),
+    )
+
     files = {
         "application": application,
         "boot": boot,
+        "main": main,
         "header": header,
         "library": library,
         "probe": probe,
@@ -156,6 +222,12 @@ def main():
         "entry_settle_microseconds": ENTRY_SETTLE_US,
         "later_stage_settle_microseconds": STAGE_SETTLE_US,
         "panel": "four cumulative blocks along the top edge",
+        "payload_probe": {
+            "stage_count": len(PAYLOAD_STAGES),
+            "stage_order": list(PAYLOAD_STAGES),
+            "settle_microseconds": PAYLOAD_SETTLE_US,
+            "panel": "five cumulative blocks along the bottom edge",
+        },
         "files": {
             name: {
                 "path": str(path),

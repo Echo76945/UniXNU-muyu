@@ -129,7 +129,7 @@ jobs:
           grep -q "if 'FDT_ERR_EXISTS' not in str(error):" \
             unixnu/scripts/unixnu/bootimg.py
 
-      - name: Apply and verify the UniXNU handoff probe
+      - name: Apply and verify the UniXNU handoff and payload probes
         run: |
           patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-unixnu-handoff-probe.patch"
           test -f "$patch"
@@ -939,6 +939,11 @@ jobs:
             echo "handoff_probe_status=offline_verified"
             echo "handoff_probe_count=4"
             echo "handoff_probe_labels=application_entry,boot_entry,loader_protocol,before_loader_boot"
+            echo "payload_probe_status=offline_verified"
+            echo "payload_probe_count=5"
+            echo "payload_probe_labels=sec_entry_hob,firmware_fdt,initrd_range,ramdisk_blockio,ramdisk_simplefs"
+            echo "payload_probe_location=bottom_edge"
+            echo "payload_probe_settle_microseconds=8000000"
             echo "bds_direct_start_status=offline_verified"
             echo "bds_direct_start_application_guid=9B665204-A133-47A2-9396-9E2B370A4E25"
             echo "bds_direct_start_progress_count=6"
@@ -1061,6 +1066,11 @@ jobs:
               f"- UniXNU handoff probe: `{report['status']}` "
               f"({report['stage_count']} checkpoints)"
           )
+            payload_probe = report["payload_probe"]
+            print(
+                f"- Payload-chain probe: `{payload_probe['stage_count']}` "
+                "bottom-edge checkpoints"
+            )
           print(
               "- Handoff-probe source SHA-256: "
               f"`{report['files']['probe']['sha256']}`"
