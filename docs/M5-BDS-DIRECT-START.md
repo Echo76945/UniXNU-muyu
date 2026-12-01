@@ -160,6 +160,41 @@ init event before returning. The callback-reorder source moves
 `StartUniXNUApplication()` ahead of that callback and executes the callback
 only if UniXNU returns.
 
+## Callback-reorder offline build
+
+Hosted run `46606578784` completed successfully from
+`51753ce1c1e7c7f568b51b1176c4c717915c3925`. Artifact
+`muyu-uefi-fd-46606578784-1` passed all `28/28` SHA-256 entries and has archive
+SHA-256
+`71fe071c114b122ba871ef937b50706d9289b209243b54f774ff48a19058fc47`.
+The verified firmware hashes are:
+
+- FD SHA-256:
+  `936edceeb81fc9064b9dead6aa6025a0d24a54088f1a0899e057029d3b1e12d7`
+- UEFI boot image SHA-256:
+  `3a62bd533711810f311a138989f3759f9d78393ec00a32d20790cc6d9e9676a8`
+- Patched `BootManager.c` SHA-256:
+  `034244538a166b7135684f350bb57c113562426d93a2688d11fd37173b27df50`
+
+The new UEFI boot image was composed with the existing verified payload and
+the six-second XNU entry-reset probe. The callback-reorder RAM-only candidate
+is:
+
+`D:\muyu\artifacts\m5-callback-reorder-run-46606578784\entry-reset-6\muyu-m5-entry-reset.img`
+
+- Bytes: `101609472`
+- SHA-256:
+  `1ff7ac9bb98548c35dc94b63fb612e939ef5754015f757b70ac0538f9427ef41`
+- Payload SHA-256:
+  `5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816`
+- Embedded kernel SHA-256:
+  `13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5`
+
+The firmware, BDS, entry-probe and ADT verifiers pass. A second independent
+compose/prepare pass produced byte-identical base, payload and final boot
+images. Exact provenance is in
+`docs/evidence/M5-BDS-CALLBACK-REORDER.json`.
+
 ## Device decision
 
 | Observation | Interpretation |
@@ -180,10 +215,9 @@ only if UniXNU returns.
 
 ## Next device action
 
-The six-stage authorization is consumed. The callback-reorder source still
-needs a hosted firmware build, local artifact verification and a newly composed
-RAM-only candidate. A fresh explicit, single-use authorization is required
-before booting that new candidate.
+The six-stage authorization is consumed. The callback-reorder candidate is
+built, verified and ready for exactly one RAM-only `fastboot boot`. A fresh
+explicit, single-use authorization is required before sending that command.
 
 ## Safety
 
