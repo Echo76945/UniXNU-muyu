@@ -290,7 +290,7 @@ index 0000000..6b36b69
 +#define HANDOFF_PROBE_SETTLE_US        250000
 +
 +#define PAYLOAD_PROBE_COUNT            5
-+#define PAYLOAD_PROBE_SETTLE_US        8000000
++#define PAYLOAD_PROBE_SETTLE_US        250000
 +#define PAYLOAD_PROBE_MAX_BYTES        (2ULL * 1024 * 1024 * 1024)
 +
 +#define CONFIG_PROBE_COUNT             10

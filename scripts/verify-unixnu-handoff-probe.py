@@ -22,7 +22,7 @@ PAYLOAD_STAGES = (
     "ramdisk BlockIo device path",
     "ramdisk SimpleFileSystem child",
 )
-PAYLOAD_SETTLE_US = 8_000_000
+PAYLOAD_SETTLE_US = 250_000
 CONFIG_STAGES = (
     "configuration load started",
     "SimpleFileSystem handles enumerated",
