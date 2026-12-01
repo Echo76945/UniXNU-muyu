@@ -1,8 +1,7 @@
 # M5 BDS direct-start probe
 
-**Status:** instrumented source patch and static verifier prepared; hosted build
-and device test pending. M5 remains pending until the device proves that XNU
-executed.
+**Status:** hosted build and offline composition verified; device test pending.
+M5 remains pending until the device proves that XNU executed.
 
 ## Observed failure
 
@@ -52,6 +51,37 @@ The patch SHA-256 is
 `scripts/verify-bds-direct-unixnu-start.py` passes against the pinned
 Mu-Silicium source under both CRLF conversion and simulated Linux line
 endings.
+
+## Offline build
+
+Hosted run `46601198014` completed successfully from
+`11c2aefd464cb35c476701b059e862dc1720fd40`. Artifact
+`muyu-uefi-fd-46601198014-1` passed all `28/28` entries in
+`SHA256SUMS.txt`.
+
+- UEFI FD SHA-256:
+  `7e4ce9764e1615f9bd9abc302ffbbafd4d05fcea16fba80023902f937c49cdb9`
+- UEFI boot image SHA-256:
+  `755f4a4541dda89ac41610bf53df39fceb0ae5af47fb37e86996f5a0747f221a`
+- BDS verification source SHA-256:
+  `f3667d942f2f2dac2e1d5fe1986509603bcdc6008cd957a503726806aa8745c1`
+
+The verified UEFI boot image was composed with the existing verified payload
+and the six-second XNU entry-reset probe. The final RAM-only candidate is:
+
+`D:\muyu\artifacts\m5-bds-direct-start-run-46601198014\entry-reset-6\muyu-m5-entry-reset.img`
+
+- Bytes: `101609472`
+- SHA-256:
+  `5d028d547e720032944ba4bb8c1b6654085314826145252658ca57e2b8908a44`
+- Payload SHA-256:
+  `5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816`
+- Embedded kernel SHA-256:
+  `13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5`
+
+The entry-probe and ADT verifiers pass. A second compose/prepare pass produced
+byte-identical base, payload and final boot images. Exact provenance is in
+`docs/evidence/M5-BDS-DIRECT-START.json`.
 
 ## Device decision
 
