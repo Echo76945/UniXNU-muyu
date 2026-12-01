@@ -1066,11 +1066,11 @@ jobs:
               f"- UniXNU handoff probe: `{report['status']}` "
               f"({report['stage_count']} checkpoints)"
           )
-            payload_probe = report["payload_probe"]
-            print(
-                f"- Payload-chain probe: `{payload_probe['stage_count']}` "
-                "bottom-edge checkpoints"
-            )
+          payload_probe = report["payload_probe"]
+          print(
+              f"- Payload-chain probe: `{payload_probe['stage_count']}` "
+              "bottom-edge checkpoints"
+          )
           print(
               "- Handoff-probe source SHA-256: "
               f"`{report['files']['probe']['sha256']}`"
