@@ -13,6 +13,8 @@ STAGES = (
     "loader protocol located",
     "immediately before Loader->Boot",
 )
+ENTRY_SETTLE_US = 5_000_000
+STAGE_SETTLE_US = 250_000
 
 
 def require(condition, message):
@@ -105,11 +107,15 @@ def main():
     )
 
     require(
-        "HANDOFF_PROBE_COUNT      4" in probe_source,
+        "HANDOFF_PROBE_COUNT            4" in probe_source,
         "probe must define exactly four stages",
     )
     require(
-        "HANDOFF_PROBE_SETTLE_US  250000" in probe_source,
+        f"HANDOFF_PROBE_ENTRY_SETTLE_US  {ENTRY_SETTLE_US}" in probe_source,
+        "entry-stage settle interval is missing",
+    )
+    require(
+        f"HANDOFF_PROBE_SETTLE_US        {STAGE_SETTLE_US}" in probe_source,
         "probe settle interval is missing",
     )
     for fragment, description in (
@@ -119,7 +125,9 @@ def main():
         ("Width / HANDOFF_PROBE_COUNT", "block width"),
         ("EfiBltVideoFill", "video fill"),
         ("if (Index < Stage)", "cumulative stage colouring"),
-        ("gBS->Stall (HANDOFF_PROBE_SETTLE_US);", "settle delay"),
+        ("if (Stage == 1) {", "entry-stage-specific settle branch"),
+        ("gBS->Stall (HANDOFF_PROBE_ENTRY_SETTLE_US);", "entry settle delay"),
+        ("gBS->Stall (HANDOFF_PROBE_SETTLE_US);", "later-stage settle delay"),
     ):
         require(fragment in probe_source, f"probe is missing {description}")
 
@@ -145,7 +153,8 @@ def main():
         "source_root": str(checkout),
         "stage_count": len(STAGES),
         "stage_order": list(STAGES),
-        "settle_microseconds": 250000,
+        "entry_settle_microseconds": ENTRY_SETTLE_US,
+        "later_stage_settle_microseconds": STAGE_SETTLE_US,
         "panel": "four cumulative blocks along the top edge",
         "files": {
             name: {

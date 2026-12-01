@@ -922,6 +922,10 @@ jobs:
             echo "handoff_probe_labels=application_entry,boot_entry,loader_protocol,before_loader_boot"
             echo "bds_direct_start_status=offline_verified"
             echo "bds_direct_start_application_guid=9B665204-A133-47A2-9396-9E2B370A4E25"
+            echo "bds_direct_start_progress_count=4"
+            echo "bds_direct_start_progress_location=left_edge"
+            echo "bds_direct_start_progress_colours=yellow,cyan,magenta,white"
+            echo "unixnu_entry_stage1_settle_microseconds=5000000"
             echo "stage_probe_status=offline_verified"
             echo "stage_probe_count=4"
             echo "fd_expected_base=0xa7100000"
@@ -1050,6 +1054,10 @@ jobs:
           report = json.load(open(sys.argv[1], encoding="utf-8"))
           print(f"- BDS direct UniXNU start: `{report['status']}`")
           print(f"- Direct-start mechanism: `{report['mechanism']}`")
+          print(
+              "- BDS progress blocks: "
+              f"`{len(report['bds_progress_blocks'])}` on the left edge"
+          )
           print(
               "- BDS boot-manager source SHA-256: "
               f"`{report['files']['boot_manager']['sha256']}`"

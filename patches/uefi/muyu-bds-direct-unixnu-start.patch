@@ -1,7 +1,8 @@
 diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
+index fdf407b..9287bd2 100644
 --- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
 +++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
-@@ -8,6 +8,8 @@
+@@ -7,6 +7,8 @@
  
  #include <Library/PcdLib.h>
  #include <Library/DebugLib.h>
@@ -10,7 +11,7 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
  #include <Library/AcpiTableUpdateLib.h>
  #include <Library/DeviceBootManagerLib.h>
  #include <Library/PlatformBootManagerLib.h>
-@@ -32,6 +35,11 @@ STATIC UINTN YPos = 0;
+@@ -34,6 +36,95 @@ STATIC UINTN YPos = 0;
  //
  STATIC CONST CHAR8 *ComboMessage = "[Volume Up] Boot Manager";
  
@@ -19,10 +20,94 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
 +  0x9B665204, 0xA133, 0x47A2, { 0x93, 0x96, 0x9E, 0x2B, 0x37, 0x0A, 0x4E, 0x25 }
 +};
 +
++STATIC
++VOID
++DrawUniXNUDirectStartProgress (
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop,
++  IN UINTN                         Stage
++  )
++{
++  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Colour;
++  EFI_STATUS                     Status;
++  UINT32                         BlockEnd;
++  UINT32                         BlockStart;
++  UINT32                         Gap;
++  UINT32                         Height;
++  UINT32                         Index;
++  UINT32                         StripWidth;
++  UINT32                         Width;
++
++  if ((Gop == NULL) ||
++      (Gop->Mode == NULL) ||
++      (Gop->Mode->Info == NULL) ||
++      (Stage < 1) ||
++      (Stage > 4))
++  {
++    return;
++  }
++
++  Width      = Gop->Mode->Info->HorizontalResolution;
++  Height     = Gop->Mode->Info->VerticalResolution;
++  StripWidth = Width / 64;
++  if (StripWidth < 16) {
++    StripWidth = 16;
++  }
++  if ((Width < StripWidth) || (Height < 8)) {
++    return;
++  }
++
++  Gap = Height / 256;
++  for (Index = 0; Index < 4; Index++) {
++    BlockStart = Index * Height / 4 + Gap / 2;
++    BlockEnd   = (Index + 1) * Height / 4 - Gap / 2;
++    if (Index + 1 == 4) {
++      BlockEnd = Height;
++    }
++
++    if (Index < Stage) {
++      switch (Index) {
++        case 0:
++          Colour.Red = 0xFF; Colour.Green = 0xFF; Colour.Blue = 0x00;
++          break;
++        case 1:
++          Colour.Red = 0x00; Colour.Green = 0xFF; Colour.Blue = 0xFF;
++          break;
++        case 2:
++          Colour.Red = 0xFF; Colour.Green = 0x00; Colour.Blue = 0xFF;
++          break;
++        default:
++          Colour.Red = 0xFF; Colour.Green = 0xFF; Colour.Blue = 0xFF;
++          break;
++      }
++    } else {
++      Colour.Red = 0x20; Colour.Green = 0x20; Colour.Blue = 0x20;
++    }
++    Colour.Reserved = 0x00;
++
++    Status = Gop->Blt (
++                    Gop,
++                    &Colour,
++                    EfiBltVideoFill,
++                    0,
++                    0,
++                    0,
++                    BlockStart,
++                    StripWidth,
++                    BlockEnd - BlockStart,
++                    0
++                    );
++    if (EFI_ERROR (Status)) {
++      return;
++    }
++  }
++
++  gBS->Stall (750000);
++}
++
  VOID
  EFIAPI
  PlatformBootManagerBeforeConsole ()
-@@ -94,6 +101,50 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
+@@ -95,6 +186,54 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
    *GopProtocol = LocalGopProtocol;
  }
  
@@ -35,7 +120,7 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
 +STATIC
 +VOID
 +StartUniXNUApplication (
-+  VOID
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *GopProtocol
 +  )
 +{
 +  EFI_STATUS  Status;
@@ -45,6 +130,7 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
 +
 +  Buffer = NULL;
 +  Size   = 0;
++  DrawUniXNUDirectStartProgress (GopProtocol, 1);
 +  Status = GetSectionFromAnyFv (
 +             &mUniXNUFileGuid,
 +             EFI_SECTION_PE32,
@@ -56,6 +142,7 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
 +    Print (L"muyu: UniXNU not in any firmware volume (%r)\n", Status);
 +    return;
 +  }
++  DrawUniXNUDirectStartProgress (GopProtocol, 2);
 +
 +  Image  = NULL;
 +  Status = gBS->LoadImage (FALSE, gImageHandle, NULL, Buffer, Size, &Image);
@@ -64,8 +151,10 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
 +    Print (L"muyu: UniXNU LoadImage failed (%r)\n", Status);
 +    return;
 +  }
++  DrawUniXNUDirectStartProgress (GopProtocol, 3);
 +
 +  Print (L"muyu: UniXNU starting\n");
++  DrawUniXNUDirectStartProgress (GopProtocol, 4);
 +  Status = gBS->StartImage (Image, NULL, NULL);
 +  Print (L"muyu: UniXNU returned (%r)\n", Status);
 +}
@@ -73,19 +162,20 @@ diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b
  VOID
  EFIAPI
  PlatformBootManagerAfterConsole ()
-@@ -126,6 +177,8 @@ PlatformBootManagerAfterConsole ()
+@@ -125,6 +264,8 @@ PlatformBootManagerAfterConsole ()
  
    // Execute Secondary After Console
    DeviceBootManagerAfterConsole ();
 +
-+  StartUniXNUApplication ();
++  StartUniXNUApplication (GopProtocol);
  }
  
  VOID
 diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf
+index 2310dc6..a308f8d 100644
 --- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf
 +++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManagerLib.inf
-@@ -30,6 +30,7 @@
+@@ -28,6 +28,7 @@
    PcdLib
    DebugLib
    AcpiTableUpdateLib

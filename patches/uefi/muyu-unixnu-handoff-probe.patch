@@ -64,10 +64,10 @@ index 4b1e737..5aa2858 100644
      UniXNULog ("kext: invalid entry configuration; boot refused");
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..7bde061
+index 0000000..ccc6126
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,115 @@
 +/** @file
 +  Persistent top-edge blocks for the UniXNU-to-DarwinBoot handoff.
 +
@@ -79,8 +79,9 @@ index 0000000..7bde061
 +#include <Library/UefiBootServicesTableLib.h>
 +#include <Protocol/GraphicsOutput.h>
 +
-+#define HANDOFF_PROBE_COUNT      4
-+#define HANDOFF_PROBE_SETTLE_US  250000
++#define HANDOFF_PROBE_COUNT            4
++#define HANDOFF_PROBE_ENTRY_SETTLE_US  5000000
++#define HANDOFF_PROBE_SETTLE_US        250000
 +
 +VOID
 +EFIAPI
@@ -176,7 +177,11 @@ index 0000000..7bde061
 +    }
 +  }
 +
-+  gBS->Stall (HANDOFF_PROBE_SETTLE_US);
++  if (Stage == 1) {
++    gBS->Stall (HANDOFF_PROBE_ENTRY_SETTLE_US);
++  } else {
++    gBS->Stall (HANDOFF_PROBE_SETTLE_US);
++  }
 +}
 diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
 index 2128590..d812675 100644

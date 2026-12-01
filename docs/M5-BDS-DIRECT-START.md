@@ -1,7 +1,8 @@
 # M5 BDS direct-start probe
 
-**Status:** source patch and static verifier prepared; hosted build and device
-test pending. M5 remains pending until the device proves that XNU executed.
+**Status:** instrumented source patch and static verifier prepared; hosted build
+and device test pending. M5 remains pending until the device proves that XNU
+executed.
 
 ## Observed failure
 
@@ -28,17 +29,26 @@ reliable on those platforms.
 `UniXNU.efi` directly at the end of
 `PlatformBootManagerAfterConsole()`:
 
-1. `GetSectionFromAnyFv()` reads UniXNU's `EFI_SECTION_PE32`.
-2. `LoadImage()` receives that source buffer directly.
-3. `StartImage()` enters `UniXNUApplicationEntry()`.
+1. A yellow block at the top of the left edge proves that the direct-start
+   function was entered.
+2. A cyan block appears after `GetSectionFromAnyFv()` finds UniXNU's
+   `EFI_SECTION_PE32`.
+3. A magenta block appears after `LoadImage()` accepts that source buffer.
+4. A white block appears immediately before `StartImage()`.
 
 The patch does not construct a device path from BDS's loaded-image handle.
 UniXNU still scans all SimpleFileSystem handles for its configuration and
 payload. If the application returns, BDS continues to its existing Android
 fallback.
 
+Each left-edge block remains visible for at least 750 ms. The UniXNU
+application-entry top bar now remains visible for five seconds before the menu
+or loader can repaint it. The two indicators are independent: the left blocks
+locate firmware-side progress, while the top blocks locate application-side
+progress.
+
 The patch SHA-256 is
-`12198db48e90c46ae405c587e74cee4f302a4b677adcba355aabc73b97e5d3a9`.
+`eff9aab5b00d4a639ec856a1d252729493030933655f96ba356878fdb7ff15a4`.
 `scripts/verify-bds-direct-unixnu-start.py` passes against the pinned
 Mu-Silicium source under both CRLF conversion and simulated Linux line
 endings.
@@ -47,12 +57,17 @@ endings.
 
 | Observation | Interpretation |
 | --- | --- |
-| One green top block | Direct start reached `UniXNUApplicationEntry()` |
+| No left-edge blocks | The direct-start call was not reached, or BDS had no GOP |
+| One yellow left block | Direct-start was entered; firmware-volume section lookup failed |
+| Two left blocks, yellow and cyan | The UniXNU PE32 section was found; `LoadImage()` failed |
+| Three left blocks, through magenta | `LoadImage()` succeeded; `StartImage()` is next |
+| Four left blocks through white | `StartImage()` was called |
+| Four left blocks, no green top block | UniXNU did not reach its first application statement |
+| One green top block held for five seconds | Direct start reached `UniXNUApplicationEntry()` |
 | Two to four green top blocks | UniXNU progressed through boot entry, loader lookup or `Loader->Boot()` |
 | Four dark-gray or green bottom blocks | DarwinBoot's patched `Boot()` was entered |
 | Four green bottom blocks plus top bar | DarwinBoot reached `DarwinEnter` |
-| No block, but `muyu: UniXNU ...` text | The direct-start path ran and reported the load/start status |
-| No block and no text | Direct start did not execute or console output was unavailable |
+| Left blocks plus `muyu: UniXNU ...` text | The firmware-side status text confirms the corresponding failure |
 
 ## Safety
 

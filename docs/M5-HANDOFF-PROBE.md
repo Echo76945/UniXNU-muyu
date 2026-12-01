@@ -19,12 +19,13 @@ which earlier handoff step failed.
 UniXNU now paints four cumulative blocks along the top edge. Reached blocks are
 green; untouched blocks are dark gray. Every marker repaints the complete row,
 so the visible state describes the last known stage even if the boot manager
-redraws its screen.
+redraws its screen. Stage 1 now holds for five seconds before UniXNU continues;
+later stages hold for 250 ms.
 
 | Top-edge observation | Last proven stage |
 | --- | --- |
 | No top blocks | `UniXNU.efi` application entry did not run |
-| 1 green | `UniXNUApplicationEntry()` ran |
+| 1 green, held for 5 seconds | `UniXNUApplicationEntry()` ran |
 | 2 green | Default selection returned and `UniXNUBootEntry()` was called |
 | 3 green | `gUniXNULoaderProtocolGuid` was found and returned a loader |
 | 4 green | Kext staging completed; `Loader->Boot()` is the next call |
@@ -50,6 +51,8 @@ operation except the call itself.
 - UniXNU pin:
   `5fb27f3eece0512210eecfea18c551600db8e5b3`
 - Patch: `patches/uefi/muyu-unixnu-handoff-probe.patch`
+- Patch SHA-256:
+  `6677a434fff0aa2c6ead2c1d5196494f22fc677ddfa9104e370b6cda552ddc1c`
 - Static verifier: `scripts/verify-unixnu-handoff-probe.py`
 - Hosted workflow: `.github/workflows/build-muyu-firmware.yml`
 

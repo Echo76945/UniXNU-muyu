@@ -49,10 +49,30 @@ def main():
         ("#include <Library/DxeServicesLib.h>", "DxeServicesLib include"),
         ("#include <Pi/PiFirmwareFile.h>", "firmware-file include"),
         ("0x9B665204, 0xA133, 0x47A2", "UniXNU FILE_GUID"),
+        ("DrawUniXNUDirectStartProgress (", "visual progress probe"),
+        ("gBS->Stall (750000);", "visible progress settle delay"),
         ("gBS->LoadImage (FALSE, gImageHandle, NULL, Buffer, Size, &Image)", "direct image load"),
         ("gBS->StartImage (Image, NULL, NULL)", "direct image start"),
     ):
         require(fragment in source, f"boot manager is missing {description}")
+
+    probe_start = source.find("DrawUniXNUDirectStartProgress (")
+    probe_end = source.find("VOID\nEFIAPI\nPlatformBootManagerBeforeConsole", probe_start)
+    require(probe_start >= 0 and probe_end > probe_start, "cannot isolate visual progress probe")
+    progress = source[probe_start:probe_end]
+    ordered(
+        progress,
+        (
+            ("four-stage bounds", "(Stage > 4)"),
+            ("reached-stage loop", "if (Index < Stage)"),
+            ("first stage colour", "Colour.Red = 0xFF; Colour.Green = 0xFF; Colour.Blue = 0x00;"),
+            ("second stage colour", "Colour.Red = 0x00; Colour.Green = 0xFF; Colour.Blue = 0xFF;"),
+            ("third stage colour", "Colour.Red = 0xFF; Colour.Green = 0x00; Colour.Blue = 0xFF;"),
+            ("fourth stage colour", "Colour.Red = 0xFF; Colour.Green = 0xFF; Colour.Blue = 0xFF;"),
+            ("GOP fill operation", "EfiBltVideoFill"),
+            ("settle delay", "gBS->Stall (750000);"),
+        ),
+    )
 
     start = source.find("StartUniXNUApplication (")
     after_console = source.find("PlatformBootManagerAfterConsole (", start)
@@ -65,11 +85,20 @@ def main():
     ordered(
         function,
         (
+            ("callback-entered marker", "DrawUniXNUDirectStartProgress (GopProtocol, 1);"),
             ("PE32 section lookup", "GetSectionFromAnyFv ("),
+            ("firmware-section marker", "DrawUniXNUDirectStartProgress (GopProtocol, 2);"),
             ("source-buffer load", "gBS->LoadImage ("),
             ("buffer release", "FreePool (Buffer);"),
+            ("image-loaded marker", "DrawUniXNUDirectStartProgress (GopProtocol, 3);"),
+            ("image-start marker", "DrawUniXNUDirectStartProgress (GopProtocol, 4);"),
             ("image start", "gBS->StartImage ("),
         ),
+    )
+    require(
+        "StartUniXNUApplication (\n  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *GopProtocol"
+        in source,
+        "direct-start function does not receive the BDS GOP",
     )
 
     platform_after = source.find("VOID\nEFIAPI\nPlatformBootManagerAfterConsole (", start)
@@ -81,7 +110,7 @@ def main():
         callback,
         (
             ("secondary after-console callback", "DeviceBootManagerAfterConsole ();"),
-            ("direct UniXNU start", "StartUniXNUApplication ();"),
+            ("direct UniXNU start", "StartUniXNUApplication (GopProtocol);"),
         ),
     )
 
@@ -105,7 +134,32 @@ def main():
             "LoadImage with a source buffer",
             "StartImage",
         ],
-        "expected_first_device_signal": "one green top-edge handoff block",
+        "bds_progress_blocks": [
+            {
+                "stage": 1,
+                "colour": "yellow",
+                "meaning": "PlatformBootManagerAfterConsole reached the direct-start call",
+            },
+            {
+                "stage": 2,
+                "colour": "cyan",
+                "meaning": "UniXNU PE32 section was found in a firmware volume",
+            },
+            {
+                "stage": 3,
+                "colour": "magenta",
+                "meaning": "LoadImage accepted the UniXNU source buffer",
+            },
+            {
+                "stage": 4,
+                "colour": "white",
+                "meaning": "StartImage is about to enter UniXNU",
+            },
+        ],
+        "bds_progress_location": "four cumulative blocks along the left edge",
+        "bds_progress_settle_microseconds": 750000,
+        "expected_first_device_signal": "one yellow left-edge block",
+        "expected_unixnu_entry_signal": "one green top-edge block held for five seconds",
         "files": {
             name: {
                 "path": str(path),
