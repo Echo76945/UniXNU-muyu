@@ -726,11 +726,12 @@ props = [
 ]
 
 # The ABL loads the vendor_boot vendor ramdisk at 0x1000000; the payload volume is there.
+# The current packed payload is 0x5e00000 bytes, so expose its complete range to the DXE driver.
 [[bootimg.dtb_node]]
 path = "/chosen"
 props = [
   { name = "linux,initrd-start", type = "x", value = ["0x1000000"] },
-  { name = "linux,initrd-end", type = "x", value = ["0x6000000"] },
+  { name = "linux,initrd-end", type = "x", value = ["0x6e00000"] },
 ]
 
 # No Apple PMGR or SEP on this SoC: report a virtual platform so AMFI does not wait for an
