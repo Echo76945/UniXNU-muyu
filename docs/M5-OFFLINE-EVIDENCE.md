@@ -1,7 +1,8 @@
 # M5 offline build evidence
 
-**Status:** offline package verified; one device boot attempted without
-attributable XNU evidence. A deterministic entry-fill diagnostic is prepared.
+**Status:** offline package verified; two device boots were accepted without
+attributable XNU evidence. The entry-fill image produced no green panel. A
+reset-based entry diagnostic is prepared.
 
 This evidence proves that the successful GitHub Actions outputs were downloaded,
 authenticated, decrypted, cross-checked, and packed into a RAM-only Android boot
@@ -12,6 +13,12 @@ The subsequent RAM-only boot was accepted by fastboot at
 `ro.boot.bootreason=bootloader`. The photograph supplied after the attempt was
 the already-archived M4 image from `2026-11-30 22:09:34`; its SHA-256 and EXIF
 time are unchanged, so it cannot establish this run's XNU behavior.
+
+The authorized entry-fill boot at `2026-12-01T13:34:46+08:00` was also accepted
+by fastboot. It attempted to paint the physical splash framebuffer green and
+park at XNU entry, but no sustained green panel was captured. The device reset
+and returned to HyperOS. This is ambiguous between entry not being reached and
+the fixed framebuffer handoff being unusable, so M5 remains pending.
 
 ## Source run
 
@@ -117,15 +124,15 @@ must remain incomplete unless the device produces attributable evidence.
 
 ## Next device operation
 
-The original candidate boot was attempted without attributable XNU evidence.
-The next diagnostic uses:
+The original candidate and entry-fill boots were attempted without attributable
+XNU evidence. The next diagnostic uses:
 
 ```text
-fastboot boot D:\muyu\artifacts\m5-run-46556185903\entry-fill\muyu-m5-entry-fill.img
+fastboot boot D:\muyu\artifacts\m5-run-46556185903\entry-reset\muyu-m5-entry-reset.img
 ```
 
-This entry-fill image is RAM-only and does not flash a partition. It paints the
-physical splash framebuffer at `0xE3940000`, size `3200x2136`, with
-`0xFF00FF00` at the XNU entry and parks. It requires explicit user authorization
-before execution. Do not use `fastboot flash`, erase, restore, or relock
-commands. Full details are in `docs/M5-ENTRY-FILL.md`.
+This entry-reset image is RAM-only and does not flash a partition. At XNU entry
+it waits six seconds using `CNTPCT_EL0`, then issues PSCI `SYSTEM_RESET`. It
+requires explicit user authorization before execution. Do not use
+`fastboot flash`, erase, restore, or relock commands. Full details are in
+`docs/M5-ENTRY-RESET.md`.

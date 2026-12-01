@@ -18,6 +18,10 @@ channels. The stage code lives in the zero padding after the kernel entry
                                         kernel's own frame buffer mapping and
                                         stops (scripts/xnu-panic-screen.c).
                                         --no-reset leaves out stages 3 and 4.
+  entry reset (--reset-at-entry)        wait a fixed number of seconds at the
+                                        kernel entry, then issue PSCI
+                                        SYSTEM_RESET. This does not depend on
+                                        the frame buffer or MMU.
   stage 4 (--reset-after SYMBOL)        the same wait and reset, but placed after
                                         the call to SYMBOL in --in FUNCTION (the
                                         Nth call, --occurrence). It replaces
@@ -477,6 +481,34 @@ def fill_screen_code(colour, base, size):
     return b''.join(struct.pack('<I', word) for word in words)
 
 
+def entry_reset_code(delay_seconds):
+    """Return an AArch64 delay and PSCI SYSTEM_RESET sequence."""
+    if not 1 <= delay_seconds <= 60:
+        raise SystemExit('--reset-delay must be between 1 and 60 seconds')
+    words = mov_immediate(2, TIMEBASE * delay_seconds, 64)
+    words += [0xD53BE021]  # mrs x1, cntpct_el0
+    words += [0x8B020022]  # add x2, x1, x2
+    loop = len(words)
+    words += [
+        0xD5033FDF,  # isb
+        0xD53BE021,  # mrs x1, cntpct_el0
+        0xEB02003F,  # cmp x1, x2
+    ]
+    branch_index = len(words)
+    words.append(0x54000003 | (((loop - branch_index) & 0x7FFFF) << 5))  # b.lo loop
+    words += [
+        0x52800120,  # movz w0, #0x0009
+        0x72B08000,  # movk w0, #0x8400, lsl #16
+        0xAA1F03E1,  # mov x1, xzr
+        0xAA1F03E2,  # mov x2, xzr
+        0xAA1F03E3,  # mov x3, xzr
+        0xD4000003,  # smc #0 : PSCI SYSTEM_RESET
+        0xD503205F,  # wfe
+        0x17FFFFFF,  # b .-4
+    ]
+    return b''.join(struct.pack('<I', word) for word in words)
+
+
 def assemble(source, va, symbols, workdir):
     asm, obj, elf, binary = (workdir / name for name in ('cave.S', 'cave.o', 'cave.elf', 'cave.bin'))
     asm.write_text(source)
@@ -507,6 +539,8 @@ def main():
                         help='with --fill-screen: paint this physical address instead of boot_args Video[0]')
     parser.add_argument('--fill-size', metavar='WxH', type=lambda value: tuple(int(part, 0) for part in value.lower().split('x')),
                         help='with --fill-screen: paint this many pixels instead of the handed-over geometry')
+    parser.add_argument('--reset-at-entry', action='store_true',
+                        help='wait --reset-delay seconds at kernel entry, then issue PSCI SYSTEM_RESET and park')
     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
     parser.add_argument('--in', dest='function', default='_arm_init', help='function that makes the call (default _arm_init)')
     args = parser.parse_args()
@@ -516,26 +550,31 @@ def main():
         raise SystemExit('--fb-probe-after takes the stage 4 cave from --reset-after and needs --panic-screen')
     if args.fill_screen is not None and (args.fb_probe_after or args.reset_after):
         raise SystemExit('--fill-screen replaces every other probe')
+    if args.reset_at_entry and (args.fill_screen is not None or args.fb_probe_after
+                                or args.reset_after or args.no_reset or args.panic_screen):
+        raise SystemExit('--reset-at-entry is a standalone entry probe')
     if any(c in args.fb_probe_text for c in '"\\\n') or not args.fb_probe_text.isascii():
         raise SystemExit('--fb-probe-text must be one line of printable ASCII without quotes')
     data = bytearray(args.kernel.read_bytes())
     load_segments(data)
     # The whole-screen fill only needs the Mach-O layout and fixed probe cave.
     # Keep it usable on a Windows host that has Python but no LLVM toolchain.
-    kernel_names = rebase(args.kernel, data) if args.fill_screen is None else {}
-    if args.fill_screen is not None:
+    entry_only = args.fill_screen is not None or args.reset_at_entry
+    kernel_names = {} if entry_only else rebase(args.kernel, data)
+    if entry_only:
         shift_layout(data)
 
     def word(va):
         return struct.unpack_from('<I', data, file_offset(va))[0]
 
     expected = {ENTRY_VA: branch(ENTRY_VA, START_FIRST_CPU)}
-    if args.fill_screen is None:
+    if not entry_only:
         expected.update({MMU_ENABLE_VA: 0xD5181000, AFTER_MMU_VA: 0xD2A00600})
     for va, value in expected.items():
         if word(va) != value:
             raise SystemExit(f'{va:#x} holds {word(va):#010x}, expected {value:#010x}: not the kernel these probes are for')
-    if args.fill_screen is None:
+    # Entry-only probes replace the source payload's own first-stage cave.
+    if not entry_only:
         for va in CAVES.values():
             if any(data[file_offset(va):file_offset(va) + CAVE_SIZE]):
                 raise SystemExit(f'Padding at {va:#x} is not empty')
@@ -549,9 +588,10 @@ def main():
     # report. A panic screen paints over them on its first clear, and they take the two
     # lowest caves, so a run that wants the panic screen and no reset/fb probe drops them
     # and gives the renderer 0x60 more bytes of padding.
-    bars_wanted = not (args.panic_screen and args.no_reset and not args.fb_probe_after
-                       and args.fill_screen is None)
-    sites = [] if (args.fb_probe_after or args.fill_screen is not None or not bars_wanted) else [
+    bars_wanted = not (args.reset_at_entry or
+                       (args.panic_screen and args.no_reset and not args.fb_probe_after
+                        and args.fill_screen is None))
+    sites = [] if (args.fb_probe_after or entry_only or not bars_wanted) else [
         (ENTRY_VA, 1, {'target': START_FIRST_CPU}),
         (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})]
     sources = {}
@@ -573,6 +613,9 @@ def main():
         sources[1] = FB_FILL.format(prologue='\n'.join(prologue), lo=colour & 0xFFFF, hi=(colour >> 16) & 0xFFFF)
         where = f'from {args.fill_base:#x}' if args.fill_base is not None else 'from boot_args Video[0]'
         description = f'whole-screen fill {colour:#010x} at kernel entry {where} {geometry}, then park'
+    elif args.reset_at_entry:
+        sites.append((ENTRY_VA, 1, {'target': START_FIRST_CPU}))
+        description = f'PSCI SYSTEM_RESET {args.reset_delay} s after the XNU entry, then park'
     elif args.no_reset:
         description = 'no reset probe'
     elif args.reset_after:
@@ -600,6 +643,8 @@ def main():
                 width, height = args.fill_size if args.fill_size else (0, 0)
                 size = width * height * 4 if args.fill_size else None
                 code = fill_screen_code(args.fill_screen & 0xFFFFFFFF, args.fill_base, size)
+            elif args.reset_at_entry:
+                code = entry_reset_code(args.reset_delay)
             else:
                 source = (sources[stage] if stage in sources else
                           RESET_BEFORE if (stage == 4 and args.reset_before) else
@@ -641,7 +686,7 @@ def main():
                         f' {trace_frames} frame link(s))')
     args.kernel.write_bytes(data)
     bars = ('stage 1 blue bar, stage 2 magenta bar, '
-            if sites and not args.panic_screen and args.fill_screen is None else '')
+            if sites and not args.panic_screen and not entry_only else '')
     print(f'patched {args.kernel.name}: {bars}{description}')
 
 if __name__ == '__main__':

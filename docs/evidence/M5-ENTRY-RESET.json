@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "prepared_offline_verified_device_boot_pending",
+  "source": {
+    "run_id": 46556185903,
+    "attempt": 2,
+    "base_boot_sha256": "eddc01aa0512df7ca03ac770d2b27a188b3c173cfbbbf403d5bcb3d863265deb",
+    "base_payload_sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af"
+  },
+  "previous_entry_fill_test": {
+    "timestamp": "2026-12-01T13:34:46+08:00",
+    "fastboot_accepted": true,
+    "sustained_green_panel_observed": false,
+    "transient_green_observation": "not reported",
+    "returned_to_hyperos": true,
+    "xnu_entry_proven": false
+  },
+  "output": {
+    "boot_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset\\muyu-m5-entry-reset.img",
+    "boot_bytes": 101609472,
+    "boot_sha256": "19fa87b2bb77eb0ba15c7aeb56db0173b038837a57ea0e500370a623e3cd48a6",
+    "payload_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset\\muyu-m5-entry-reset-payload.img",
+    "payload_bytes": 98566144,
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "patched_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5",
+    "post_hmac_metadata_sha256": "6586b965a713ee64d9e9434fb99d48c74c465f720c4dd84cfaf5442150b27a80"
+  },
+  "probe": {
+    "entry_va": "0xfffffff00aeed488",
+    "cave_va": "0xfffffff00aeed500",
+    "probe_code_bytes": 64,
+    "delay_seconds": 6,
+    "timebase_hz": 19200000,
+    "reset": "PSCI SYSTEM_RESET 0x84000009 via smc #0",
+    "behavior": "wait at XNU entry, reset, then park if the call returns"
+  },
+  "integrity": {
+    "boot_header_version": 4,
+    "kernel_field_bytes": 3031699,
+    "kernel_field_sha256": "5c0b016a771315fea790e595e5ef0d45c45c14a47007a4e7a27b8007bdd347ec",
+    "kernel_field_unchanged": true,
+    "ramdisk_matches_payload": true,
+    "post_hmac_metadata_matches_kernel": true,
+    "repeated_packaging_identical": true
+  },
+  "next_device_operation": {
+    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset\\muyu-m5-entry-reset.img",
+    "requires_explicit_authorization": true,
+    "writes_partition": false,
+    "pass_if": "the device resets near the injected six-second delay, not near the prior one-minute timeout"
+  }
+}

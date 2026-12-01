@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "offline_verified_device_boot_attempted_entry_not_proven",
+  "status": "offline_verified_device_boots_attempted_entry_not_proven_reset_probe_prepared",
   "m5_pass": false,
   "source": {
     "run_id": 46556185903,
@@ -80,11 +80,21 @@
       "reason": "byte-identical reuse of the archived M4 Project Silicium photograph"
     }
   },
+  "entry_fill_attempt": {
+    "timestamp": "2026-12-01T13:34:46+08:00",
+    "serial": "8c0eb373",
+    "image_sha256": "e274df744a1c78263d4e8599ae188f3041228065c6f478e2542835f79d0e54ae",
+    "fastboot_result": "Sending OKAY; Booting OKAY; exit 0",
+    "sustained_green_panel_observed": false,
+    "transient_green_observation": "not reported",
+    "returned_to_hyperos": true,
+    "xnu_entry_proven": false
+  },
   "next_device_operation": {
-    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill.img",
+    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset\\muyu-m5-entry-reset.img",
     "requires_explicit_authorization": true,
     "writes_partition": false,
-    "image_sha256": "e274df744a1c78263d4e8599ae188f3041228065c6f478e2542835f79d0e54ae",
-    "decision": "solid green panel proves XNU entry executed and the splash framebuffer is reachable"
+    "image_sha256": "19fa87b2bb77eb0ba15c7aeb56db0173b038837a57ea0e500370a623e3cd48a6",
+    "decision": "a reset near the injected six-second delay proves XNU entry executed"
   }
 }

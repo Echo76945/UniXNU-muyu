@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "prepared_offline_verified_device_boot_pending",
+  "status": "device_tested_no_sustained_green_entry_unproven",
   "source": {
     "run_id": 46556185903,
     "attempt": 2,
@@ -16,6 +16,14 @@
     "xnu_entry_proven": false,
     "old_photo_excluded_sha256": "0b2e25b6cf2a5e4500f6c7585440b473f7f1c47e411800c58b343b27df26e754",
     "old_photo_exif_datetime": "2026-11-30T22:09:34"
+  },
+  "fill_device_attempt": {
+    "timestamp": "2026-12-01T13:34:46+08:00",
+    "fastboot_accepted": true,
+    "sustained_green_panel_observed": false,
+    "transient_green_observation": "not reported",
+    "returned_to_hyperos": true,
+    "xnu_entry_proven": false
   },
   "output": {
     "boot_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill.img",
@@ -45,10 +53,11 @@
     "post_hmac_reseal_idempotent": true
   },
   "next_device_operation": {
-    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-fill\\muyu-m5-entry-fill.img",
+    "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset\\muyu-m5-entry-reset.img",
+    "image_sha256": "19fa87b2bb77eb0ba15c7aeb56db0173b038837a57ea0e500370a623e3cd48a6",
     "requires_explicit_authorization": true,
     "writes_partition": false,
-    "pass_if": "the panel becomes and remains solid green, preferably with a new timestamped photograph",
+    "reason": "the entry-fill boot produced no sustained green panel and did not prove XNU entry",
     "m5_pass": false
   }
 }

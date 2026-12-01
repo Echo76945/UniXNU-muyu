@@ -1,7 +1,6 @@
 # M5 XNU entry-fill diagnostic
 
-**Status:** prepared and offline-verified; RAM-only device boot awaits explicit
-user authorization.
+**Status:** device-tested without a green panel; XNU entry remains unproven.
 
 ## Why this image exists
 
@@ -73,21 +72,33 @@ byte-for-byte idempotent.
 
 ## Device test
 
-The only allowed operation is:
+The authorized RAM-only operation was:
 
 ```text
 fastboot boot D:\muyu\artifacts\m5-run-46556185903\entry-fill\muyu-m5-entry-fill.img
 ```
 
-This is RAM-only and requires explicit user authorization.
+Fastboot accepted the image at `2026-12-01T13:34:46+08:00`:
+
+```text
+Sending 'boot.img' (99228 KB)                      OKAY [  2.496s]
+Booting                                            OKAY [  0.185s]
+Finished. Total time: 2.723s
+```
+
+No sustained green panel was captured. Fastboot and ADB were both absent 12
+seconds after the command returned, but ADB had returned by `13:35:39`, and
+Android reported an uptime starting at `13:35:47`. The device therefore reset
+and returned to HyperOS without establishing that the XNU entry executed.
 
 Decision rule:
 
-- A sustained or clearly photographed green panel proves XNU entry execution
-  and satisfies M5's "kernel can load and execute" criterion.
-- No green panel means the entry was not reached or the framebuffer handoff is
-  not the address/geometry recorded above.
+- This attempt does not prove XNU entry execution.
+- No sustained green panel means the entry was not reached or the fixed
+  framebuffer address/geometry is not usable on this boot path.
 - A transient green flash is weaker evidence and should be repeated or
   photographed before M5 is marked PASS.
 
-Never use `fastboot flash`, erase, restore, or relock for this diagnostic.
+The next diagnostic removes the framebuffer dependency and is documented in
+`docs/M5-ENTRY-RESET.md`. Never use `fastboot flash`, erase, restore, or relock
+for these diagnostics.

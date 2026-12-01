@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a RAM-only M5 image whose XNU entry paints the panel and parks.
+"""Prepare a RAM-only M5 image with an XNU entry probe.
 
 This changes only a copy of the verified encrypted artifact's FAT32 payload and
 the ramdisk field of the matching Android boot v4 image. It never modifies a
@@ -178,17 +178,24 @@ def main():
     parser.add_argument('--output-dir', required=True, type=Path)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--seal-script', required=True, type=Path)
+    parser.add_argument('--probe', choices=('fill', 'reset'), default='fill')
     parser.add_argument('--colour', type=lambda value: int(value, 0), default=0xFF00FF00)
     parser.add_argument('--fill-base', type=lambda value: int(value, 0), default=0xE3940000)
     parser.add_argument('--fill-size', default='3200x2136')
+    parser.add_argument('--reset-delay', type=int, default=6)
     args = parser.parse_args()
 
-    width, height = (int(value, 0) for value in args.fill_size.lower().split('x'))
-    if width <= 0 or height <= 0 or width * height * 4 % 8:
-        raise SystemExit('Fill geometry must be a positive byte count divisible by eight')
+    width = height = None
+    if args.probe == 'fill':
+        width, height = (int(value, 0) for value in args.fill_size.lower().split('x'))
+        if width <= 0 or height <= 0 or width * height * 4 % 8:
+            raise SystemExit('Fill geometry must be a positive byte count divisible by eight')
+    elif not 1 <= args.reset_delay <= 60:
+        raise SystemExit('Reset delay must be between 1 and 60 seconds')
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    payload_path = args.output_dir / 'muyu-m5-entry-fill-payload.img'
-    boot_path = args.output_dir / 'muyu-m5-entry-fill.img'
+    stem = f'muyu-m5-entry-{args.probe}'
+    payload_path = args.output_dir / f'{stem}-payload.img'
+    boot_path = args.output_dir / f'{stem}.img'
     if payload_path.exists():
         payload_path.unlink()
     if boot_path.exists():
@@ -207,10 +214,15 @@ def main():
             shutil.which('python') or shutil.which('python3') or 'python',
             str(args.root / 'scripts/patch-xnu-entry-probe.py'),
             str(kernel),
-            '--fill-screen', f'{args.colour:#x}',
-            '--fill-base', f'{args.fill_base:#x}',
-            '--fill-size', f'{width}x{height}',
         ]
+        if args.probe == 'fill':
+            command += [
+                '--fill-screen', f'{args.colour:#x}',
+                '--fill-base', f'{args.fill_base:#x}',
+                '--fill-size', f'{width}x{height}',
+            ]
+        else:
+            command += ['--reset-at-entry', '--reset-delay', str(args.reset_delay)]
         subprocess.run(command, check=True)
         environment_name = 'PYTHONPATH'
         environment = dict(__import__('os').environ)
@@ -233,7 +245,7 @@ def main():
     boot_report = patch_boot_ramdisk(args.boot, boot_path, bytes(fat.data))
     report = {
         'schema': 1,
-        'purpose': 'RAM-only XNU entry fill diagnostic',
+        'purpose': f'RAM-only XNU entry {args.probe} diagnostic',
         'source_payload': {'path': str(args.payload), 'bytes': args.payload.stat().st_size,
                            'sha256': sha256(args.payload)},
         'source_boot': {'path': str(args.boot), 'bytes': args.boot.stat().st_size,
@@ -249,9 +261,20 @@ def main():
             'crypto_metadata_bytes': len(metadata),
             'crypto_metadata_sha256': hashlib.sha256(metadata).hexdigest(),
         },
-        'probe': {'type': 'whole-screen fill and park at XNU entry',
-                  'colour': f'{args.colour:#010x}', 'fill_base': f'{args.fill_base:#x}',
-                  'fill_size': f'{width}x{height}', 'framebuffer_bytes': width * height * 4},
+        'probe': (
+            {
+                'type': 'whole-screen fill and park at XNU entry',
+                'colour': f'{args.colour:#010x}',
+                'fill_base': f'{args.fill_base:#x}',
+                'fill_size': f'{width}x{height}',
+                'framebuffer_bytes': width * height * 4,
+            }
+            if args.probe == 'fill' else
+            {
+                'type': 'delayed PSCI SYSTEM_RESET and park at XNU entry',
+                'delay_seconds': args.reset_delay,
+            }
+        ),
         'safety': {'partition_written': False, 'boot_sent': False,
                    'firmware_volume_changed': False, 'dtb_changed': False},
     }
