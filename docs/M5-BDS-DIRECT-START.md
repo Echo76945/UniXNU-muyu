@@ -26,11 +26,11 @@ reliable on those platforms.
 ## Change
 
 `patches/uefi/muyu-bds-direct-unixnu-start.patch` starts the same
-`UniXNU.efi` directly at the end of
-`PlatformBootManagerAfterConsole()`:
+`UniXNU.efi` directly near the end of `PlatformBootManagerAfterConsole()`.
+The first progress marker is placed before the other platform callbacks:
 
-1. A yellow block at the top of the left edge proves that the direct-start
-   function was entered.
+1. A yellow block at the top of the left edge proves that
+   `PlatformBootManagerAfterConsole()` was entered.
 2. A cyan block appears after `GetSectionFromAnyFv()` finds UniXNU's
    `EFI_SECTION_PE32`.
 3. A magenta block appears after `LoadImage()` accepts that source buffer.
@@ -48,7 +48,7 @@ locate firmware-side progress, while the top blocks locate application-side
 progress.
 
 The patch SHA-256 is
-`eff9aab5b00d4a639ec856a1d252729493030933655f96ba356878fdb7ff15a4`.
+`d70f75eec94456812e974071b32d6d39975a60c4ce688688f3c8c59ef9cba87f`.
 `scripts/verify-bds-direct-unixnu-start.py` passes against the pinned
 Mu-Silicium source under both CRLF conversion and simulated Linux line
 endings.
@@ -57,8 +57,8 @@ endings.
 
 | Observation | Interpretation |
 | --- | --- |
-| No left-edge blocks | The direct-start call was not reached, or BDS had no GOP |
-| One yellow left block | Direct-start was entered; firmware-volume section lookup failed |
+| No left-edge blocks | BDS did not enter `PlatformBootManagerAfterConsole()`, or no GOP was available |
+| One yellow left block | The BDS callback was entered; firmware-volume section lookup failed |
 | Two left blocks, yellow and cyan | The UniXNU PE32 section was found; `LoadImage()` failed |
 | Three left blocks, through magenta | `LoadImage()` succeeded; `StartImage()` is next |
 | Four left blocks through white | `StartImage()` was called |

@@ -64,6 +64,9 @@ def main():
         progress,
         (
             ("four-stage bounds", "(Stage > 4)"),
+            ("independent GOP lookup", "if (Gop == NULL)"),
+            ("console GOP lookup", "gST->ConsoleOutHandle"),
+            ("GOP locate fallback", "gBS->LocateProtocol ("),
             ("reached-stage loop", "if (Index < Stage)"),
             ("first stage colour", "Colour.Red = 0xFF; Colour.Green = 0xFF; Colour.Blue = 0x00;"),
             ("second stage colour", "Colour.Red = 0x00; Colour.Green = 0xFF; Colour.Blue = 0xFF;"),
@@ -85,7 +88,6 @@ def main():
     ordered(
         function,
         (
-            ("callback-entered marker", "DrawUniXNUDirectStartProgress (GopProtocol, 1);"),
             ("PE32 section lookup", "GetSectionFromAnyFv ("),
             ("firmware-section marker", "DrawUniXNUDirectStartProgress (GopProtocol, 2);"),
             ("source-buffer load", "gBS->LoadImage ("),
@@ -109,6 +111,9 @@ def main():
     ordered(
         callback,
         (
+            ("callback-entered marker", "DrawUniXNUDirectStartProgress (NULL, 1);"),
+            ("GOP setup", "PostGopSetup (&GopProtocol);"),
+            ("boot logo", "DisplayBootGraphic (BG_SYSTEM_LOGO);"),
             ("secondary after-console callback", "DeviceBootManagerAfterConsole ();"),
             ("direct UniXNU start", "StartUniXNUApplication (GopProtocol);"),
         ),
@@ -138,7 +143,7 @@ def main():
             {
                 "stage": 1,
                 "colour": "yellow",
-                "meaning": "PlatformBootManagerAfterConsole reached the direct-start call",
+                "meaning": "PlatformBootManagerAfterConsole was entered",
             },
             {
                 "stage": 2,

@@ -1,5 +1,5 @@
 diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
-index fdf407b..9287bd2 100644
+index fdf407b..116c8fc 100644
 --- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
 +++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
 @@ -7,6 +7,8 @@
@@ -11,7 +11,7 @@ index fdf407b..9287bd2 100644
  #include <Library/AcpiTableUpdateLib.h>
  #include <Library/DeviceBootManagerLib.h>
  #include <Library/PlatformBootManagerLib.h>
-@@ -34,6 +36,95 @@ STATIC UINTN YPos = 0;
+@@ -34,6 +36,120 @@ STATIC UINTN YPos = 0;
  //
  STATIC CONST CHAR8 *ComboMessage = "[Volume Up] Boot Manager";
  
@@ -28,6 +28,7 @@ index fdf407b..9287bd2 100644
 +  )
 +{
 +  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Colour;
++  EFI_GRAPHICS_OUTPUT_PROTOCOL   *LocatedGop;
 +  EFI_STATUS                     Status;
 +  UINT32                         BlockEnd;
 +  UINT32                         BlockStart;
@@ -37,12 +38,36 @@ index fdf407b..9287bd2 100644
 +  UINT32                         StripWidth;
 +  UINT32                         Width;
 +
-+  if ((Gop == NULL) ||
-+      (Gop->Mode == NULL) ||
-+      (Gop->Mode->Info == NULL) ||
-+      (Stage < 1) ||
++  if ((Stage < 1) ||
 +      (Stage > 4))
 +  {
++    return;
++  }
++
++  if (Gop == NULL) {
++    LocatedGop = NULL;
++    Status     = EFI_NOT_FOUND;
++    if (gST->ConsoleOutHandle != NULL) {
++      Status = gBS->HandleProtocol (
++                      gST->ConsoleOutHandle,
++                      &gEfiGraphicsOutputProtocolGuid,
++                      (VOID **)&LocatedGop
++                      );
++    }
++    if (EFI_ERROR (Status)) {
++      Status = gBS->LocateProtocol (
++                      &gEfiGraphicsOutputProtocolGuid,
++                      NULL,
++                      (VOID **)&LocatedGop
++                      );
++    }
++    if (EFI_ERROR (Status)) {
++      return;
++    }
++    Gop = LocatedGop;
++  }
++
++  if ((Gop->Mode == NULL) || (Gop->Mode->Info == NULL)) {
 +    return;
 +  }
 +
@@ -107,7 +132,7 @@ index fdf407b..9287bd2 100644
  VOID
  EFIAPI
  PlatformBootManagerBeforeConsole ()
-@@ -95,6 +186,54 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
+@@ -95,6 +211,53 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
    *GopProtocol = LocalGopProtocol;
  }
  
@@ -130,7 +155,6 @@ index fdf407b..9287bd2 100644
 +
 +  Buffer = NULL;
 +  Size   = 0;
-+  DrawUniXNUDirectStartProgress (GopProtocol, 1);
 +  Status = GetSectionFromAnyFv (
 +             &mUniXNUFileGuid,
 +             EFI_SECTION_PE32,
@@ -162,7 +186,17 @@ index fdf407b..9287bd2 100644
  VOID
  EFIAPI
  PlatformBootManagerAfterConsole ()
-@@ -125,6 +264,8 @@ PlatformBootManagerAfterConsole ()
+@@ -102,6 +265,9 @@ PlatformBootManagerAfterConsole ()
+   EFI_STATUS                    Status      = EFI_SUCCESS;
+   EFI_GRAPHICS_OUTPUT_PROTOCOL *GopProtocol = NULL;
+ 
++  // Mark callback entry before later platform callbacks can fault.
++  DrawUniXNUDirectStartProgress (NULL, 1);
++
+   // Post Setup GOP
+   PostGopSetup (&GopProtocol);
+ 
+@@ -125,6 +291,8 @@ PlatformBootManagerAfterConsole ()
  
    // Execute Secondary After Console
    DeviceBootManagerAfterConsole ();
