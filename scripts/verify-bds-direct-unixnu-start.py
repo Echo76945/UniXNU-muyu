@@ -46,12 +46,15 @@ def main():
     inf = library.read_text(encoding="utf-8")
 
     for fragment, description in (
-        ("#include <Library/DxeServicesLib.h>", "DxeServicesLib include"),
+        ("#include <Library/DevicePathLib.h>", "DevicePathLib include"),
+        ("#include <Library/UefiLib.h>", "UefiLib include"),
         ("#include <Pi/PiFirmwareFile.h>", "firmware-file include"),
+        ("#include <Protocol/FirmwareVolume2.h>", "firmware-volume include"),
         ("0x9B665204, 0xA133, 0x47A2", "UniXNU FILE_GUID"),
         ("DrawUniXNUDirectStartProgress (", "visual progress probe"),
         ("gBS->Stall (750000);", "visible progress settle delay"),
-        ("gBS->LoadImage (FALSE, gImageHandle, NULL, Buffer, Size, &Image)", "direct image load"),
+        ("FindUniXNUImageInFv (&Buffer, &Size, &DevicePath)", "FV image lookup"),
+        ("gBS->LoadImage (", "direct image load"),
         ("gBS->StartImage (Image, NULL, NULL)", "direct image start"),
     ):
         require(fragment in source, f"boot manager is missing {description}")
@@ -79,22 +82,47 @@ def main():
         ),
     )
 
-    start = source.find("StartUniXNUApplication (")
+    finder_start = source.find("FindUniXNUImageInFv (")
+    finder_end = source.find("// Start UniXNU directly", finder_start)
+    require(
+        finder_start >= 0 and finder_end > finder_start,
+        "cannot isolate FV image lookup function",
+    )
+    finder = source[finder_start:finder_end]
+    ordered(
+        finder,
+        (
+            ("firmware-volume enumeration", "gBS->LocateHandleBuffer ("),
+            ("firmware-volume protocol", "gEfiFirmwareVolume2ProtocolGuid"),
+            ("PE32 section read", "Fv->ReadSection ("),
+            ("PE32 section type", "EFI_SECTION_PE32"),
+            ("firmware-volume device path", "DevicePathFromHandle ("),
+            ("FV file path node", "EfiInitializeFwVolDevicepathNode ("),
+            ("FV file path append", "AppendDevicePathNode ("),
+        ),
+    )
+
+    start = source.find("StartUniXNUApplication (", finder_end)
     after_console = source.find("PlatformBootManagerAfterConsole (", start)
     require(start >= 0 and after_console > start, "cannot isolate direct-start function")
     function = source[start:after_console]
     require(
-        "DevicePathFromHandle" not in function,
-        "direct-start function must not rebuild a device path from BDS",
+        "gImageHandle,\n                  DevicePath,\n                  Buffer," in function,
+        "direct image load does not pass the located FV file path",
+    )
+    require(
+        "gBS->LoadImage (FALSE, gImageHandle, NULL," not in function,
+        "direct image load still uses an unknown source device path",
     )
     ordered(
         function,
         (
             ("application-entry marker", "DrawUniXNUDirectStartProgress (GopProtocol, 3);"),
-            ("PE32 section lookup", "GetSectionFromAnyFv ("),
+            ("FV image lookup", "FindUniXNUImageInFv (&Buffer, &Size, &DevicePath)"),
             ("firmware-section marker", "DrawUniXNUDirectStartProgress (GopProtocol, 4);"),
             ("source-buffer load", "gBS->LoadImage ("),
             ("buffer release", "FreePool (Buffer);"),
+            ("device-path release", "FreePool (DevicePath);"),
             ("image-loaded marker", "DrawUniXNUDirectStartProgress (GopProtocol, 5);"),
             ("image-start marker", "DrawUniXNUDirectStartProgress (GopProtocol, 6);"),
             ("image start", "gBS->StartImage ("),
@@ -124,8 +152,12 @@ def main():
     )
 
     require(
-        "  DxeServicesLib\n" in inf,
-        "BootManagerLib.inf does not link DxeServicesLib",
+        "  gEfiFirmwareVolume2ProtocolGuid\n" in inf,
+        "BootManagerLib.inf does not consume FirmwareVolume2",
+    )
+    require(
+        "  UefiLib\n" in inf,
+        "BootManagerLib.inf does not link UefiLib",
     )
 
     files = {
@@ -139,10 +171,15 @@ def main():
         "mechanism": "BDS PlatformBootManagerAfterConsole direct FV application start",
         "application_guid": "9B665204-A133-47A2-9396-9E2B370A4E25",
         "start_sequence": [
-            "GetSectionFromAnyFv",
-            "LoadImage with a source buffer",
+            "Locate the FV containing UniXNU",
+            "Build its full FV file device path",
+            "LoadImage with the FV path and source buffer",
             "StartImage",
         ],
+        "image_authorization": (
+            "The full FV path lets DxeImageVerificationLib classify UniXNU "
+            "as IMAGE_FROM_FV instead of disabling image verification."
+        ),
         "bds_progress_blocks": [
             {
                 "stage": 1,
@@ -162,12 +199,14 @@ def main():
             {
                 "stage": 4,
                 "colour": "cyan",
-                "meaning": "UniXNU PE32 section was found in a firmware volume",
+                "meaning": (
+                    "UniXNU PE32 section and its full firmware-volume path were found"
+                ),
             },
             {
                 "stage": 5,
                 "colour": "magenta",
-                "meaning": "LoadImage accepted the UniXNU source buffer",
+                "meaning": "LoadImage accepted the FV-path and source-buffer pair",
             },
             {
                 "stage": 6,
