@@ -61,6 +61,20 @@ calls are present in the built source, builds the FD and runs
 properties when the supplied Mu-Silicium DTB already contains the target node,
 instead of failing an unconditional `fdtput -c` create.
 
+`muyu-unixnu-handoff-probe.patch` applies after the bootimg compatibility patch
+to the same UniXNU pin. It paints four cumulative blocks along the top edge:
+
+1. `UniXNUApplicationEntry()` started;
+2. `UniXNUBootEntry()` was called;
+3. the DarwinBoot loader protocol was located;
+4. immediately before `Loader->Boot()`.
+
+Green blocks are reached stages and untouched blocks are dark gray. These
+blocks are deliberately separate from DarwinBoot's bottom-edge stages 1-4 and
+its full-width `DarwinEnter` bar. The workflow applies the patch, verifies the
+call order, includes the new source in the captured diff and records the
+verification report in the firmware artifact.
+
 `muyu-darwinboot-stage-probe.patch` applies to pinned DarwinBoot
 `5243c68ec332a227fe3680cd5da6d5a0e127035c`, which UniXNU
 `5fb27f3eece0512210eecfea18c551600db8e5b3` records. It adds four persistent

@@ -1,0 +1,192 @@
+diff --git a/package/UniXNUPkg/Application/UniXNU/UniXNU.c b/package/UniXNUPkg/Application/UniXNU/UniXNU.c
+index 09dc570..c318828 100644
+--- a/package/UniXNUPkg/Application/UniXNU/UniXNU.c
++++ b/package/UniXNUPkg/Application/UniXNU/UniXNU.c
+@@ -28,6 +28,8 @@ UniXNUApplicationEntry (
+   UNIXNU_HOST             Host;
+   EFI_STATUS                 Status;
+ 
++  UniXNUHandoffProbe (1);
++
+   Host = UniXNUHostApplication;
+   if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)) &&
+       (Loaded->LoadOptions != NULL) && (Loaded->LoadOptionsSize >= sizeof (mFirmwareMarker)) &&
+diff --git a/package/UniXNUPkg/Include/Library/UniXNULib.h b/package/UniXNUPkg/Include/Library/UniXNULib.h
+index a02ccf8..395b05a 100644
+--- a/package/UniXNUPkg/Include/Library/UniXNULib.h
++++ b/package/UniXNUPkg/Include/Library/UniXNULib.h
+@@ -44,4 +44,17 @@ UniXNURun (
+   IN UNIXNU_HOST  Host
+   );
+ 
++/**
++  Paint cumulative top-edge handoff blocks for hardware bring-up.
++
++  Stage 1 is the UniXNU application entry, stage 2 is UniXNUBootEntry(),
++  stage 3 is a valid loader protocol, and stage 4 is immediately before
++  Loader->Boot().
++**/
++VOID
++EFIAPI
++UniXNUHandoffProbe (
++  IN UINTN  Stage
++  );
++
+ #endif
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Boot.c b/package/UniXNUPkg/Library/UniXNULib/Boot.c
+index 4b1e737..5aa2858 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Boot.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Boot.c
+@@ -61,6 +61,8 @@ RunXnu (
+     return EFI_UNSUPPORTED;
+   }
+ 
++  UniXNUHandoffProbe (3);
++
+   if (((Loader->Revision != UNIXNU_LOADER_REVISION_1) &&
+        (Loader->Revision != UNIXNU_LOADER_REVISION)) || (Loader->Boot == NULL))
+   {
+@@ -90,6 +92,7 @@ RunXnu (
+   Request.Kexts          = Kexts;
+   Request.KextCount      = KextCount;
+   UniXNULog ("xnu: handing off %u staged kext(s) to loader", (UINT32)KextCount);
++  UniXNUHandoffProbe (4);
+   Status = Loader->Boot (Loader, &Request);
+   UniXNUFreeKexts (Kexts, KextCount);
+   return Status;
+@@ -116,6 +119,7 @@ UniXNUBootEntry (
+   VOID                       *FirmwareFdt;
+ 
+   UniXNULog ("boot: entry '%a' (%s)", (Entry->Id != NULL) ? Entry->Id : "?", Entry->Title);
++  UniXNUHandoffProbe (2);
+ 
+   if (Entry->KextConfigError) {
+     UniXNULog ("kext: invalid entry configuration; boot refused");
+diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
+new file mode 100644
+index 0000000..7bde061
+--- /dev/null
++++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
+@@ -0,0 +1,110 @@
++/** @file
++  Persistent top-edge blocks for the UniXNU-to-DarwinBoot handoff.
++
++  Copyright (c) 2026, UniXNU contributors. All rights reserved.
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Uefi.h>
++#include <Library/UefiBootServicesTableLib.h>
++#include <Protocol/GraphicsOutput.h>
++
++#define HANDOFF_PROBE_COUNT      4
++#define HANDOFF_PROBE_SETTLE_US  250000
++
++VOID
++EFIAPI
++UniXNUHandoffProbe (
++  IN UINTN  Stage
++  )
++{
++  EFI_GRAPHICS_OUTPUT_PROTOCOL     *Gop;
++  EFI_GRAPHICS_OUTPUT_BLT_PIXEL    Colour;
++  EFI_STATUS                       Status;
++  UINT32                           BarHeight;
++  UINT32                           BlockEnd;
++  UINT32                           BlockStart;
++  UINT32                           BlockWidth;
++  UINT32                           Gap;
++  UINT32                           Height;
++  UINT32                           Index;
++  UINT32                           Width;
++
++  if ((Stage < 1) || (Stage > HANDOFF_PROBE_COUNT)) {
++    return;
++  }
++
++  Gop    = NULL;
++  Status = EFI_NOT_FOUND;
++  if (gST->ConsoleOutHandle != NULL) {
++    Status = gBS->HandleProtocol (
++                    gST->ConsoleOutHandle,
++                    &gEfiGraphicsOutputProtocolGuid,
++                    (VOID **)&Gop
++                    );
++  }
++
++  if (EFI_ERROR (Status)) {
++    Status = gBS->LocateProtocol (
++                    &gEfiGraphicsOutputProtocolGuid,
++                    NULL,
++                    (VOID **)&Gop
++                    );
++  }
++
++  if (EFI_ERROR (Status) ||
++      (Gop == NULL) ||
++      (Gop->Mode == NULL) ||
++      (Gop->Mode->Info == NULL))
++  {
++    return;
++  }
++
++  Width  = Gop->Mode->Info->HorizontalResolution;
++  Height = Gop->Mode->Info->VerticalResolution;
++  if ((Width < HANDOFF_PROBE_COUNT * 4) || (Height < 16)) {
++    return;
++  }
++
++  BarHeight  = Height / 16;
++  BlockWidth = Width / HANDOFF_PROBE_COUNT;
++  Gap        = Width / 256;
++
++  for (Index = 0; Index < HANDOFF_PROBE_COUNT; Index++) {
++    BlockStart = Index * BlockWidth + Gap / 2;
++    BlockEnd   = (Index + 1) * BlockWidth - Gap / 2;
++    if (Index + 1 == HANDOFF_PROBE_COUNT) {
++      BlockEnd = Width;
++    }
++
++    if (Index < Stage) {
++      Colour.Red      = 0x00;
++      Colour.Green    = 0xFF;
++      Colour.Blue     = 0x00;
++      Colour.Reserved = 0x00;
++    } else {
++      Colour.Red      = 0x20;
++      Colour.Green    = 0x20;
++      Colour.Blue     = 0x20;
++      Colour.Reserved = 0x00;
++    }
++
++    Status = Gop->Blt (
++                    Gop,
++                    &Colour,
++                    EfiBltVideoFill,
++                    0,
++                    0,
++                    BlockStart,
++                    0,
++                    BlockEnd - BlockStart,
++                    BarHeight,
++                    0
++                    );
++    if (EFI_ERROR (Status)) {
++      return;
++    }
++  }
++
++  gBS->Stall (HANDOFF_PROBE_SETTLE_US);
++}
+diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+index 2128590..d812675 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
++++ b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+@@ -19,6 +19,7 @@
+   Config.c
+   Font.c
+   FontOcLike.c
++  HandoffProbe.c
+   Inject.c
+   Kext.c
+   Logo.c
