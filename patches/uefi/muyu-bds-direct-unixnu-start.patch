@@ -1,5 +1,5 @@
 diff --git a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
-index fdf407b..116c8fc 100644
+index fdf407b..8f55030 100644
 --- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
 +++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
 @@ -7,6 +7,8 @@
@@ -11,7 +11,7 @@ index fdf407b..116c8fc 100644
  #include <Library/AcpiTableUpdateLib.h>
  #include <Library/DeviceBootManagerLib.h>
  #include <Library/PlatformBootManagerLib.h>
-@@ -34,6 +36,120 @@ STATIC UINTN YPos = 0;
+@@ -34,6 +36,126 @@ STATIC UINTN YPos = 0;
  //
  STATIC CONST CHAR8 *ComboMessage = "[Volume Up] Boot Manager";
  
@@ -39,7 +39,7 @@ index fdf407b..116c8fc 100644
 +  UINT32                         Width;
 +
 +  if ((Stage < 1) ||
-+      (Stage > 4))
++      (Stage > 6))
 +  {
 +    return;
 +  }
@@ -82,10 +82,10 @@ index fdf407b..116c8fc 100644
 +  }
 +
 +  Gap = Height / 256;
-+  for (Index = 0; Index < 4; Index++) {
-+    BlockStart = Index * Height / 4 + Gap / 2;
-+    BlockEnd   = (Index + 1) * Height / 4 - Gap / 2;
-+    if (Index + 1 == 4) {
++  for (Index = 0; Index < 6; Index++) {
++    BlockStart = Index * Height / 6 + Gap / 2;
++    BlockEnd   = (Index + 1) * Height / 6 - Gap / 2;
++    if (Index + 1 == 6) {
 +      BlockEnd = Height;
 +    }
 +
@@ -95,9 +95,15 @@ index fdf407b..116c8fc 100644
 +          Colour.Red = 0xFF; Colour.Green = 0xFF; Colour.Blue = 0x00;
 +          break;
 +        case 1:
-+          Colour.Red = 0x00; Colour.Green = 0xFF; Colour.Blue = 0xFF;
++          Colour.Red = 0xFF; Colour.Green = 0x80; Colour.Blue = 0x00;
 +          break;
 +        case 2:
++          Colour.Red = 0x00; Colour.Green = 0x40; Colour.Blue = 0xFF;
++          break;
++        case 3:
++          Colour.Red = 0x00; Colour.Green = 0xFF; Colour.Blue = 0xFF;
++          break;
++        case 4:
 +          Colour.Red = 0xFF; Colour.Green = 0x00; Colour.Blue = 0xFF;
 +          break;
 +        default:
@@ -132,7 +138,7 @@ index fdf407b..116c8fc 100644
  VOID
  EFIAPI
  PlatformBootManagerBeforeConsole ()
-@@ -95,6 +211,53 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
+@@ -95,6 +217,55 @@ PostGopSetup (OUT EFI_GRAPHICS_OUTPUT_PROTOCOL **GopProtocol)
    *GopProtocol = LocalGopProtocol;
  }
  
@@ -153,6 +159,8 @@ index fdf407b..116c8fc 100644
 +  VOID        *Buffer;
 +  UINTN       Size;
 +
++  DrawUniXNUDirectStartProgress (GopProtocol, 3);
++
 +  Buffer = NULL;
 +  Size   = 0;
 +  Status = GetSectionFromAnyFv (
@@ -166,7 +174,7 @@ index fdf407b..116c8fc 100644
 +    Print (L"muyu: UniXNU not in any firmware volume (%r)\n", Status);
 +    return;
 +  }
-+  DrawUniXNUDirectStartProgress (GopProtocol, 2);
++  DrawUniXNUDirectStartProgress (GopProtocol, 4);
 +
 +  Image  = NULL;
 +  Status = gBS->LoadImage (FALSE, gImageHandle, NULL, Buffer, Size, &Image);
@@ -175,10 +183,10 @@ index fdf407b..116c8fc 100644
 +    Print (L"muyu: UniXNU LoadImage failed (%r)\n", Status);
 +    return;
 +  }
-+  DrawUniXNUDirectStartProgress (GopProtocol, 3);
++  DrawUniXNUDirectStartProgress (GopProtocol, 5);
 +
 +  Print (L"muyu: UniXNU starting\n");
-+  DrawUniXNUDirectStartProgress (GopProtocol, 4);
++  DrawUniXNUDirectStartProgress (GopProtocol, 6);
 +  Status = gBS->StartImage (Image, NULL, NULL);
 +  Print (L"muyu: UniXNU returned (%r)\n", Status);
 +}
@@ -186,7 +194,7 @@ index fdf407b..116c8fc 100644
  VOID
  EFIAPI
  PlatformBootManagerAfterConsole ()
-@@ -102,6 +265,9 @@ PlatformBootManagerAfterConsole ()
+@@ -102,6 +273,9 @@ PlatformBootManagerAfterConsole ()
    EFI_STATUS                    Status      = EFI_SUCCESS;
    EFI_GRAPHICS_OUTPUT_PROTOCOL *GopProtocol = NULL;
  
@@ -196,8 +204,13 @@ index fdf407b..116c8fc 100644
    // Post Setup GOP
    PostGopSetup (&GopProtocol);
  
-@@ -125,6 +291,8 @@ PlatformBootManagerAfterConsole ()
+@@ -123,8 +297,13 @@ PlatformBootManagerAfterConsole ()
+     YPos = ScreenHeight * 48 / 50;
+   }
  
++  // Mark the direct-start handoff after all earlier callbacks have returned.
++  DrawUniXNUDirectStartProgress (GopProtocol, 2);
++
    // Execute Secondary After Console
    DeviceBootManagerAfterConsole ();
 +

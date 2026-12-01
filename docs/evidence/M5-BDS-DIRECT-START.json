@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "device_boot_executed_observation_pending",
+  "status": "device_boot_observed_followup_prepared",
   "m5_pass": false,
   "source": {
     "run_id": 46601198014,
@@ -103,9 +103,60 @@
     "boot_completed": "1",
     "bootreason": "bootloader",
     "boot_id": "b36cc390-937b-46fb-bdc3-c247d8c4cccb",
-    "observation": "pending_user_report",
+    "observation": "yellow_only_then_flicker_and_reboot_to_hyperos",
+    "observed_stage_blocks": [
+      "yellow"
+    ],
+    "missing_stage_blocks": [
+      "cyan",
+      "magenta",
+      "white"
+    ],
+    "green_entry_bar_observed": false,
+    "recorded_at": "2026-12-01T16:04:50.9557710+08:00",
     "writes_partition": false,
     "planned_boot_command": "fastboot boot D:\\muyu\\artifacts\\m5-bds-direct-start-run-46601198014\\entry-reset-6\\muyu-m5-entry-reset.img"
+  },
+  "follow_up_diagnostic": {
+    "status": "offline_verified_device_boot_pending",
+    "patch_sha256": "708693e74608f6219704e9cfc7fb4f2dd9e981c9ad4e213584caa0f2031097ee",
+    "patched_boot_manager_sha256": "6f59cabcf8d6508a183b622375079fb100fc80d731611d07f84e213eef285d47",
+    "patched_boot_manager_inf_sha256": "5136a7d77c26f614424075c44d3f67dd7f747f655247e07f27e7f5c715b4781d",
+    "progress_count": 6,
+    "progress_blocks": [
+      {
+        "stage": 1,
+        "colour": "yellow",
+        "meaning": "PlatformBootManagerAfterConsole entered"
+      },
+      {
+        "stage": 2,
+        "colour": "orange",
+        "meaning": "platform console setup completed before DeviceBootManagerAfterConsole"
+      },
+      {
+        "stage": 3,
+        "colour": "blue",
+        "meaning": "StartUniXNUApplication entered"
+      },
+      {
+        "stage": 4,
+        "colour": "cyan",
+        "meaning": "UniXNU PE32 section found in a firmware volume"
+      },
+      {
+        "stage": 5,
+        "colour": "magenta",
+        "meaning": "LoadImage accepted the UniXNU source buffer"
+      },
+      {
+        "stage": 6,
+        "colour": "white",
+        "meaning": "StartImage is about to enter UniXNU"
+      }
+    ],
+    "device_authorization": "not_requested",
+    "device_boot_sent": false
   },
   "safety": {
     "device_operation_performed": true,

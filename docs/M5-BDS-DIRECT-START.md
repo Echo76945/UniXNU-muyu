@@ -1,8 +1,9 @@
 # M5 BDS direct-start probe
 
-**Status:** hosted build and offline composition verified; RAM-only device boot
-executed. Visual observation is pending. M5 remains pending until the device
-proves that XNU executed.
+**Status:** the first BDS direct-start image executed on the device and showed
+only its yellow stage-1 marker. A six-stage follow-up is prepared and statically
+verified; its RAM-only device boot is pending. M5 remains pending until the
+device proves that XNU executed.
 
 ## Observed failure
 
@@ -27,14 +28,16 @@ reliable on those platforms.
 
 `patches/uefi/muyu-bds-direct-unixnu-start.patch` starts the same
 `UniXNU.efi` directly near the end of `PlatformBootManagerAfterConsole()`.
-The first progress marker is placed before the other platform callbacks:
+The follow-up uses six cumulative left-edge markers:
 
-1. A yellow block at the top of the left edge proves that
-   `PlatformBootManagerAfterConsole()` was entered.
-2. A cyan block appears after `GetSectionFromAnyFv()` finds UniXNU's
+1. Yellow is painted at entry to `PlatformBootManagerAfterConsole()`.
+2. Orange is painted after the platform console setup and immediately before
+   `DeviceBootManagerAfterConsole()`.
+3. Blue is painted at entry to `StartUniXNUApplication()`.
+4. Cyan is painted after `GetSectionFromAnyFv()` finds UniXNU's
    `EFI_SECTION_PE32`.
-3. A magenta block appears after `LoadImage()` accepts that source buffer.
-4. A white block appears immediately before `StartImage()`.
+5. Magenta is painted after `LoadImage()` accepts that source buffer.
+6. White is painted immediately before `StartImage()`.
 
 The patch does not construct a device path from BDS's loaded-image handle.
 UniXNU still scans all SimpleFileSystem handles for its configuration and
@@ -47,8 +50,8 @@ or loader can repaint it. The two indicators are independent: the left blocks
 locate firmware-side progress, while the top blocks locate application-side
 progress.
 
-The patch SHA-256 is
-`d70f75eec94456812e974071b32d6d39975a60c4ce688688f3c8c59ef9cba87f`.
+The six-stage patch SHA-256 is
+`708693e74608f6219704e9cfc7fb4f2dd9e981c9ad4e213584caa0f2031097ee`.
 `scripts/verify-bds-direct-unixnu-start.py` passes against the pinned
 Mu-Silicium source under both CRLF conversion and simulated Linux line
 endings.
@@ -89,18 +92,26 @@ Fastboot reported `Sending OKAY`, `Booting OKAY` and exit `0`. ADB returned at
 `2026-12-01T15:57:18+08:00` with boot ID
 `b36cc390-937b-46fb-bdc3-c247d8c4cccb`, `sys.boot_completed=1` and
 `ro.boot.bootreason=bootloader`. This proves that the new candidate executed.
-The visible left-edge blocks are awaiting user description.
+
+The operator reported only the yellow stage-1 block. No cyan, magenta or white
+block and no green top-edge block appeared. The display then flickered and the
+tablet rebooted to HyperOS. This proves that
+`PlatformBootManagerAfterConsole()` was entered, but the old four-stage probe
+could not distinguish a fault before `StartUniXNUApplication()` from failure
+inside the firmware-volume lookup.
 
 ## Device decision
 
 | Observation | Interpretation |
 | --- | --- |
 | No left-edge blocks | BDS did not enter `PlatformBootManagerAfterConsole()`, or no GOP was available |
-| One yellow left block | The BDS callback was entered; firmware-volume section lookup failed |
-| Two left blocks, yellow and cyan | The UniXNU PE32 section was found; `LoadImage()` failed |
-| Three left blocks, through magenta | `LoadImage()` succeeded; `StartImage()` is next |
-| Four left blocks through white | `StartImage()` was called |
-| Four left blocks, no green top block | UniXNU did not reach its first application statement |
+| One yellow left block | The callback was entered; a console-setup callback before orange did not complete |
+| Yellow and orange | Console setup completed; the device after-console callback or the transition to direct start did not complete |
+| Three blocks through blue | `StartUniXNUApplication()` was entered; the PE32 section lookup did not complete |
+| Four blocks through cyan | The UniXNU PE32 section was found; `LoadImage()` failed or did not return |
+| Five blocks through magenta | `LoadImage()` succeeded; `StartImage()` was not reached |
+| Six blocks through white | `StartImage()` was called |
+| Six left blocks, no green top block | UniXNU did not reach its first application statement |
 | One green top block held for five seconds | Direct start reached `UniXNUApplicationEntry()` |
 | Two to four green top blocks | UniXNU progressed through boot entry, loader lookup or `Loader->Boot()` |
 | Four dark-gray or green bottom blocks | DarwinBoot's patched `Boot()` was entered |
