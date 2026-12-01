@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "offline_adt_and_sidecar_verification_pass",
+  "m5_pass": false,
+  "verifier": "scripts/verify-m5-adt.py",
+  "darwinboot_commit": "5243c68ec332a227fe3680cd5da6d5a0e127035c",
+  "payload": {
+    "path": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-outputs-plain\\payload\\payload.img",
+    "bytes": 98566144,
+    "sha256": "cc1afd96c793b63aeb046789f473d3a7006db23fe7070519aef0e4cc41eb80af"
+  },
+  "adt": {
+    "bytes": 13420,
+    "sha256": "e1b2ae5fd78eead5b243ef27a96bf8e2df780da1e8dc63c554a892835f8e09db",
+    "nodes": 20,
+    "root": "/device-tree",
+    "window_bytes": 5100273664,
+    "window_is_contiguous": true,
+    "loader_inputs_present": false,
+    "excluded_slots_present": null,
+    "ramdisk_property": "PackedRAMDisk",
+    "ramdisk_placeholder_zeroed": true,
+    "trustcache_placeholder_zeroed": true,
+    "root_policies_placeholder_zeroed": true
+  },
+  "kernel": {
+    "bytes": 95780864,
+    "sha256": "3eb44c45f18dc96f9602c387a751a314490291b03fd20dd949044f937e47fc87",
+    "base": "0xfffffff007004000",
+    "entry": "0xfffffff00aeed488",
+    "span": 95780864,
+    "placed_image_estimate": 97419264,
+    "window_check_headroom": 5000757248
+  },
+  "data_seed": {
+    "format": "DBRDISK1",
+    "logical_bytes": 214748364800,
+    "extents": 6,
+    "packed_bytes": 1499264,
+    "sha256": "258aa0382637b950b18116c0d7a96b0f40182c645f787a9b948bf20b00ceab80",
+    "packed_required": true
+  },
+  "trust_cache": {
+    "bytes": 88308,
+    "modules": 2,
+    "entries": [3547, 130],
+    "sha256": "dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf"
+  },
+  "root_policies": {
+    "bytes": 1152,
+    "version": 1,
+    "count": 2,
+    "sha256": "e0787c6c86441714f090642594c97dee5b8bfb472278823bcde1cfa9a8a3b46b"
+  },
+  "config": {
+    "default": "xnu",
+    "kernel": "Payloads/kernel.macho",
+    "initrd": "Payloads/scratch-data.img"
+  },
+  "remaining_uncertainty": [
+    "The physical UEFI memory map has not been observed for this boot.",
+    "Offline checks do not prove that control reaches the XNU entry instruction.",
+    "The twenty-second entry-reset differential did not produce the expected timing shift and did not prove jump-to-XNU execution."
+  ]
+}

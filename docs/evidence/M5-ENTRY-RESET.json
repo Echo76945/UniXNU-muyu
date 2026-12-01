@@ -1,7 +1,8 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "prepared_offline_verified_device_boot_pending",
+  "status": "differential_probe_did_not_control_reset_timing_m5_pending",
+  "m5_pass": false,
   "source": {
     "run_id": 46556185903,
     "attempt": 2,
@@ -44,10 +45,71 @@
     "post_hmac_metadata_matches_kernel": true,
     "repeated_packaging_identical": true
   },
-  "next_device_operation": {
+  "device_test": {
     "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset\\muyu-m5-entry-reset.img",
-    "requires_explicit_authorization": true,
+    "authorization_scope": "one RAM-only entry-reset boot",
+    "authorized_and_executed": true,
     "writes_partition": false,
-    "pass_if": "the device resets near the injected six-second delay, not near the prior one-minute timeout"
+    "serial": "8c0eb373",
+    "timestamp": "2026-12-01T13:42:15.557+08:00",
+    "fastboot_returned_at": "2026-12-01T13:42:18.324+08:00",
+    "fastboot_result": "Sending OKAY; Booting OKAY; exit 0",
+    "host_log": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-entry-reset-boot-attempt-20261201-1342.txt",
+    "host_log_sha256": "073c9eec5110edc1f998f157534378faecfaa429dbdc0f7260b9db95b0304b74",
+    "first_absent_poll": "2026-12-01T13:42:23.029+08:00",
+    "adb_returned_at": "2026-12-01T13:43:09.396+08:00",
+    "adb_elapsed_from_command_seconds": 53.839,
+    "android_kernel_boot_start": "2026-12-01T13:42:55.000+08:00",
+    "android_kernel_start_elapsed_from_command_seconds": 39.443,
+    "android_boot_progress_start": {
+      "timestamp": "2026-12-01T13:43:00.689+08:00",
+      "uptime_milliseconds": 5630
+    },
+    "reset_directly_observed": false,
+    "reset_origin_proven": false,
+    "returned_to_hyperos": true,
+    "android_boot_completed": true,
+    "bootreason": "bootloader",
+    "xnu_entry_proven": false
+  },
+  "differential_probe": {
+    "delay_seconds": 20,
+    "delay_ticks": 384000000,
+    "boot_path": "D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset-20\\muyu-m5-entry-reset.img",
+    "boot_bytes": 101609472,
+    "boot_sha256": "2f84324c4c030c4e44a64f43fc5ba37e4f3af232b2678d0e8ea97d965985cb31",
+    "payload_sha256": "4b831f4cd4c24944736175f109af91b18d6dfdf160a4204708e5009bf089bb94",
+    "patched_kernel_sha256": "23ad8fbef04ec8c2407d5222dae0bae15de7c72b9239f7ba78f3cfad7aac1742",
+    "post_hmac_metadata_sha256": "57c2c10558d53cd29fa38240231101a5a47cbf3741505b8bc36470f992610e38",
+    "offline_verified": true,
+    "repeated_packaging_identical": true,
+    "booted": true,
+    "requires_explicit_authorization": false,
+    "device_test": {
+      "command": "fastboot boot D:\\muyu\\artifacts\\m5-run-46556185903\\entry-reset-20\\muyu-m5-entry-reset.img",
+      "authorization_scope": "one RAM-only entry-reset-20 boot",
+      "authorized_and_executed": true,
+      "writes_partition": false,
+      "serial": "8c0eb373",
+      "timestamp": "2026-12-01T13:58:23.097+08:00",
+      "fastboot_returned_at": "2026-12-01T13:58:25.873+08:00",
+      "fastboot_result": "Sending OKAY; Booting OKAY; exit 0",
+      "host_log": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-entry-reset-20-boot-attempt-20261201-1358.txt",
+      "host_log_sha256": "b96f75aa371f35add3335545c243a27b675136ac3046ca4b34dc935202f2037b",
+      "observation_log": "D:\\muyu\\artifacts\\m5-run-46556185903\\m5-entry-reset-20-observation-20261201.txt",
+      "observation_log_sha256": "6118c0d6e0c1a71b9a4a1c66c69558edabe83f2175533cf4b65dd395d12c0ece",
+      "adb_returned_at": "2026-12-01T13:59:16.317+08:00",
+      "android_kernel_boot_start": "2026-12-01T13:59:02.000+08:00",
+      "android_kernel_start_elapsed_from_command_seconds": 38.903,
+      "six_second_probe_equivalent_elapsed_seconds": 39.443,
+      "twenty_second_minus_six_second_delay_seconds": -0.54,
+      "expected_shift_seconds": 14,
+      "android_boot_completed": true,
+      "bootreason": "bootloader",
+      "boot_id": "c3de4560-b656-48d3-878b-34f6bff0ffd5",
+      "reset_controlled_by_probe": false,
+      "xnu_entry_proven": false,
+      "interpretation": "The missing fourteen-second timing shift shows that the reset was not controlled by the twenty-second XNU entry probe."
+    }
   }
 }

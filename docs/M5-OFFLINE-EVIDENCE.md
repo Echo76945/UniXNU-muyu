@@ -1,8 +1,10 @@
 # M5 offline build evidence
 
-**Status:** offline package verified; two device boots were accepted without
-attributable XNU evidence. The entry-fill image produced no green panel. A
-reset-based entry diagnostic is prepared.
+**Status:** offline package verified; four device boots were accepted without
+fully attributable XNU evidence. The entry-fill image produced no green panel.
+The six-second and twenty-second reset diagnostics returned to Android with
+effectively the same pre-kernel delay. The twenty-second differential therefore
+did not demonstrate control by the XNU entry probe. M5 remains pending.
 
 This evidence proves that the successful GitHub Actions outputs were downloaded,
 authenticated, decrypted, cross-checked, and packed into a RAM-only Android boot
@@ -19,6 +21,27 @@ by fastboot. It attempted to paint the physical splash framebuffer green and
 park at XNU entry, but no sustained green panel was captured. The device reset
 and returned to HyperOS. This is ambiguous between entry not being reached and
 the fixed framebuffer handoff being unusable, so M5 remains pending.
+
+The single authorized entry-reset boot started at
+`2026-12-01T13:42:15.557+08:00` and was accepted by fastboot. Fastboot returned
+at `13:42:18.324`; both Fastboot and ADB were absent at `13:42:23.029`. ADB
+reappeared at `13:43:09.396`, `53.839` seconds after the command started, and
+Android reported `sys.boot_completed=1` with
+`ro.boot.bootreason=bootloader`. Android kernel start was `13:42:55.000`,
+`39.443` seconds after the command, and its first event-log timestamp was
+`13:43:00.689` with `5.630` seconds of uptime. This proves that a reboot
+occurred before Android started. It does not prove whether the reboot came
+from the injected six-second reset or from ABL.
+
+The single authorized twenty-second differential boot started at
+`2026-12-01T13:58:23.097+08:00` and was accepted by fastboot. Fastboot returned
+at `13:58:25.873`, ADB returned at `13:59:16.317`, and Android reported
+`sys.boot_completed=1` with `ro.boot.bootreason=bootloader`. Android kernel
+start was `13:59:02.000`, `38.903` seconds after the command. That is `0.540`
+seconds earlier than the six-second probe's corresponding delay, rather than
+the roughly fourteen-second shift required to attribute the reset to the
+twenty-second probe. The reset therefore remains unattributed, and this result
+is not evidence that XNU loaded or ran.
 
 ## Source run
 
@@ -122,17 +145,21 @@ These are prelink metadata values, not device results. The next RAM-only boot is
 therefore a diagnostic test of whether the candidate reaches XNU execution. M5
 must remain incomplete unless the device produces attributable evidence.
 
-## Next device operation
+## Last device operation
 
-The original candidate and entry-fill boots were attempted without attributable
-XNU evidence. The next diagnostic uses:
+The original candidate, entry-fill, six-second entry-reset, and twenty-second
+entry-reset boots were all attempted without attributable XNU evidence. The
+last operation was:
 
 ```text
-fastboot boot D:\muyu\artifacts\m5-run-46556185903\entry-reset\muyu-m5-entry-reset.img
+fastboot boot D:\muyu\artifacts\m5-run-46556185903\entry-reset-20\muyu-m5-entry-reset.img
 ```
 
-This entry-reset image is RAM-only and does not flash a partition. At XNU entry
-it waits six seconds using `CNTPCT_EL0`, then issues PSCI `SYSTEM_RESET`. It
-requires explicit user authorization before execution. Do not use
-`fastboot flash`, erase, restore, or relock commands. Full details are in
+This twenty-second entry-reset image is RAM-only and does not flash a
+partition. The boot image SHA-256 is
+`2f84324c4c030c4e44a64f43fc5ba37e4f3af232b2678d0e8ea97d965985cb31`.
+Fastboot accepted it, but its expected fourteen-second timing shift did not
+appear. The single-use authorization has been consumed. A future device
+operation requires new explicit authorization. Do not use `fastboot flash`,
+erase, restore, or relock commands. Full details are in
 `docs/M5-ENTRY-RESET.md`.
