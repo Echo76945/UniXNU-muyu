@@ -1,0 +1,146 @@
+{
+  "schema": 1,
+  "milestone": "M5",
+  "status": "device_boot_accepted_visual_observation_pending",
+  "m5_pass": false,
+  "source": {
+    "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
+    "artifact_run_id": 46630189566,
+    "artifact_run_conclusion": "failure",
+    "artifact_run_failure_scope": "summary step indentation after artifact upload",
+    "validator_fix_sha": "64cc7e3bb1959018aec3fd24a53b0bd8acce1239",
+    "ci_fix_sha": "957005a5eb74aa7e7a8376bc64989c101e4ab1ff",
+    "green_run_id": 46631684078,
+    "green_run_conclusion": "success",
+    "unixnu_sha": "5fb27f3eece0512210eecfea18c551600db8e5b3",
+    "mu_silicium_sha": "30cadfb43a8c2a234117a5503ca5b5c0058116c1",
+    "mu_basecore_sha": "c96049e1353260dadb7477a5ab70dec868db6c65",
+    "darwinboot_sha": "5243c68ec332a227fe3680cd5da6d5a0e127035c"
+  },
+  "artifact": {
+    "id": 15478963218,
+    "name": "muyu-uefi-fd-46630189566-1",
+    "bytes": 4502489,
+    "sha256": "84c0f9f51a03c2f0268f63ab2dbdeac24229b57be85b2b36ce087c71cf8e4a88",
+    "sha256sums_entries": 29,
+    "sha256sums_checked": 29,
+    "sha256sums_failed": 0
+  },
+  "firmware": {
+    "fd_bytes": 3145728,
+    "fd_sha256": "33cb44d591d23927823987895c97446479005ed3edc03f80973ffec465937a6b",
+    "firmware_verification_sha256": "6ef2d2deee765c4aa6c1221f4b33213e569653c73f2a3814ea51c7beb29d85a1",
+    "valid": true,
+    "hardware_tested": false,
+    "required_modules": {
+      "UniXNU": true,
+      "UniXNUDxe": true,
+      "UniXNURamDiskDxe": true,
+      "DarwinBoot": true,
+      "OneCryptoBinDxe": true,
+      "OneCryptoLoaderDxe": true
+    },
+    "sec_entry_argument": {
+      "guid": "daee82e6-8090-4e72-bfb9-78c13cd4e359",
+      "producer_container": "outer FVMAIN_COMPACT",
+      "outer_guid_occurrences": 1,
+      "inner_fvmain_guid_occurrences": 3
+    },
+    "uefi_boot_bytes": 3043328,
+    "uefi_boot_sha256": "db0c00187b4cc477e3827bfd71c2f4cbce054ad85e0562bc7f3101b1393d1678",
+    "kernel_field_bytes": 3033478,
+    "kernel_field_sha256": "c5c1f352a6334492d94cb4fba8b706b90d837604db84c6d3a34b8efb6d755b28"
+  },
+  "sec_repair": {
+    "problem": "SEC x0/DTB was lost before DXE could consume the entry-argument GUID HOB",
+    "mechanism": [
+      "set SPSel=1 at entry",
+      "stash BootShim x0 in x20",
+      "clean and invalidate all caches",
+      "store x0 in the gSecEntryArg0 entry-section global slot",
+      "use write-back invalidate maintenance for the FD and stack",
+      "build the DTB GUID HOB after ProcessLibraryConstructorList"
+    ],
+    "verification_sha256": "63c443a4f115813d96628442cff7bfda7e62b98e61041523739002ce7c3bdf27",
+    "verification_status": "pass"
+  },
+  "candidate": {
+    "path": "D:\\muyu\\artifacts\\m5-sec-cache-run-46630189566\\entry-reset-6\\muyu-m5-entry-reset.img",
+    "bytes": 101609472,
+    "sha256": "579f7d3109e870a508771af50040088addb624e3e05f4e77d7ad731e2904826f",
+    "compose_report_sha256": "c41e78c1570ce2659704f44b0c82d242e8734d6494397ea789231f69a27de304",
+    "payload_bytes": 98566144,
+    "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "embedded_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5",
+    "post_hmac_metadata_sha256": "6586b965a713ee64d9e9434fb99d48c74c465f720c4dd84cfaf5442150b27a80",
+    "entry_va": "0xfffffff00aeed488",
+    "entry_target_va": "0xfffffff00aeed500",
+    "reset_delay_seconds": 6,
+    "boot_ramdisk_matches_payload": true,
+    "post_hmac_metadata_matches_kernel": true
+  },
+  "offline_verification": {
+    "entry_probe": {
+      "status": "pass",
+      "report_sha256": "d450be04815f6d7d1af95361e397eddce49c0584b83a37ce2af0c6271141c3ac"
+    },
+    "adt": {
+      "status": "pass",
+      "report_sha256": "2ad4e8b149ea46b6b40632679f14db8694b2c35cd837e489e7774b3ff16e279d",
+      "nodes": 20,
+      "window_bytes": 5100273664,
+      "window_is_contiguous": true
+    },
+    "boot_fdt": {
+      "status": "pass",
+      "report_sha256": "5a922cfea077e802fdf82d92ec8ec96a032ff0d4185ed3875c348405a6cf3f16",
+      "dtb_sha256": "2825642579aad226975365938f4eaeef7f87ddcb5811da536e10fac93e6e04f6",
+      "model": "Qualcomm Technologies, Inc. Muyu based on SM8635",
+      "initrd_start": "0x1000000",
+      "initrd_end": "0x6e00000"
+    }
+  },
+  "device_test": {
+    "attempted": true,
+    "serial": "8c0eb373",
+    "operation": "fastboot boot",
+    "writes_partition": false,
+    "command_started": "2026-12-01T18:54:19.3254566+08:00",
+    "fastboot_returned": "2026-12-01T18:54:22.2652971+08:00",
+    "fastboot_exit_code": 0,
+    "fastboot_output": [
+      "Sending 'boot.img' (99228 KB) OKAY",
+      "Booting OKAY",
+      "Finished. Total time: 2.713s"
+    ],
+    "adb_returned": "2026-12-01T18:55:40.6414278+08:00",
+    "adb_return_after_command_seconds": 81.316,
+    "boot_id": "1e907fb0-89ac-4eb7-9324-092c4436784a",
+    "boot_completed": true,
+    "bootreason": "bootloader",
+    "kernel_btime": "2026-12-01T18:55:27+08:00",
+    "kernel_btime_after_command_seconds": 67.675,
+    "raw_log_sha256": "e31be9a4bb45c34b238faede6847a382e99690650ad99485388dacece9ac25fb"
+  },
+  "visual_observation": {
+    "status": "pending",
+    "do_not_infer_from_adb_timing": true,
+    "required_signals": [
+      "number of green top-edge blocks",
+      "number of lit bottom-edge payload blocks",
+      "presence of new text or a fault",
+      "flicker and reset timing"
+    ]
+  },
+  "reproducibility": {
+    "green_run_fd_sha256": "f5c7b37510c36f59b961ee89be0d85eb3b26fd5fbac7538627f50be0a2ce7370",
+    "green_run_uefi_boot_sha256": "f6e764ce6bec844c8ad0b4ef5cfeccb44575e232c7b9b1534d69210b3f6c0b1f",
+    "clean_rebuild_bit_identical": false,
+    "note": "Each artifact passed its own FD verification. The tested candidate is pinned by the hashes above."
+  },
+  "safety": {
+    "partition_written": false,
+    "flash_erase_restore_format_or_relock": false,
+    "data_erase_required": false
+  }
+}
