@@ -60,3 +60,20 @@ calls are present in the built source, builds the FD and runs
 `5fb27f3eece0512210eecfea18c551600db8e5b3`. It makes `bootimg` update DTB
 properties when the supplied Mu-Silicium DTB already contains the target node,
 instead of failing an unconditional `fdtput -c` create.
+
+`muyu-darwinboot-stage-probe.patch` applies to pinned DarwinBoot
+`5243c68ec332a227fe3680cd5da6d5a0e127035c`, which UniXNU
+`5fb27f3eece0512210eecfea18c551600db8e5b3` records. It adds four persistent
+GOP blocks along the bottom edge:
+
+1. kernel read and parsed;
+2. device tree and sidecars validated;
+3. memory window populated;
+4. final memory map prepared before `ExitBootServices`.
+
+Four dark-gray blocks are painted after GOP acquisition and before the kernel
+read; no blocks therefore means DarwinBoot's pre-kernel path was not reached.
+Reached blocks turn green. The existing top green bar remains the separate
+`DarwinEnter` marker. The workflow initializes this exact submodule, applies the
+patch, verifies checkpoint order, and retains the submodule diff and source
+hash in the firmware artifact.

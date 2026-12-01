@@ -1,0 +1,142 @@
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+index f0f7650..f081235 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -82,6 +82,75 @@ ReadBootVideo (UINT64 Video[6])
+   return DarwinBootVideoFromGop (Gop, Video);
+ }
+ 
++// Four persistent blocks along the bottom edge report how far DarwinBoot got:
++// kernel read/parsed, sidecars validated, window populated, final map prepared.
++// DarwinEnter's top green bar remains the separate proof that handoff was reached.
++#define STAGE_PROBE_COUNT       4
++#define STAGE_PROBE_SETTLE_US   250000
++
++STATIC
++VOID
++StageProbeMark (
++  IN CONST UINT64  Video[6],
++  IN UINTN         Stage
++  )
++{
++  volatile UINT32  *FrameBuffer;
++  UINTN            BarHeight;
++  UINTN            BlockEnd;
++  UINTN            BlockStart;
++  UINTN            BlockWidth;
++  UINTN            Column;
++  UINTN            Gap;
++  UINTN            Height;
++  UINTN            Index;
++  UINTN            Pixel;
++  UINTN            RowPixels;
++  UINTN            Width;
++  UINTN            X;
++  UINTN            Y;
++  UINT32           Colour;
++
++  if ((Stage > STAGE_PROBE_COUNT) || (Video[0] == 0) ||
++      (Video[2] == 0) || (Video[3] == 0) || (Video[4] == 0)) {
++    return;
++  }
++
++  Width = (UINTN)Video[3];
++  Height = (UINTN)Video[4];
++  RowPixels = (UINTN)Video[2] / sizeof (UINT32);
++  if ((RowPixels < Width) || (Height < 16)) {
++    return;
++  }
++
++  BarHeight = Height / 16;
++  BlockWidth = Width / STAGE_PROBE_COUNT;
++  Gap = Width / 256;
++  if ((BarHeight < 4) || (BlockWidth == 0)) {
++    return;
++  }
++
++  FrameBuffer = (volatile UINT32 *)(UINTN)Video[0];
++  Y = Height - BarHeight;
++  for (Index = 0; Index < STAGE_PROBE_COUNT; Index++) {
++    BlockStart = Index * BlockWidth + Gap / 2;
++    BlockEnd = (Index + 1) * BlockWidth - Gap / 2;
++    if (Index + 1 == STAGE_PROBE_COUNT) {
++      BlockEnd = Width;
++    }
++    Colour = (Index < Stage) ? 0xFF00FF00 : 0xFF202020;
++    for (X = Y; X < Height; X++) {
++      Pixel = X * RowPixels;
++      for (Column = BlockStart; Column < BlockEnd; Column++) {
++        FrameBuffer[Pixel + Column] = Colour;
++      }
++    }
++  }
++
++  MemoryFence ();
++  gBS->Stall (STAGE_PROBE_SETTLE_US);
++}
++
+ STATIC
+ EFI_STATUS
+ ReadFile (
+@@ -868,10 +937,14 @@ Boot (
+   if (EFI_ERROR (Status)) { return Status; }
+   Status = Fs->OpenVolume (Fs, &Root);
+   if (EFI_ERROR (Status)) { return Status; }
++  Status = ReadBootVideo (Video);
++  if (EFI_ERROR (Status)) { goto Fail; }
++  StageProbeMark (Video, 0);
+   Status = ReadFile (Root, Request->KernelPath, KERNEL_LIMIT, &Image, &ImageSize);
+   if (EFI_ERROR (Status)) { goto Fail; }
+   Status = ParseKernel (Image, ImageSize, &Kernel);
+   if (EFI_ERROR (Status)) { goto Fail; }
++  StageProbeMark (Video, 1);
+   Length = StrSize (Request->KernelPath);
+   TreePath = AllocatePool (Length + 11 * sizeof (CHAR16));
+   if (TreePath == NULL) { Status = EFI_OUT_OF_RESOURCES; goto Fail; }
+@@ -954,8 +1027,7 @@ Boot (
+     Status = EFI_COMPROMISED_DATA;
+     goto Fail;
+   }
+-  Status = ReadBootVideo (Video);
+-  if (EFI_ERROR (Status)) { goto Fail; }
++  StageProbeMark (Video, 2);
+   RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, EFI_PAGE_SIZE);
+   if (ExcludedOffset == MAX_UINTN) {
+     Status = AllocateWindow (&Kernel, WindowSize, &Address);
+@@ -1026,6 +1098,7 @@ Boot (
+   FreePool (Tree); Tree = NULL;
+   FreePool (TreePath); TreePath = NULL;
+   Root->Close (Root); Root = NULL;
++  StageProbeMark (Video, 3);
+   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
+   if (InputsOffset != MAX_UINTN) { LocateInputs (Request, Inputs); }
+   Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
+@@ -1102,6 +1175,7 @@ Boot (
+           READ_SYSREG (id_aa64mmfr0_el1) & 0xF, (((READ_SYSREG (id_aa64mmfr0_el1) >> 28) & 0xF) == 0xF) ? "NOT supported" : "supported"));
+   DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
+   DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green bar across the top\nmarks the loader handoff before the kernel branch.\n"));
++  StageProbeMark (Video, 4);
+   for (Attempt = 0; Attempt < 3; Attempt++) {
+     MapSize = Capacity;
+     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
+diff --git a/README.md b/README.md
+index 3b3a91b..1ba5e4b 100644
+--- a/README.md
++++ b/README.md
+@@ -14,6 +14,16 @@ MMU shutdown and the branch to XNU. Follow the
+ [boot argument workflow](https://unixnu.com/xnu/boot-arguments#apply-arguments)
+ and [green-bar diagnosis](https://unixnu.com/guide/debugging#green-bar).
+ 
++For hardware bring-up, four persistent blocks along the bottom edge report
++progress before that handoff. They appear after the kernel is read and parsed,
++after the device tree and sidecars are validated, after the memory window is
++populated, and immediately before the final `ExitBootServices` attempt. Reached
++blocks are green and untouched blocks are dark gray. The number of green blocks
++therefore identifies the last completed stage. Four dark-gray blocks mean
++DarwinBoot entered with GOP video but failed before parsing the kernel; no
++blocks mean that earlier point was not observable. The top green bar still
++means control reached `DarwinEnter`.
++
+ The memory handed to XNU is one window of `/chosen/darwinboot-memory-size` bytes (256 MiB by default). Without
+ further properties it is a single run of free memory. With `/chosen/darwinboot-memory-excluded`, a property of
+ empty 16-byte pairs, the window may span gaps between DRAM banks and memory the firmware keeps: the loader picks
