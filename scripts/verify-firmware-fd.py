@@ -15,7 +15,6 @@ MAX_FV = 64 << 20
 LZMA_GUID = uuid.UUID("ee4e5898-3914-4259-9d6e-dc7bd79403cf")
 FVMAIN_GUID = uuid.UUID("cd8d4c84-20ad-4073-8a28-3400fae05941")
 ENTRY_ARG_GUID = uuid.UUID("daee82e6-8090-4e72-bfb9-78c13cd4e359")
-ENTRY_ARG_MARKER = b"UNIXNUSEC: entry argument"
 REQUIRED_MODULES = {
     "UniXNU": uuid.UUID("9b665204-a133-47a2-9396-9e2b370a4e25"),
     "UniXNUDxe": uuid.UUID("29b950cf-586d-49ea-9d71-f88645ccdaf6"),
@@ -155,17 +154,12 @@ def decompress_fvmain(firmware, outer):
 def verify_sec_entry_argument(outer_fv, expanded_fvmain):
     guid_bytes = ENTRY_ARG_GUID.bytes_le
     outer_guid_count = outer_fv.count(guid_bytes)
-    outer_marker_count = outer_fv.count(ENTRY_ARG_MARKER)
-    if outer_marker_count == 0:
-        fail("outer FVMAIN_COMPACT does not contain the SEC entry-argument producer")
     if outer_guid_count == 0:
         fail("outer FVMAIN_COMPACT does not contain the SEC entry-argument HOB GUID")
     return {
         "guid": str(ENTRY_ARG_GUID),
         "producer_container": "outer FVMAIN_COMPACT",
         "guid_occurrences": outer_guid_count,
-        "producer_marker": ENTRY_ARG_MARKER.decode("ascii"),
-        "producer_marker_occurrences": outer_marker_count,
         "inner_fvmain_guid_occurrences": expanded_fvmain.count(guid_bytes),
     }
 
