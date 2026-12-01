@@ -23,6 +23,19 @@ PAYLOAD_STAGES = (
     "ramdisk SimpleFileSystem child",
 )
 PAYLOAD_SETTLE_US = 8_000_000
+CONFIG_STAGES = (
+    "configuration load started",
+    "SimpleFileSystem handles enumerated",
+    "payload ramdisk volume identified",
+    "SimpleFileSystem protocol opened",
+    "volume root opened",
+    "unixnu.toml opened",
+    "unixnu.toml metadata read",
+    "unixnu.toml contents read",
+    "TOML parsed",
+    "boot entries discovered",
+)
+CONFIG_SETTLE_US = 250_000
 
 
 def require(condition, message):
@@ -54,18 +67,34 @@ def main():
     )
     boot = checkout / "package/UniXNUPkg/Library/UniXNULib/Boot.c"
     main = checkout / "package/UniXNUPkg/Library/UniXNULib/Main.c"
+    config = checkout / "package/UniXNUPkg/Library/UniXNULib/Config.c"
     header = checkout / "package/UniXNUPkg/Include/Library/UniXNULib.h"
     library = checkout / "package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf"
     probe = checkout / "package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c"
-    for path in (application, boot, main, header, library, probe):
+    internal = checkout / "package/UniXNUPkg/Library/UniXNULib/Internal.h"
+    volume = checkout / "package/UniXNUPkg/Library/UniXNULib/Volume.c"
+    for path in (
+        application,
+        boot,
+        main,
+        config,
+        header,
+        library,
+        probe,
+        internal,
+        volume,
+    ):
         require(path.is_file(), f"missing patched source: {path}")
 
     application_source = application.read_text(encoding="utf-8")
     boot_source = boot.read_text(encoding="utf-8")
     main_source = main.read_text(encoding="utf-8")
+    config_source = config.read_text(encoding="utf-8")
     header_source = header.read_text(encoding="utf-8")
     library_source = library.read_text(encoding="utf-8")
     probe_source = probe.read_text(encoding="utf-8")
+    internal_source = internal.read_text(encoding="utf-8")
+    volume_source = volume.read_text(encoding="utf-8")
 
     require(
         application_source.count("UniXNUHandoffProbe (1);") == 1,
@@ -207,13 +236,79 @@ def main():
         ),
     )
 
+    require(
+        f"CONFIG_PROBE_COUNT             {len(CONFIG_STAGES)}" in probe_source,
+        "configuration probe must define exactly ten stages",
+    )
+    require(
+        f"CONFIG_PROBE_SETTLE_US         {CONFIG_SETTLE_US}" in probe_source,
+        "configuration-stage settle interval is missing",
+    )
+    require(
+        "UniXNUConfigProbe (" in internal_source,
+        "internal configuration-probe declaration is missing",
+    )
+    require(
+        "UniXNUReadFileWithProgress (" in internal_source,
+        "detailed file-read declaration is missing",
+    )
+    for fragment, description in (
+        ("UniXNUReadFileHandleProtocol", "HandleProtocol step"),
+        ("UniXNUReadFileOpenVolume", "OpenVolume step"),
+        ("UniXNUReadFileOpenPath", "Root->Open step"),
+        ("UniXNUReadFileGetInfo", "GetInfo step"),
+        ("UniXNUReadFileRead", "Read step"),
+    ):
+        require(fragment in internal_source, f"detail probe is missing {description}")
+        require(fragment in volume_source, f"reader does not report {description}")
+
+    ordered(
+        volume_source,
+        (
+            ("SimpleFileSystem HandleProtocol", "&gEfiSimpleFileSystemProtocolGuid"),
+            ("OpenVolume", "Fs->OpenVolume (Fs, &Root)"),
+            ("Root->Open", "Root->Open (Root, &File"),
+            ("GetInfo", "File->GetInfo (File, &gEfiFileInfoGuid"),
+            ("Read", "File->Read (File, &ReadSize, Data)"),
+        ),
+    )
+    require(
+        config_source.count("UniXNUConfigProbe (1, TRUE);") == 1,
+        "configuration load must mark its start exactly once",
+    )
+    require(
+        "ProbeStage = 4 + (UINTN)FailureStep;" in config_source,
+        "read failures must map onto configuration stages 4-8",
+    )
+    for fragment, description in (
+        ("UniXNUConfigProbe (2, TRUE);", "SimpleFileSystem enumeration"),
+        ("UniXNUConfigProbe (3, TRUE);", "ramdisk identification"),
+        ("UniXNUConfigProbe (8, TRUE);", "file contents read"),
+        ("UniXNUConfigProbe (9, TRUE);", "TOML parse"),
+        ("UniXNUConfigProbe (10, Config->EntryCount != 0);", "entry discovery"),
+        ("0xA9C6827C, 0x1BD8, 0x410C", "ramdisk vendor GUID"),
+        ("IsRamDiskVolume (", "ramdisk volume classifier"),
+    ):
+        require(fragment in config_source, f"configuration probe is missing {description}")
+    for fragment, description in (
+        ("PaintConfigProbe ();", "configuration probe painter"),
+        ("Colour.Green    = 0xFF;", "passing-stage colour"),
+        ("Colour.Red      = 0xFF;", "failing-stage colour"),
+        ("Y          = Height / 16 + Gap;", "configuration row placement"),
+        ("gBS->Stall (CONFIG_PROBE_SETTLE_US);", "configuration-stage settle delay"),
+    ):
+        require(fragment in probe_source, f"configuration probe is missing {description}")
+
     files = {
         "application": application,
         "boot": boot,
         "main": main,
+        "config": config,
         "header": header,
         "library": library,
         "probe": probe,
+        "internal": internal,
+        "volume": volume,
     }
     report = {
         "schema": 1,
@@ -229,6 +324,12 @@ def main():
             "stage_order": list(PAYLOAD_STAGES),
             "settle_microseconds": PAYLOAD_SETTLE_US,
             "panel": "five cumulative blocks along the bottom edge",
+        },
+        "config_probe": {
+            "stage_count": len(CONFIG_STAGES),
+            "stage_order": list(CONFIG_STAGES),
+            "settle_microseconds": CONFIG_SETTLE_US,
+            "panel": "ten cumulative blocks below the top edge; pass is green, failure is red",
         },
         "files": {
             name: {

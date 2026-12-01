@@ -944,6 +944,11 @@ jobs:
             echo "payload_probe_labels=sec_entry_hob,firmware_fdt,initrd_range,ramdisk_blockio,ramdisk_simplefs"
             echo "payload_probe_location=bottom_edge"
             echo "payload_probe_settle_microseconds=8000000"
+            echo "config_probe_status=offline_verified"
+            echo "config_probe_count=10"
+            echo "config_probe_labels=config_start,simplefs_enumeration,ramdisk_volume,simplefs_protocol,open_volume,open_config,get_info,read_config,toml_parse,boot_entries"
+            echo "config_probe_location=below_top_handoff_row"
+            echo "config_probe_settle_microseconds=250000"
             echo "bds_direct_start_status=offline_verified"
             echo "bds_direct_start_application_guid=9B665204-A133-47A2-9396-9E2B370A4E25"
             echo "bds_direct_start_progress_count=6"
@@ -1070,6 +1075,11 @@ jobs:
           print(
               f"- Payload-chain probe: `{payload_probe['stage_count']}` "
               "bottom-edge checkpoints"
+          )
+          config_probe = report["config_probe"]
+          print(
+              f"- Configuration-read probe: `{config_probe['stage_count']}` "
+              "checkpoints below the top handoff row"
           )
           print(
               "- Handoff-probe source SHA-256: "

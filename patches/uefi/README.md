@@ -62,18 +62,46 @@ properties when the supplied Mu-Silicium DTB already contains the target node,
 instead of failing an unconditional `fdtput -c` create.
 
 `muyu-unixnu-handoff-probe.patch` applies after the bootimg compatibility patch
-to the same UniXNU pin. It paints four cumulative blocks along the top edge:
+to the same UniXNU pin. It paints four cumulative handoff blocks along the top
+edge:
 
 1. `UniXNUApplicationEntry()` started;
 2. `UniXNUBootEntry()` was called;
 3. the DarwinBoot loader protocol was located;
 4. immediately before `Loader->Boot()`.
 
-Green blocks are reached stages and untouched blocks are dark gray. These
-blocks are deliberately separate from DarwinBoot's bottom-edge stages 1-4 and
-its full-width `DarwinEnter` bar. The workflow applies the patch, verifies the
-call order, includes the new source in the captured diff and records the
-verification report in the firmware artifact.
+It also paints five cumulative payload blocks along the bottom edge:
+
+1. SEC entry-argument HOB present and readable;
+2. firmware FDT header valid;
+3. non-empty `/chosen` initrd range;
+4. UniXNU RAM disk BlockIo path present;
+5. SimpleFileSystem child present on that path.
+
+A third row of ten blocks sits immediately below the top handoff row and tracks
+the actual configuration read path:
+
+1. configuration loading started;
+2. SimpleFileSystem handles enumerated;
+3. payload RAM disk SimpleFileSystem handle identified by vendor GUID
+   `A9C6827C-1BD8-410C-885A-C46500F7D836`;
+4. `HandleProtocol(SimpleFileSystem)` succeeded;
+5. `OpenVolume()` succeeded;
+6. `Root->Open(unixnu.toml)` succeeded;
+7. `GetInfo()` returned usable metadata;
+8. `Read()` returned file contents;
+9. the TOML parser accepted the file;
+10. at least one boot entry was discovered.
+
+Passed stages are green, the failing stage is red, and untouched stages are
+dark gray. The configuration row is repainted after the menu action is chosen,
+so the result remains visible after the UI has finished drawing. A failed RAM
+disk read also puts its exact `EFI_STATUS` on the menu footer.
+
+These blocks are deliberately separate from DarwinBoot's bottom-edge stages
+1-4 and its full-width `DarwinEnter` bar. The workflow applies the patch,
+verifies call order and milestone coverage, includes the new source in the
+captured diff and records the verification report in the firmware artifact.
 
 `muyu-bds-direct-unixnu-start.patch` applies to the pinned Mu-Silicium
 BootManagerLib after the integration patch. The most recent physical-device

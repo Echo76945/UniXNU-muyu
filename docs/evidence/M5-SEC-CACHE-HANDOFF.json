@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "device_boot_accepted_visual_observation_pending",
+  "status": "unixnu_started_config_fallback_observed",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -123,14 +123,41 @@
     "raw_log_sha256": "e31be9a4bb45c34b238faede6847a382e99690650ad99485388dacece9ac25fb"
   },
   "visual_observation": {
-    "status": "pending",
+    "status": "observed",
     "do_not_infer_from_adb_timing": true,
-    "required_signals": [
-      "number of green top-edge blocks",
-      "number of lit bottom-edge payload blocks",
-      "presence of new text or a fault",
-      "flicker and reset timing"
-    ]
+    "top_handoff_green_blocks": 2,
+    "bottom_payload_green_blocks": 5,
+    "visible_console": [
+      "loading driver ... UniXNU.efi",
+      "six Installed Fat filesystem messages",
+      "version 0.1.0 | built-in configuration",
+      "no boot entry found"
+    ],
+    "config_error_line_present": false,
+    "conclusion": "SEC HOB, FDT, initrd, RAM disk BlockIo and RAM disk SimpleFileSystem are present; UniXNU application and boot-entry paths ran; unixnu.toml was not read",
+    "m5_pass": false
+  },
+  "configuration_read_probe": {
+    "status": "source_patch_ready_device_test_pending",
+    "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
+    "patch_sha256": "bb6d100df0cebd14e0e2d67536dd2325477b7759f27e068ffeb818063f7de00d",
+    "clean_apply_check": true,
+    "reverse_apply_check": true,
+    "verifier_status": "pass",
+    "stage_count": 10,
+    "stage_order": [
+      "configuration load started",
+      "SimpleFileSystem handles enumerated",
+      "payload ramdisk volume identified",
+      "SimpleFileSystem protocol opened",
+      "volume root opened",
+      "unixnu.toml opened",
+      "unixnu.toml metadata read",
+      "unixnu.toml contents read",
+      "TOML parsed",
+      "boot entries discovered"
+    ],
+    "display": "green passed blocks, red first failing block, dark-gray unvisited blocks"
   },
   "reproducibility": {
     "green_run_fd_sha256": "f5c7b37510c36f59b961ee89be0d85eb3b26fd5fbac7538627f50be0a2ce7370",
