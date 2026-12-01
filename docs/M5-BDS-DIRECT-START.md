@@ -1,7 +1,8 @@
 # M5 BDS direct-start probe
 
-**Status:** hosted build and offline composition verified; device test pending.
-M5 remains pending until the device proves that XNU executed.
+**Status:** hosted build and offline composition verified; RAM-only device boot
+executed. Visual observation is pending. M5 remains pending until the device
+proves that XNU executed.
 
 ## Observed failure
 
@@ -82,6 +83,13 @@ and the six-second XNU entry-reset probe. The final RAM-only candidate is:
 The entry-probe and ADT verifiers pass. A second compose/prepare pass produced
 byte-identical base, payload and final boot images. Exact provenance is in
 `docs/evidence/M5-BDS-DIRECT-START.json`.
+
+The authorized RAM-only boot ran at `2026-12-01T15:56:22.6819736+08:00`.
+Fastboot reported `Sending OKAY`, `Booting OKAY` and exit `0`. ADB returned at
+`2026-12-01T15:57:18+08:00` with boot ID
+`b36cc390-937b-46fb-bdc3-c247d8c4cccb`, `sys.boot_completed=1` and
+`ro.boot.bootreason=bootloader`. This proves that the new candidate executed.
+The visible left-edge blocks are awaiting user description.
 
 ## Device decision
 
