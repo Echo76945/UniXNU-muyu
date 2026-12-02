@@ -20,9 +20,10 @@ PAYLOAD_STAGES = (
     "readable firmware FDT",
     "non-empty /chosen initrd range",
     "ramdisk BlockIo handle matched by vendor device path",
-    "SimpleFileSystem protocol found on that BlockIo handle",
+    "SimpleFileSystem protocol found on a connected ramdisk or partition-child handle",
 )
 PAYLOAD_SETTLE_US = 250_000
+PAYLOAD_CONNECT_PASSES = 3
 CONFIG_STAGES = (
     "configuration load started",
     "payload SimpleFileSystem handle received",
@@ -196,15 +197,35 @@ def main():
         "public payload-probe declaration is missing",
     )
     require(
+        "UniXNUPayloadProbeNotice (" in header_source
+        and "UniXNUPayloadProbeNotice (Config->Notice, sizeof (Config->Notice));" in config_source,
+        "SFS failure notice must expose the probe's connection and protocol statuses",
+    )
+    require(
+        "} else if (!RamDiskSeen && (Config->Error[0] == '\\0')) {" in config_source
+        and config_source.index("UniXNUPayloadProbeNotice (Config->Notice, sizeof (Config->Notice));", config_source.index("} else if (!RamDiskSeen"))
+        < config_source.index("payload SFS handle missing", config_source.index("} else if (!RamDiskSeen")),
+        "missing-SFS fallback must show probe diagnostics before its generic fallback text",
+    )
+    require(
         "  HobLib" in library_source,
         "UniXNULib.inf does not consume HobLib",
+    )
+    require(
+        "gEfiDiskIoProtocolGuid" in library_source,
+        "UniXNULib.inf does not declare the DiskIo protocol dependency",
     )
 
     for fragment, description in (
         ("PAYLOAD_PROBE_COUNT            5", "five payload stages"),
+        ("PAYLOAD_PROBE_BOOT_SECTOR_BYTES 512", "512-byte diagnostic read size"),
         (
             f"PAYLOAD_PROBE_SETTLE_US        {PAYLOAD_SETTLE_US}",
             "payload-stage settle interval",
+        ),
+        (
+            f"PAYLOAD_PROBE_CONNECT_PASSES   {PAYLOAD_CONNECT_PASSES}",
+            "bounded payload-controller connection passes",
         ),
         ("0xDAEE82E6, 0x8090, 0x4E72", "entry-argument HOB GUID"),
         ("0xA9C6827C, 0x1BD8, 0x410C", "ramdisk vendor GUID"),
@@ -216,14 +237,29 @@ def main():
         ('"linux,initrd-start"', "initrd start property"),
         ('"linux,initrd-end"', "initrd end property"),
         ("gBS->LocateHandleBuffer (", "BlockIo protocol enumeration"),
-        ("PayloadProbeFindRamDiskBlockIo (", "ramdisk BlockIo lookup"),
+        ("PayloadProbeFindRamDiskFileSystem (", "ramdisk and partition-child lookup"),
+        ("PayloadProbeDevicePath (Path)", "inherited ramdisk device-path match"),
+        ("(*RamDiskHandleCount)++", "enumerating all matching parent and child handles"),
+        ("BlockIo->Media->LogicalPartition", "identifying logical-partition children"),
+        ("&gEfiDiskIoProtocolGuid", "DiskIo presence on the ramdisk handle"),
+        ("DiskIo->ReadDisk (", "reading the payload boot sector as a byte-addressed FAT probe"),
+        ("AllocateAlignedPool (BlockIo->Media->IoAlign, PAYLOAD_PROBE_BOOT_SECTOR_BYTES)", "IoAlign-compliant read buffer allocation"),
+        ("FreeAlignedPool (BootSector)", "matching release for the aligned read buffer"),
+        ("PAYLOAD_PROBE_BOOT_SECTOR_BYTES,", "full 512-byte boot-sector probe"),
+        ("BlockIo->Media->BlockSize", "ramdisk BlockIo geometry"),
+        ("BlockIo->Media->LastBlock", "ramdisk BlockIo capacity"),
+        ("gBS->ConnectController (Handles[Index], NULL, NULL, TRUE)", "connecting matching ramdisk controllers"),
+        ("for (Pass = 0; Pass < PAYLOAD_PROBE_CONNECT_PASSES; Pass++)", "re-enumerating after each bounded connection pass"),
+        ("if (!EFI_ERROR (*FileSystemStatus))", "selecting the matching handle with SFS"),
         ("return FileSystemHandle;", "returned ramdisk SFS handle"),
         ("&gEfiBlockIoProtocolGuid", "BlockIo lookup"),
         ("&gEfiSimpleFileSystemProtocolGuid", "SimpleFileSystem lookup"),
         ("BlockIoStatus", "BlockIo enumeration status"),
         ("FileSystemStatus", "same-handle SFS query status"),
         ("HandleProtocol (", "same-handle SFS protocol query"),
-        ("blockio=%r handles=%u ramdisk=%p sfs=%r", "handle and protocol diagnostics"),
+        ("blockio=%r handles=%u ramdisks=%u logical=%u ramdisk=%p bs=%u align=%u last=%lu diskio=%r read=%r connect_passes=%u connect=%r sfs_handle=%p sfs=%r", "parent/child handle, geometry, disk read, connection and SFS diagnostics"),
+        ("SFS h%u p%u n%u c%x d%x r%x s%x b%u a%u l%lx", "compact menu-visible SFS failure notice"),
+        ("UniXNUPayloadProbeNotice (", "menu notice accessor"),
         ("Y          = Height - BarHeight", "bottom-edge placement"),
         ("UniXNUPayloadProbe (", "payload-probe implementation"),
     ):
@@ -231,13 +267,31 @@ def main():
     payload_probe_start = probe_source.find("UniXNUPayloadProbe (")
     require(payload_probe_start >= 0, "cannot isolate the payload probe")
     payload_probe_source = probe_source[payload_probe_start:]
+    payload_handle_lookup_start = probe_source.find(
+        "PayloadProbeFindRamDiskFileSystem ("
+    )
     require(
-        "FileSystemStatus = gBS->HandleProtocol (" in payload_probe_source
-        and "RamDiskHandle," in payload_probe_source
-        and "&gEfiSimpleFileSystemProtocolGuid," in payload_probe_source
-        and "FileSystemHandle = RamDiskHandle;" in payload_probe_source
+        payload_handle_lookup_start >= 0,
+        "cannot isolate the ramdisk parent/child handle lookup",
+    )
+    payload_handle_lookup_source = probe_source[payload_handle_lookup_start:]
+    require(
+        "*FileSystemStatus = gBS->HandleProtocol (" in payload_handle_lookup_source
+        and "Handles[Index]," in payload_handle_lookup_source
+        and "&gEfiSimpleFileSystemProtocolGuid," in payload_handle_lookup_source
+        and "*FileSystemHandle = Handles[Index];" in payload_handle_lookup_source
+        and "(*RamDiskHandleCount)++" in payload_handle_lookup_source
+        and "gBS->ConnectController (Handles[Index], NULL, NULL, TRUE)" in payload_handle_lookup_source
+        and "for (Pass = 0; Pass < PAYLOAD_PROBE_CONNECT_PASSES; Pass++)" in payload_handle_lookup_source
+        and "BlockIo->Media->LogicalPartition" in payload_handle_lookup_source
+        and "&gEfiDiskIoProtocolGuid" in payload_handle_lookup_source
+        and "DiskIo->ReadDisk (" in payload_handle_lookup_source
+        and "PAYLOAD_PROBE_BOOT_SECTOR_BYTES," in payload_handle_lookup_source
+        and "BlockIo->Media->BlockSize" in payload_handle_lookup_source
+        and "BlockIo->Media->LastBlock" in payload_handle_lookup_source
+        and "if (!EFI_ERROR (*FileSystemStatus))" in payload_handle_lookup_source
         and "return FileSystemHandle;" in payload_probe_source,
-        "payload probe must query SFS on and return the matched BlockIo handle",
+        "payload probe must connect and re-enumerate ramdisk parent/child handles, then return one carrying SFS",
     )
     require(
         "EFI_HANDLE            PayloadVolume;" in main_source
@@ -250,8 +304,8 @@ def main():
             ("entry HOB", "GetFirstGuidHob (&mEntryArgHobGuid)"),
             ("FDT header", "FdtCheckHeader"),
             ("initrd range", "PayloadProbeInitrdRange"),
-            ("BlockIo", "BlockIoStatus = PayloadProbeFindRamDiskBlockIo ("),
-            ("SimpleFileSystem", "FileSystemStatus = gBS->HandleProtocol ("),
+            ("BlockIo", "BlockIoStatus = PayloadProbeFindRamDiskFileSystem ("),
+            ("SimpleFileSystem", "if (FileSystemHandle != NULL)"),
         ),
     )
     require(
@@ -361,12 +415,16 @@ def main():
             "stage_order": list(PAYLOAD_STAGES),
             "settle_microseconds": PAYLOAD_SETTLE_US,
             "panel": "five cumulative blocks along the bottom edge",
-            "stage_5_protocol_lookup": "HandleProtocol(SimpleFileSystem) on the matched ramdisk BlockIo handle",
+            "stage_5_protocol_lookup": "up to three passes: scan BlockIo handles whose DevicePath contains the ramdisk vendor node, classify LogicalPartition children, connect matching handles, re-enumerate, and return the first handle carrying SimpleFileSystem",
             "runtime_log_fields": [
                 "BlockIo enumeration EFI_STATUS",
                 "BlockIo handle count",
-                "matched ramdisk handle",
-                "same-handle SimpleFileSystem EFI_STATUS",
+                "ramdisk parent and partition-child match count",
+                "matching LogicalPartition child count",
+                "last matching-handle DiskIo EFI_STATUS",
+                "connection pass count and last ConnectController EFI_STATUS",
+                "selected SimpleFileSystem handle",
+                "last same-handle SimpleFileSystem EFI_STATUS",
             ],
         },
         "config_probe": {

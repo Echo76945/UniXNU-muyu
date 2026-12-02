@@ -51,8 +51,8 @@ operation except the call itself.
 - UniXNU pin:
   `5fb27f3eece0512210eecfea18c551600db8e5b3`
 - Patch: `patches/uefi/muyu-unixnu-handoff-probe.patch`
-- Patch SHA-256:
-  `6677a434fff0aa2c6ead2c1d5196494f22fc677ddfa9104e370b6cda552ddc1c`
+- Current patch SHA-256:
+  `f8b1c5262d18527810606a210591502f52d7506f900473b919914347908e3c47`
 - Static verifier: `scripts/verify-unixnu-handoff-probe.py`
 - Hosted workflow: `.github/workflows/build-muyu-firmware.yml`
 
@@ -143,6 +143,24 @@ The next diagnostic is
 
 This authorization has been consumed. No additional device boot is permitted
 without a new explicit authorization.
+
+## Payload-SFS diagnostic continuation (2026-12-02)
+
+The latest device photo still shows the built-in configuration fallback and
+`payload SFS handle missing`. Its bottom-edge payload stages are not clearly
+visible, so this photo does not establish a stage count. The previously tested
+firmware artifact `46817260649` contains an older `unixnu.diff` and does not
+contain the latest runtime I/O and connection diagnostics.
+
+The corrected patch now preserves the compact probe status in the no-payload
+configuration fallback, adds the DiskIo INF dependency, allocates the read-only
+512-byte DiskIo probe buffer according to `IoAlign`, and removes the unsafe
+unaligned BlockIo read fallback. Static verification, Python compilation,
+patch reverse-application, JSON validation and diff whitespace checks pass.
+The UEFI C code has not yet been compiled and no firmware artifact containing
+this exact patch has been built. M5 remains pending; no device operation was
+performed for this continuation. Any later device test requires a fresh
+single-use authorization for the exact RAM-only candidate.
 
 ## Safety
 

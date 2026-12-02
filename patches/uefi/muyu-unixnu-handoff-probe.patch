@@ -12,10 +12,10 @@ index 09dc570..c318828 100644
    if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)) &&
        (Loaded->LoadOptions != NULL) && (Loaded->LoadOptionsSize >= sizeof (mFirmwareMarker)) &&
 diff --git a/package/UniXNUPkg/Include/Library/UniXNULib.h b/package/UniXNUPkg/Include/Library/UniXNULib.h
-index a02ccf8..dcbed0d 100644
+index a02ccf8..75d0925 100644
 --- a/package/UniXNUPkg/Include/Library/UniXNULib.h
 +++ b/package/UniXNUPkg/Include/Library/UniXNULib.h
-@@ -44,4 +44,32 @@ UniXNURun (
+@@ -44,4 +44,40 @@ UniXNURun (
    IN UNIXNU_HOST  Host
    );
  
@@ -37,7 +37,8 @@ index a02ccf8..dcbed0d 100644
 +
 +  Stage 1 is the SEC entry-argument HOB, stage 2 is a readable FDT, stage 3 is
 +  a non-empty /chosen initrd range, stage 4 is the matched ramdisk BlockIo
-+  handle, and stage 5 is a successful SimpleFileSystem query on that same
++  handles, including partition children whose DevicePath inherits the vendor
++  node, and stage 5 is a successful SimpleFileSystem query on any matching
 +  handle. The first uncompleted stage is marked red; later stages remain dark
 +  gray.
 +**/
@@ -45,6 +46,13 @@ index a02ccf8..dcbed0d 100644
 +EFIAPI
 +UniXNUPayloadProbe (
 +  VOID
++  );
++
++VOID
++EFIAPI
++UniXNUPayloadProbeNotice (
++  OUT CHAR8  *Notice,
++  IN  UINTN  NoticeSize
 +  );
 +
  #endif
@@ -78,7 +86,7 @@ index 4b1e737..5aa2858 100644
    if (Entry->KextConfigError) {
      UniXNULog ("kext: invalid entry configuration; boot refused");
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Config.c b/package/UniXNUPkg/Library/UniXNULib/Config.c
-index 59db487..486bfb8 100644
+index 59db487..000d4e5 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Config.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Config.c
 @@ -1508,37 +1508,81 @@ STATIC
@@ -171,7 +179,7 @@ index 59db487..486bfb8 100644
    OUT UNIXNU_CONFIG   *Config
    )
  {
-@@ -1548,43 +1592,80 @@ UniXNUConfigLoad (
+@@ -1548,43 +1592,85 @@ UniXNUConfigLoad (
    UINTN                      Count;
    UINTN                      Index;
    BOOLEAN                    Loaded;
@@ -235,9 +243,14 @@ index 59db487..486bfb8 100644
 +    Config->Notice[0] = '\0';
      UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
    } else {
-+    if (!RamDiskSeen && (Config->Error[0] == '\0')) {
++    if (RamDiskSeen && (Config->Notice[0] == '\0') && (Config->Error[0] == '\0')) {
++      UniXNUPayloadProbeNotice (Config->Notice, sizeof (Config->Notice));
++    } else if (!RamDiskSeen && (Config->Error[0] == '\0')) {
 +      UniXNUConfigProbe (3, FALSE);
-+      AsciiStrCpyS (Config->Notice, sizeof (Config->Notice), "payload SFS handle missing");
++      UniXNUPayloadProbeNotice (Config->Notice, sizeof (Config->Notice));
++      if (Config->Notice[0] == '\0') {
++        AsciiStrCpyS (Config->Notice, sizeof (Config->Notice), "payload SFS handle missing");
++      }
 +    }
 +
      //
@@ -258,7 +271,7 @@ index 59db487..486bfb8 100644
  
      Status = TomlParse (mBuiltinConfig, sizeof (mBuiltinConfig) - 1, &Root, Error, sizeof (Error));
      ASSERT_EFI_ERROR (Status);
-@@ -1598,7 +1679,10 @@ UniXNUConfigLoad (
+@@ -1598,7 +1684,10 @@ UniXNUConfigLoad (
        // Only the actions are left. Say so instead of showing a menu that
        // looks complete.
        //
@@ -272,10 +285,10 @@ index 59db487..486bfb8 100644
  
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..62c0049
+index 0000000..ddaead2
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,786 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -291,6 +304,7 @@ index 0000000..62c0049
 +#include <Library/FdtLib.h>
 +#include <Library/HobLib.h>
 +#include <Protocol/BlockIo.h>
++#include <Protocol/DiskIo.h>
 +
 +#define HANDOFF_PROBE_COUNT            4
 +#define HANDOFF_PROBE_ENTRY_SETTLE_US  5000000
@@ -298,7 +312,9 @@ index 0000000..62c0049
 +
 +#define PAYLOAD_PROBE_COUNT            5
 +#define PAYLOAD_PROBE_SETTLE_US        250000
++#define PAYLOAD_PROBE_BOOT_SECTOR_BYTES 512
 +#define PAYLOAD_PROBE_MAX_BYTES        (2ULL * 1024 * 1024 * 1024)
++#define PAYLOAD_PROBE_CONNECT_PASSES   3
 +
 +#define CONFIG_PROBE_COUNT             10
 +#define CONFIG_PROBE_SETTLE_US         250000
@@ -314,6 +330,7 @@ index 0000000..62c0049
 +STATIC BOOLEAN  mConfigProbeSeen;
 +STATIC BOOLEAN  mConfigProbeSuccess;
 +STATIC UINTN    mConfigProbeStage;
++STATIC CHAR8    mPayloadProbeNotice[96];
 +
 +STATIC
 +UINT64
@@ -394,43 +411,195 @@ index 0000000..62c0049
 +}
 +
 +STATIC
++VOID
++PayloadProbeUpdateNotice (
++  OUT CHAR8      *Notice,
++  IN  UINTN      NoticeSize,
++  IN  EFI_HANDLE RamDiskHandle,
++  IN  UINTN      RamDiskHandleCount,
++  IN  UINTN      LogicalPartitionCount,
++  IN  UINTN      ConnectPassCount,
++  IN  EFI_STATUS ConnectStatus,
++  IN  EFI_STATUS DiskIoStatus,
++  IN  EFI_STATUS ReadStatus,
++  IN  EFI_STATUS FileSystemStatus,
++  IN  UINT32     BlockSize,
++  IN  UINT32     IoAlign,
++  IN  UINT64     LastBlock
++  )
++{
++  if (Notice == NULL || NoticeSize == 0) {
++    return;
++  }
++
++  if (RamDiskHandle == NULL) {
++    AsciiSPrint (Notice, NoticeSize, "payload BlockIo missing c=%lx", ConnectStatus);
++    return;
++  }
++
++  AsciiSPrint (
++    Notice,
++    NoticeSize,
++    "SFS h%u p%u n%u c%x d%x r%x s%x b%u a%u l%lx",
++    (UINT32)RamDiskHandleCount,
++    (UINT32)LogicalPartitionCount,
++    (UINT32)ConnectPassCount,
++    (UINT32)ConnectStatus,
++    (UINT32)DiskIoStatus,
++    (UINT32)ReadStatus,
++    (UINT32)FileSystemStatus,
++    BlockSize,
++    IoAlign,
++    LastBlock
++    );
++}
++
++STATIC
 +EFI_STATUS
-+PayloadProbeFindRamDiskBlockIo (
-+  OUT EFI_HANDLE  *RamDiskHandle,
-+  OUT UINTN       *HandleCount
++PayloadProbeFindRamDiskFileSystem (
++  OUT EFI_HANDLE                       *FileSystemHandle,
++  OUT UINTN                            *HandleCount,
++  OUT UINTN                            *RamDiskHandleCount,
++  OUT UINTN                            *LogicalPartitionCount,
++  OUT UINTN                            *ConnectPassCount,
++  OUT EFI_STATUS                       *ConnectStatus,
++  OUT EFI_STATUS                       *DiskIoStatus,
++  OUT EFI_STATUS                       *ReadStatus,
++  OUT EFI_STATUS                       *FileSystemStatus,
++  OUT UINT32                           *BlockSize,
++  OUT UINT32                           *IoAlign,
++  OUT UINT64                           *LastBlock,
++  OUT EFI_HANDLE                       *RamDiskHandle,
++  OUT EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  **FileSystem
 +  )
 +{
 +  EFI_DEVICE_PATH_PROTOCOL  *Path;
 +  EFI_HANDLE                *Handles;
++  EFI_BLOCK_IO_PROTOCOL     *BlockIo;
++  EFI_DISK_IO_PROTOCOL      *DiskIo;
++  UINT8                     *BootSector;
 +  EFI_STATUS                Status;
 +  UINTN                     Index;
++  UINTN                     Pass;
 +
-+  *RamDiskHandle = NULL;
-+  *HandleCount   = 0;
-+  Handles        = NULL;
-+  Status = gBS->LocateHandleBuffer (
++  *FileSystemHandle      = NULL;
++  *HandleCount           = 0;
++  *RamDiskHandleCount    = 0;
++  *LogicalPartitionCount = 0;
++  *ConnectPassCount      = 0;
++  *ConnectStatus         = EFI_NOT_READY;
++  *DiskIoStatus          = EFI_NOT_FOUND;
++  *ReadStatus            = EFI_NOT_READY;
++  *FileSystemStatus      = EFI_NOT_FOUND;
++  *BlockSize             = 0;
++  *IoAlign               = 0;
++  *LastBlock             = 0;
++  *RamDiskHandle         = NULL;
++  *FileSystem            = NULL;
++  BootSector             = NULL;
++
++  for (Pass = 0; Pass < PAYLOAD_PROBE_CONNECT_PASSES; Pass++) {
++    Handles = NULL;
++    *HandleCount = 0;
++    Status = gBS->LocateHandleBuffer (
 +                  ByProtocol,
 +                  &gEfiBlockIoProtocolGuid,
 +                  NULL,
 +                  HandleCount,
 +                  &Handles
 +                  );
-+  if (EFI_ERROR (Status)) {
-+    return Status;
-+  }
++    if (EFI_ERROR (Status)) {
++      return Status;
++    }
 +
-+  for (Index = 0; Index < *HandleCount; Index++) {
-+    Path = NULL;
-+    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiDevicePathProtocolGuid, (VOID **)&Path))) {
-+      if (PayloadProbeDevicePath (Path)) {
-+        *RamDiskHandle = Handles[Index];
-+        break;
++    *ConnectPassCount = Pass + 1;
++    *RamDiskHandleCount = 0;
++    *LogicalPartitionCount = 0;
++    for (Index = 0; Index < *HandleCount; Index++) {
++      Path = NULL;
++      if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiDevicePathProtocolGuid, (VOID **)&Path)) &&
++          PayloadProbeDevicePath (Path))
++      {
++        (*RamDiskHandleCount)++;
++        BlockIo = NULL;
++        if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) &&
++            (BlockIo != NULL) && (BlockIo->Media != NULL) && BlockIo->Media->LogicalPartition)
++        {
++          (*LogicalPartitionCount)++;
++        }
++
++        if ((*RamDiskHandle == NULL) && (BlockIo != NULL) && (BlockIo->Media != NULL)) {
++          *RamDiskHandle = Handles[Index];
++          *BlockSize = BlockIo->Media->BlockSize;
++          *IoAlign = BlockIo->Media->IoAlign;
++          *LastBlock = BlockIo->Media->LastBlock;
++          DiskIo = NULL;
++          *DiskIoStatus = gBS->HandleProtocol (
++                            Handles[Index],
++                            &gEfiDiskIoProtocolGuid,
++                            (VOID **)&DiskIo
++                            );
++          if (!EFI_ERROR (*DiskIoStatus) && (DiskIo != NULL) && (BlockIo->Media->BlockSize != 0)) {
++            BootSector = (BlockIo->Media->IoAlign > 1)
++                           ? AllocateAlignedPool (BlockIo->Media->IoAlign, PAYLOAD_PROBE_BOOT_SECTOR_BYTES)
++                           : AllocatePool (PAYLOAD_PROBE_BOOT_SECTOR_BYTES);
++            if (BootSector == NULL) {
++              *ReadStatus = EFI_OUT_OF_RESOURCES;
++            } else {
++              *ReadStatus = DiskIo->ReadDisk (
++                              DiskIo,
++                              BlockIo->Media->MediaId,
++                              0,
++                              PAYLOAD_PROBE_BOOT_SECTOR_BYTES,
++                              BootSector
++                              );
++              if (BlockIo->Media->IoAlign > 1) {
++                FreeAlignedPool (BootSector);
++              } else {
++                FreePool (BootSector);
++              }
++
++              BootSector = NULL;
++            }
++          }
++        }
++
++        *FileSystemStatus = gBS->HandleProtocol (
++                              Handles[Index],
++                              &gEfiSimpleFileSystemProtocolGuid,
++                              (VOID **)FileSystem
++                              );
++        if (!EFI_ERROR (*FileSystemStatus)) {
++          *FileSystemHandle = Handles[Index];
++          FreePool (Handles);
++          return EFI_SUCCESS;
++        }
++
++        if (Pass + 1 < PAYLOAD_PROBE_CONNECT_PASSES) {
++          *ConnectStatus = gBS->ConnectController (Handles[Index], NULL, NULL, TRUE);
++        }
 +      }
++    }
++
++    FreePool (Handles);
++    if (*RamDiskHandleCount == 0) {
++      break;
 +    }
 +  }
 +
-+  FreePool (Handles);
 +  return EFI_SUCCESS;
++}
++
++VOID
++EFIAPI
++UniXNUPayloadProbeNotice (
++  OUT CHAR8  *Notice,
++  IN  UINTN  NoticeSize
++  )
++{
++  if ((Notice != NULL) && (NoticeSize != 0)) {
++    AsciiStrCpyS (Notice, NoticeSize, mPayloadProbeNotice);
++  }
 +}
 +
 +STATIC
@@ -787,27 +956,46 @@ index 0000000..62c0049
 +  )
 +{
 +  EFI_HOB_GUID_TYPE               *Hob;
-+  EFI_HANDLE                      RamDiskHandle;
 +  EFI_HANDLE                      FileSystemHandle;
 +  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
 +  EFI_STATUS                      BlockIoStatus;
++  EFI_STATUS                      ConnectStatus;
++  EFI_STATUS                      DiskIoStatus;
++  EFI_STATUS                      ReadStatus;
 +  EFI_STATUS                      FileSystemStatus;
 +  UINT64                          Dtb;
 +  UINT64                          Start;
 +  UINT64                          End;
 +  UINTN                           HandleCount;
++  UINTN                           LogicalPartitionCount;
++  UINTN                           RamDiskHandleCount;
++  UINTN                           ConnectPassCount;
++  EFI_HANDLE                      RamDiskHandle;
++  UINT32                          BlockSize;
++  UINT32                          IoAlign;
++  UINT64                          LastBlock;
 +  UINTN                           Stage;
 +
 +  Stage = 0;
 +  Dtb   = 0;
 +  Start = 0;
 +  End   = 0;
-+  RamDiskHandle    = NULL;
 +  FileSystemHandle = NULL;
 +  FileSystem       = NULL;
 +  BlockIoStatus    = EFI_NOT_FOUND;
++  ConnectStatus    = EFI_NOT_READY;
++  DiskIoStatus     = EFI_NOT_FOUND;
++  ReadStatus       = EFI_NOT_READY;
 +  FileSystemStatus = EFI_NOT_FOUND;
 +  HandleCount      = 0;
++  LogicalPartitionCount = 0;
++  RamDiskHandleCount = 0;
++  ConnectPassCount = 0;
++  RamDiskHandle = NULL;
++  BlockSize = 0;
++  IoAlign = 0;
++  LastBlock = 0;
++  mPayloadProbeNotice[0] = '\0';
 +  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
 +  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
 +    Stage = 1;
@@ -818,19 +1006,25 @@ index 0000000..62c0049
 +      Stage = 2;
 +      if (PayloadProbeInitrdRange ((VOID *)(UINTN)Dtb, &Start, &End)) {
 +        Stage = 3;
-+        BlockIoStatus = PayloadProbeFindRamDiskBlockIo (
++        BlockIoStatus = PayloadProbeFindRamDiskFileSystem (
++                          &FileSystemHandle,
++                          &HandleCount,
++                          &RamDiskHandleCount,
++                          &LogicalPartitionCount,
++                          &ConnectPassCount,
++                          &ConnectStatus,
++                          &DiskIoStatus,
++                          &ReadStatus,
++                          &FileSystemStatus,
++                          &BlockSize,
++                          &IoAlign,
++                          &LastBlock,
 +                          &RamDiskHandle,
-+                          &HandleCount
++                          &FileSystem
 +                          );
-+        if (!EFI_ERROR (BlockIoStatus) && (RamDiskHandle != NULL)) {
++        if (!EFI_ERROR (BlockIoStatus) && (RamDiskHandleCount != 0)) {
 +          Stage = 4;
-+          FileSystemStatus = gBS->HandleProtocol (
-+                               RamDiskHandle,
-+                               &gEfiSimpleFileSystemProtocolGuid,
-+                               (VOID **)&FileSystem
-+                               );
-+          if (!EFI_ERROR (FileSystemStatus)) {
-+            FileSystemHandle = RamDiskHandle;
++          if (FileSystemHandle != NULL) {
 +            Stage            = 5;
 +          }
 +        }
@@ -839,7 +1033,7 @@ index 0000000..62c0049
 +  }
 +
 +  UniXNULog (
-+    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx blockio=%r handles=%u ramdisk=%p sfs=%r",
++    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx blockio=%r handles=%u ramdisks=%u logical=%u ramdisk=%p bs=%u align=%u last=%lu diskio=%r read=%r connect_passes=%u connect=%r sfs_handle=%p sfs=%r",
 +    (UINT32)Stage,
 +    PAYLOAD_PROBE_COUNT,
 +    (Hob != NULL) ? 1U : 0U,
@@ -848,9 +1042,36 @@ index 0000000..62c0049
 +    End,
 +    BlockIoStatus,
 +    (UINT32)HandleCount,
++    (UINT32)RamDiskHandleCount,
++    (UINT32)LogicalPartitionCount,
 +    RamDiskHandle,
++    BlockSize,
++    IoAlign,
++    LastBlock,
++    DiskIoStatus,
++    ReadStatus,
++    (UINT32)ConnectPassCount,
++    ConnectStatus,
++    FileSystemHandle,
 +    FileSystemStatus
 +    );
++  if (Stage < PAYLOAD_PROBE_COUNT) {
++    PayloadProbeUpdateNotice (
++    mPayloadProbeNotice,
++    sizeof (mPayloadProbeNotice),
++    RamDiskHandle,
++    RamDiskHandleCount,
++    LogicalPartitionCount,
++    ConnectPassCount,
++    ConnectStatus,
++    DiskIoStatus,
++    ReadStatus,
++    FileSystemStatus,
++    BlockSize,
++    IoAlign,
++      LastBlock
++      );
++  }
 +  PaintPayloadProbe (Stage, (Stage < PAYLOAD_PROBE_COUNT));
 +  return FileSystemHandle;
 +}
@@ -949,7 +1170,7 @@ index c54a57a..2ce13c5 100644
      "config: %u entries, %u drivers, %u dt patches, %u acpi tables, %u slices, %u kits loaded, %u skipped",
      (UINT32)Config.EntryCount,
 diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
-index 2128590..49e9d9c 100644
+index 2128590..001da1d 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
 +++ b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
 @@ -19,6 +19,7 @@
@@ -968,6 +1189,14 @@ index 2128590..49e9d9c 100644
    MemoryAllocationLib
    PcdLib
    PrintLib
+@@ -58,6 +60,7 @@
+   gEfiBlockIoProtocolGuid           ## SOMETIMES_CONSUMES ## SOMETIMES_PRODUCES
+   gEfiPartitionInfoProtocolGuid     ## SOMETIMES_CONSUMES
+   gEfiDevicePathProtocolGuid        ## CONSUMES
++  gEfiDiskIoProtocolGuid            ## SOMETIMES_CONSUMES
+   gEfiFirmwareVolume2ProtocolGuid   ## SOMETIMES_CONSUMES
+   gEfiGraphicsOutputProtocolGuid    ## SOMETIMES_CONSUMES
+   gEfiLoadedImageProtocolGuid       ## CONSUMES
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Volume.c b/package/UniXNUPkg/Library/UniXNULib/Volume.c
 index 15b602c..b16f838 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Volume.c

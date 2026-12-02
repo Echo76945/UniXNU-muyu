@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "unixnu_started_config_fallback_payload_handle_unresolved",
+  "status": "sfs_missing_reproduced_diagnostic_notice_fix_pending_build",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -138,7 +138,7 @@
     "m5_pass": false
   },
   "configuration_read_probe": {
-    "status": "same_handle_probe_static_pass_pending_firmware_build_and_device_test",
+    "status": "same_handle_probe_firmware_built_offline_verified_device_test_pending",
     "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
     "patch_sha256": "535a9ec26d99a30f56972a9f38e12a2d94b15c038024867f800ebafe4b0b818c",
     "clean_apply_check": true,
@@ -189,16 +189,18 @@
       "reverse_apply_check": true,
       "source_verifier": "pass",
       "patch_diff_check": "pass",
-      "firmware_built": false,
-      "device_tested": false
+      "firmware_built": true,
+      "device_tested": false,
+      "firmware_workflow_run_id": 46817260649,
+      "firmware_patch_included": true
     },
     "root_cause_fix": {
-      "description": "The earlier firmware passed an independently enumerated SFS match into configuration loading, but the device still reported no payload handle. The new probe matches vendor DevicePath among BlockIo handles and queries SFS on that exact handle; awaiting build and device evidence.",
+      "description": "The earlier firmware passed an independently enumerated SFS match into configuration loading, but the device still reported no payload handle. The corrected probe matches vendor DevicePath among BlockIo handles and queries SFS on that exact handle. It is included in firmware run 46817260649; the new candidate is offline-verified and awaiting device observation.",
       "clean_apply_check": true,
       "reverse_apply_check": true,
       "verifier_status": "pass",
-      "device_tested": true,
-      "device_result": "same built-in-configuration fallback; payload handle still unresolved"
+      "device_tested": false,
+      "device_result": "pending; the previous candidate showed built-in-configuration fallback, while the same-handle firmware candidate has not been booted"
     },
     "direct_handle_build": {
       "commit": "d1ee2e6231634e1c1935f0f88e54b521348322ad",
@@ -366,9 +368,126 @@
     "clean_rebuild_bit_identical": false,
     "note": "Each artifact passed its own FD verification. The tested candidate is pinned by the hashes above."
   },
+  "latest_same_handle_build": {
+    "workflow_run_id": 46817260649,
+    "workflow_attempt": 1,
+    "conclusion": "success",
+    "commit": "cbad82e6fac685cd9e4a87d8c3d29d91b7fdfbb4",
+    "artifact_id": 15572784628,
+    "artifact_name": "muyu-uefi-fd-46817260649-1",
+    "artifact_bytes": 4509066,
+    "artifact_sha256": "3dcc4c9d0cdfc5e4a7f0837a5ff5680c6f4d887759624bc8aa7f1f6506e3d003",
+    "sha256sums_entries": 29,
+    "sha256sums_checked": 29,
+    "sha256sums_failed": 0,
+    "fd_bytes": 3145728,
+    "fd_sha256": "333fb89f0aa589c2cb0569cc16de260c35571c1474d8659c135a7e0691367d7d",
+    "fd_valid": true,
+    "required_modules_present": 6,
+    "handoff_probe_patch_sha256": "535a9ec26d99a30f56972a9f38e12a2d94b15c038024867f800ebafe4b0b818c",
+    "boot_image_sha256": "e6b500e917b866dc86f08eda5a97c2d3550557b7f421da4f9669dcd7c71e7dd9",
+    "candidate": {
+      "path": "D:\\muyu\\artifacts\\m5-same-handle-run-46817260649\\entry-reset-6\\muyu-m5-entry-reset.img",
+      "bytes": 101609472,
+      "sha256": "a13973d267a4d5ccdfe14dac3576422f0e3b664df56c2449a968e7bddaaaa85d",
+      "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+      "reset_delay_seconds": 6,
+      "entry_probe": "pass",
+      "adt": "pass",
+      "boot_fdt": "pass",
+      "compose_report_sha256": "582d8c39dff855e51331ff7f8e124aaa6e5ffb275c11a42ed927803822fee2cf",
+      "entry_report_sha256": "f7d1f326aebb3b2ffd9a860d5815836b09c41d6c1a146407a70392c1d662aa3e",
+      "adt_report_sha256": "9d8f2f4ae23b979e5fbbc1111a2af93c34c4e159c7d39f5d1913cd7bffedf548",
+      "boot_fdt_report_sha256": "4ca96f4ce6a7c87004109c5802cbc10929965345692d34594b029f8c4215bbd0",
+      "device_tested": false
+    },
+    "safety": {
+      "fastboot_devices_found": false,
+      "device_command_issued": false,
+      "partition_written": false,
+      "flash_erase_restore_format_or_relock": false,
+      "new_single_use_authorization_required": true
+    }
+  },
+  "latest_same_handle_device_attempt": {
+    "authorized": true,
+    "authorization_scope": "one RAM-only fastboot boot of the exact candidate",
+    "serial": "8c0eb373",
+    "product": "muyu",
+    "unlocked": true,
+    "is_userspace_fastboot": false,
+    "operation": "fastboot boot",
+    "image_path": "D:\\muyu\\artifacts\\m5-same-handle-run-46817260649\\entry-reset-6\\muyu-m5-entry-reset.img",
+    "image_sha256": "a13973d267a4d5ccdfe14dac3576422f0e3b664df56c2449a968e7bddaaaa85d",
+    "command_started": "2026-12-02T13:52:53.2066875+08:00",
+    "fastboot_partial_output": "Sending boot.img (99228 KB) OKAY",
+    "fastboot_final_booting_okay_captured": false,
+    "fastboot_exit_code_captured": false,
+    "device_result": "ADB returned by 2026-12-02T13:57:22+08:00; sys.boot_completed=1 and HyperOS OS4.0.4.0.XPYCNXM (Android 17). This confirms Android returned but does not identify how far UniXNU progressed",
+    "bootreason": "shutdown,userrequested",
+    "boot_id": "e3feb081-426c-4e08-ac4e-ca2b49311628",
+    "kernel_btime_unix": 1796191042,
+    "uptime_seconds_at_observation": 70.73,
+    "visual_observation": "not available from the host",
+    "recovery_action_taken": false,
+    "second_boot_attempted": false,
+    "partition_written": false,
+    "flash_erase_restore_format_or_relock": false,
+    "next_step": "wait for operator to confirm the tablet is ready to be observed; then continue only with RAM-only fastboot boot"
+  },
   "safety": {
     "partition_written": false,
     "flash_erase_restore_format_or_relock": false,
     "data_erase_required": false
+  },
+  "false_mbr_neutralization_test": {
+    "candidate_path": "D:\\muyu\\artifacts\\m5-false-mbr-neutralize-run-20261202\\muyu-entry-reset-false-mbr-neutralized.img",
+    "candidate_sha256": "8aa385f56d5cf65249cb0e757fa673fb82ba0ee12e8b427167d41e83cd5e3696",
+    "source_payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+    "source_boot_sha256": "a13973d267a4d5ccdfe14dac3576422f0e3b664df56c2449a968e7bddaaaa85d",
+    "change_scope": "Only nonzero bytes in ramdisk FAT boot-sector offsets 446-509 cleared; BPB and data unchanged",
+    "device": {
+      "serial": "8c0eb373",
+      "product": "muyu",
+      "unlocked": true,
+      "is_userspace_fastboot": false,
+      "operation": "fastboot boot",
+      "fastboot_result": "Booting OKAY; exit code 0",
+      "observation": "4 green payload stages then stage 5 red; built-in configuration; payload SFS handle missing",
+      "device_returned_to_android": true,
+      "boot_completed": true,
+      "bootreason": "shutdown,userrequested",
+      "boot_id": "2c8f8155-1bea-4f8f-b25d-0cca966bbff1",
+      "screenshot_path": "D:\\muyu\\artifacts\\m5-false-mbr-neutralize-run-20261202\\device-screen-after-boot.png",
+      "fastboot_output_path": "D:\\muyu\\artifacts\\m5-false-mbr-neutralize-run-20261202\\fastboot-boot-attempt.txt"
+    },
+    "result": "Hypothesis falsified: clearing the apparent false-MBR bytes did not make SFS available on the payload ramdisk handle",
+    "next_step": "Do not repeat this candidate. Export and build the corrected diagnostic source, prove its provenance in the final firmware artifact, then obtain a fresh single-use authorization before any RAM-only boot.",
+    "partition_written": false,
+    "flash_erase_restore_format_or_relock": false
+  },
+  "latest_follow_up": {
+    "operator_observation": "Same built-in configuration menu and generic payload SFS handle missing notice; drivers 0 loaded / 0 failed; no colored bottom-edge stage blocks are clearly discernible in this photo, so stage count is unverified",
+    "photo": "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-c3b39aed-aed5-430d-ae8a-ea79dbebe2e2.jpg",
+    "firmware_provenance_finding": "The 46817260649 packaged unixnu.diff lacks the newer runtime status diagnostics; this photo cannot be used to conclude those diagnostics ran.",
+    "source_bug_found": "The no-payload config fallback overwrote the probe status with the same generic notice.",
+    "source_fix": {
+      "worktree": "D:\\muyu\\.worktrees\\unixnu-payload-sfs-diagnostic-20261202",
+      "preserve_probe_notice_on_missing_handle": true,
+      "removed_unaligned_blockio_read_fallback": true,
+      "static_verifier": "pass",
+      "python_compile": "pass",
+      "git_diff_check": "pass",
+      "uefi_c_compile": "not run",
+      "firmware_built": false,
+      "device_tested": false,
+      "patch_sha256": "f8b1c5262d18527810606a210591502f52d7506f900473b919914347908e3c47"
+    },
+    "patch_exported_to_device_repository": true,
+    "patch_reverse_apply_check": "pass",
+    "patch_sha256": "f8b1c5262d18527810606a210591502f52d7506f900473b919914347908e3c47",
+    "device_command_issued": false,
+    "partition_written_or_erased": false,
+    "next_step": "Review/export corrected patch, compile and build with source provenance, then request new one-shot RAM-only fastboot boot authorization."
   }
 }
