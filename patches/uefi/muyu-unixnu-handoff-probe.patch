@@ -12,10 +12,10 @@ index 09dc570..c318828 100644
    if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)) &&
        (Loaded->LoadOptions != NULL) && (Loaded->LoadOptionsSize >= sizeof (mFirmwareMarker)) &&
 diff --git a/package/UniXNUPkg/Include/Library/UniXNULib.h b/package/UniXNUPkg/Include/Library/UniXNULib.h
-index a02ccf8..647fb44 100644
+index a02ccf8..dcbed0d 100644
 --- a/package/UniXNUPkg/Include/Library/UniXNULib.h
 +++ b/package/UniXNUPkg/Include/Library/UniXNULib.h
-@@ -44,4 +44,30 @@ UniXNURun (
+@@ -44,4 +44,32 @@ UniXNURun (
    IN UNIXNU_HOST  Host
    );
  
@@ -36,8 +36,10 @@ index a02ccf8..647fb44 100644
 +  Paint cumulative bottom-edge blocks for the payload-discovery chain.
 +
 +  Stage 1 is the SEC entry-argument HOB, stage 2 is a readable FDT, stage 3 is
-+  a non-empty /chosen initrd range, stage 4 is the ramdisk BlockIo path, and
-+  stage 5 is a SimpleFileSystem child of that path.
++  a non-empty /chosen initrd range, stage 4 is the matched ramdisk BlockIo
++  handle, and stage 5 is a successful SimpleFileSystem query on that same
++  handle. The first uncompleted stage is marked red; later stages remain dark
++  gray.
 +**/
 +EFI_HANDLE
 +EFIAPI
@@ -270,10 +272,10 @@ index 59db487..486bfb8 100644
  
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..f894939
+index 0000000..62c0049
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,578 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -392,42 +394,50 @@ index 0000000..f894939
 +}
 +
 +STATIC
-+EFI_HANDLE
-+PayloadProbeFindRamDiskHandle (
-+  IN EFI_GUID  *ProtocolGuid
++EFI_STATUS
++PayloadProbeFindRamDiskBlockIo (
++  OUT EFI_HANDLE  *RamDiskHandle,
++  OUT UINTN       *HandleCount
 +  )
 +{
 +  EFI_DEVICE_PATH_PROTOCOL  *Path;
 +  EFI_HANDLE                *Handles;
 +  EFI_STATUS                Status;
-+  UINTN                     Count;
 +  UINTN                     Index;
-+  EFI_HANDLE                Found;
 +
-+  Handles = NULL;
-+  Status  = gBS->LocateHandleBuffer (ByProtocol, ProtocolGuid, NULL, &Count, &Handles);
++  *RamDiskHandle = NULL;
++  *HandleCount   = 0;
++  Handles        = NULL;
++  Status = gBS->LocateHandleBuffer (
++                  ByProtocol,
++                  &gEfiBlockIoProtocolGuid,
++                  NULL,
++                  HandleCount,
++                  &Handles
++                  );
 +  if (EFI_ERROR (Status)) {
-+    return NULL;
++    return Status;
 +  }
 +
-+  Found = NULL;
-+  for (Index = 0; Index < Count && (Found == NULL); Index++) {
++  for (Index = 0; Index < *HandleCount; Index++) {
 +    Path = NULL;
 +    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiDevicePathProtocolGuid, (VOID **)&Path))) {
 +      if (PayloadProbeDevicePath (Path)) {
-+        Found = Handles[Index];
++        *RamDiskHandle = Handles[Index];
++        break;
 +      }
 +    }
 +  }
 +
 +  FreePool (Handles);
-+  return Found;
++  return EFI_SUCCESS;
 +}
 +
 +STATIC
 +VOID
 +PaintPayloadProbe (
-+  IN UINTN  Stage
++  IN UINTN    Stage,
++  IN BOOLEAN  Failed
 +  )
 +{
 +  EFI_GRAPHICS_OUTPUT_PROTOCOL     *Gop;
@@ -495,6 +505,11 @@ index 0000000..f894939
 +    if (Index < Stage) {
 +      Colour.Red      = 0x00;
 +      Colour.Green    = 0xFF;
++      Colour.Blue     = 0x00;
++      Colour.Reserved = 0x00;
++    } else if ((Index == Stage) && Failed) {
++      Colour.Red      = 0xFF;
++      Colour.Green    = 0x00;
 +      Colour.Blue     = 0x00;
 +      Colour.Reserved = 0x00;
 +    } else {
@@ -762,8 +777,8 @@ index 0000000..f894939
 +  ConnectController() has run.
 +
 +  The stages are the SEC entry-argument HOB, a readable FDT, a non-empty
-+  /chosen initrd range, the UniXNURamDiskDxe BlockIo path, and a SimpleFileSystem
-+  child of that path.
++  /chosen initrd range, the matched UniXNURamDiskDxe BlockIo handle, and a
++  successful SimpleFileSystem HandleProtocol query on that same handle.
 +**/
 +EFI_HANDLE
 +EFIAPI
@@ -771,18 +786,28 @@ index 0000000..f894939
 +  VOID
 +  )
 +{
-+  EFI_HOB_GUID_TYPE  *Hob;
-+  EFI_HANDLE         FileSystemHandle;
-+  UINT64             Dtb;
-+  UINT64             Start;
-+  UINT64             End;
-+  UINTN              Stage;
++  EFI_HOB_GUID_TYPE               *Hob;
++  EFI_HANDLE                      RamDiskHandle;
++  EFI_HANDLE                      FileSystemHandle;
++  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
++  EFI_STATUS                      BlockIoStatus;
++  EFI_STATUS                      FileSystemStatus;
++  UINT64                          Dtb;
++  UINT64                          Start;
++  UINT64                          End;
++  UINTN                           HandleCount;
++  UINTN                           Stage;
 +
 +  Stage = 0;
 +  Dtb   = 0;
 +  Start = 0;
 +  End   = 0;
++  RamDiskHandle    = NULL;
 +  FileSystemHandle = NULL;
++  FileSystem       = NULL;
++  BlockIoStatus    = EFI_NOT_FOUND;
++  FileSystemStatus = EFI_NOT_FOUND;
++  HandleCount      = 0;
 +  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
 +  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
 +    Stage = 1;
@@ -793,11 +818,20 @@ index 0000000..f894939
 +      Stage = 2;
 +      if (PayloadProbeInitrdRange ((VOID *)(UINTN)Dtb, &Start, &End)) {
 +        Stage = 3;
-+        if (PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid) != NULL) {
++        BlockIoStatus = PayloadProbeFindRamDiskBlockIo (
++                          &RamDiskHandle,
++                          &HandleCount
++                          );
++        if (!EFI_ERROR (BlockIoStatus) && (RamDiskHandle != NULL)) {
 +          Stage = 4;
-+          FileSystemHandle = PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid);
-+          if (FileSystemHandle != NULL) {
-+            Stage = 5;
++          FileSystemStatus = gBS->HandleProtocol (
++                               RamDiskHandle,
++                               &gEfiSimpleFileSystemProtocolGuid,
++                               (VOID **)&FileSystem
++                               );
++          if (!EFI_ERROR (FileSystemStatus)) {
++            FileSystemHandle = RamDiskHandle;
++            Stage            = 5;
 +          }
 +        }
 +      }
@@ -805,15 +839,19 @@ index 0000000..f894939
 +  }
 +
 +  UniXNULog (
-+    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx",
++    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx blockio=%r handles=%u ramdisk=%p sfs=%r",
 +    (UINT32)Stage,
 +    PAYLOAD_PROBE_COUNT,
 +    (Hob != NULL) ? 1U : 0U,
 +    Dtb,
 +    Start,
-+    End
++    End,
++    BlockIoStatus,
++    (UINT32)HandleCount,
++    RamDiskHandle,
++    FileSystemStatus
 +    );
-+  PaintPayloadProbe (Stage);
++  PaintPayloadProbe (Stage, (Stage < PAYLOAD_PROBE_COUNT));
 +  return FileSystemHandle;
 +}
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h

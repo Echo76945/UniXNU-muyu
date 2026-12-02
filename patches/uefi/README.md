@@ -75,8 +75,12 @@ It also paints five cumulative payload blocks along the bottom edge:
 1. SEC entry-argument HOB present and readable;
 2. firmware FDT header valid;
 3. non-empty `/chosen` initrd range;
-4. UniXNU RAM disk BlockIo path present;
-5. SimpleFileSystem child present on that path.
+4. a BlockIo handle with the UniXNU RAM-disk vendor device path was matched;
+5. `HandleProtocol(SimpleFileSystem)` succeeded on that exact BlockIo handle.
+
+The payload probe logs the BlockIo enumeration status and count, matched handle,
+and same-handle SFS status. Its first incomplete stage is red, so no matching
+BlockIo handle is distinguishable from a matched handle without SFS.
 
 A third row of ten blocks sits immediately below the top handoff row and tracks
 the actual configuration read path:

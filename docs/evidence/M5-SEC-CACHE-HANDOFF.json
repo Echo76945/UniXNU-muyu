@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "unixnu_started_config_fallback_observed",
+  "status": "unixnu_started_config_fallback_payload_handle_unresolved",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -134,20 +134,20 @@
       "no boot entry found"
     ],
     "config_error_line_present": false,
-    "conclusion": "SEC HOB, FDT, initrd, RAM disk BlockIo and RAM disk SimpleFileSystem are present; UniXNU application and boot-entry paths ran; unixnu.toml was not read",
+    "conclusion": "The older probe found a ramdisk BlockIo handle and a separate SFS handle with a matching vendor device path; same-handle association was not proven by that image. UniXNU application and boot-entry paths ran; unixnu.toml was not read",
     "m5_pass": false
   },
   "configuration_read_probe": {
-    "status": "root_cause_identified_direct_handle_fix_pending_build",
+    "status": "same_handle_probe_static_pass_pending_firmware_build_and_device_test",
     "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
-      "patch_sha256": "af68545d1575eb2d15e3b9ae11da4a2ac1bd1c08c3770964347aa91f6685aea8",
+    "patch_sha256": "535a9ec26d99a30f56972a9f38e12a2d94b15c038024867f800ebafe4b0b818c",
     "clean_apply_check": true,
     "reverse_apply_check": true,
     "verifier_status": "pass",
     "stage_count": 10,
     "stage_order": [
       "configuration load started",
-        "payload SimpleFileSystem handle received",
+      "payload SimpleFileSystem handle received",
       "payload ramdisk volume identified",
       "SimpleFileSystem protocol opened",
       "volume root opened",
@@ -157,23 +157,132 @@
       "TOML parsed",
       "boot entries discovered"
     ],
+    "payload_probe_stage_order": [
+      "SEC entry-argument HOB",
+      "readable firmware FDT",
+      "non-empty /chosen initrd range",
+      "ramdisk BlockIo handle matched by vendor device path",
+      "SimpleFileSystem HandleProtocol succeeded on that BlockIo handle"
+    ],
     "display": "green passed blocks, red first failing block, dark-gray unvisited blocks",
     "latest_device_observation": {
-      "workflow_run_id": 46645641429,
-      "payload_probe_green_blocks": 5,
+      "workflow_run_id": 46655573030,
+      "payload_probe_green_blocks": null,
       "configuration_probe_green_blocks": 2,
       "configuration_probe_first_red_stage": 3,
       "menu_source": "built-in configuration",
-      "interpretation": "the configuration-time SFS-handle rediscovery returned NULL; UniXNUReadFile/TOML were not reached",
-      "shortened_payload_probe_delay_microseconds": 250000,
-      "short_delay_changed_result": false
+      "notice": "payload SFS handle missing",
+      "interpretation": "The older probe returned NULL before file I/O. Because it separately enumerated BlockIo and SFS handles, the observation did not establish whether ramdisk BlockIo matching failed or whether SFS was absent from that exact handle.",
+      "image_sha256": "509f156f4868f5cdb74d37446d1ac9ee2b82a64cfcf497639014ffebf1d816f7"
+    },
+    "offline_source_audit": {
+      "status": "source_audit_and_static_validation_pass",
+      "ramdisk_driver": "UniXNURamDiskDxe installs vendor DevicePath and BlockIo on one handle",
+      "disk_io_driver": "DiskIoDxe installs DiskIo on its BlockIo ControllerHandle",
+      "fat_driver": "EnhancedFatDxe opens BlockIo and DiskIo on ControllerHandle and installs SimpleFileSystem on Volume->Handle initialized from ControllerHandle",
+      "supported_lookup": "Match the vendor DevicePath among BlockIo handles, then HandleProtocol(SimpleFileSystem) on that same handle",
+      "device_tested_today": false,
+      "pinned_unixnu": "5fb27f3eece0512210eecfea18c551600db8e5b3",
+      "patch_bytes": 33854,
+      "patch_sha256": "535a9ec26d99a30f56972a9f38e12a2d94b15c038024867f800ebafe4b0b818c",
+      "clean_apply_check": true,
+      "reverse_apply_check": true,
+      "source_verifier": "pass",
+      "patch_diff_check": "pass",
+      "firmware_built": false,
+      "device_tested": false
     },
     "root_cause_fix": {
-      "description": "return the exact SFS handle found by payload stage 5 and pass it through UniXNURun to UniXNUConfigLoad instead of rediscovering it",
+      "description": "The earlier firmware passed an independently enumerated SFS match into configuration loading, but the device still reported no payload handle. The new probe matches vendor DevicePath among BlockIo handles and queries SFS on that exact handle; awaiting build and device evidence.",
       "clean_apply_check": true,
       "reverse_apply_check": true,
       "verifier_status": "pass",
-      "device_tested": false
+      "device_tested": true,
+      "device_result": "same built-in-configuration fallback; payload handle still unresolved"
+    },
+    "direct_handle_build": {
+      "commit": "d1ee2e6231634e1c1935f0f88e54b521348322ad",
+      "run_id": 46655573030,
+      "conclusion": "success",
+      "artifact_id": 15491473565,
+      "artifact_name": "muyu-uefi-fd-46655573030-1",
+      "artifact_bytes": 4507638,
+      "artifact_sha256": "6285d4921485fe668a2e8a24111afe71881e4061839869c285ee89a2b27dd3ec",
+      "sha256sums_entries": 29,
+      "sha256sums_checked": 29,
+      "sha256sums_failed": 0,
+      "fd_bytes": 3145728,
+      "fd_sha256": "7316c07d7b2f9c3b52b63921c6123301aca1301551a0a0a2b14df42f0bafe85f",
+      "fd_valid": true,
+      "required_modules_present": 6
+    },
+    "direct_handle_candidate": {
+      "path": "D:\\muyu\\artifacts\\m5-direct-handle-run-46655573030\\entry-reset-6\\muyu-m5-entry-reset.img",
+      "bytes": 101609472,
+      "sha256": "509f156f4868f5cdb74d37446d1ac9ee2b82a64cfcf497639014ffebf1d816f7",
+      "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+      "embedded_kernel_sha256": "13ee82f5f41835cfff8ffcd481926abbcead95448e85b55f0a74114ba3b66fb5",
+      "entry_probe": "pass",
+      "boot_fdt": "pass",
+      "adt_nodes": 20,
+      "device_tested": true,
+      "device_test": {
+        "serial": "8c0eb373",
+        "operation": "fastboot boot",
+        "writes_partition": false,
+        "image_sha256": "509f156f4868f5cdb74d37446d1ac9ee2b82a64cfcf497639014ffebf1d816f7",
+        "command_started": "2026-12-01T21:43:21.5406018+08:00",
+        "fastboot_returned": "2026-12-01T21:43:24.2761240+08:00",
+        "fastboot_exit_code": 0,
+        "fastboot_elapsed_seconds": 2.72,
+        "adb_returned": "2026-12-01T21:44:36.4119308+08:00",
+        "kernel_btime": "2026-12-01T21:44:22+08:00",
+        "boot_completed": true,
+        "bootreason": "bootloader",
+        "boot_id": "47483348-a2c5-4326-877f-c2e61d6c1ddb",
+        "uptime_seconds_at_observation": 36.93,
+        "host_log": "D:\\muyu\\artifacts\\m5-direct-handle-run-46655573030\\direct-handle-boot-attempt-20261201-2143.txt",
+        "host_log_sha256": "6f798cc70fd0146f0540b51c46caad6ebc74be11ecbf4cd36adb480d5b0e6c95",
+        "visual_observation": {
+          "status": "awaiting_operator_report_after_visible_rerun",
+          "config_probe_green_blocks": null,
+          "first_red_stage": null,
+          "config_read_footer": null,
+          "menu_source": null,
+          "visible_rerun": {
+            "command_started": "2026-12-01T22:01:41.9332854+08:00",
+            "adb_returned": "2026-12-01T22:02:56.8549606+08:00",
+            "boot_completed": true,
+            "bootreason": "bootloader",
+            "boot_id": "3b9b02b8-8129-4bb1-80b7-66c1d71faff8",
+            "host_log": "D:\\muyu\\artifacts\\m5-direct-handle-run-46655573030\\direct-handle-boot-attempt-20261201-2201.txt",
+            "host_log_sha256": "14d8e0aacd27e30a1b47b75f5009b6ea209c08d4007026c31ede865de9195957",
+            "status": "observed_payload_sfs_handle_missing",
+            "photo_files": [
+              "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-ff943fe5-d114-4ec3-96f7-05e140fc792f.jpg",
+              "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-e6911c22-2958-4188-8990-a0cc06a3e157.jpg",
+              "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-ef650fdb-3691-410a-be57-a307e5acb0a4.jpg"
+            ],
+            "startup_visible": [
+              "UniXNU.efi loaded",
+              "six Installed Fat filesystem on ... messages"
+            ],
+            "config_probe_green_blocks": 2,
+            "first_red_stage": 3,
+            "config_read_footer": null,
+            "menu_source": "built-in configuration",
+            "notice": "payload SFS handle missing",
+            "interpretation": "payload probe returned NULL before configuration file I/O; FAT log lines do not identify the payload SFS handle",
+            "binary_verification": {
+              "extracted_from": "SILICIUM_UEFI.fd, required UniXNU FFS GUID 9b665204-a133-47a2-9396-9e2b370a4e25",
+              "pe32_sha256": "a24df20ef927414a71aae25e9ced262a7f8ae0de537fb964ba004f6789aff8c4",
+              "contains_missing_handle_notice": true,
+              "source_diff_sha256_matches_provenance": true,
+              "firmware_log_compiles_config_handoffprobe_main": true
+            }
+          }
+        }
+      }
     },
     "build": {
       "run_id": 46636247727,

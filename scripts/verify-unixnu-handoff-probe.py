@@ -19,8 +19,8 @@ PAYLOAD_STAGES = (
     "SEC entry-argument HOB",
     "readable firmware FDT",
     "non-empty /chosen initrd range",
-    "ramdisk BlockIo device path",
-    "ramdisk SimpleFileSystem child",
+    "ramdisk BlockIo handle matched by vendor device path",
+    "SimpleFileSystem protocol found on that BlockIo handle",
 )
 PAYLOAD_SETTLE_US = 250_000
 CONFIG_STAGES = (
@@ -215,11 +215,15 @@ def main():
         ('FdtPathOffset (Fdt, "/chosen")', "/chosen lookup"),
         ('"linux,initrd-start"', "initrd start property"),
         ('"linux,initrd-end"', "initrd end property"),
-        ("LocateHandleBuffer (ByProtocol, ProtocolGuid", "protocol enumeration"),
-        ("PayloadProbeFindRamDiskHandle (", "cached ramdisk-handle lookup"),
+        ("gBS->LocateHandleBuffer (", "BlockIo protocol enumeration"),
+        ("PayloadProbeFindRamDiskBlockIo (", "ramdisk BlockIo lookup"),
         ("return FileSystemHandle;", "returned ramdisk SFS handle"),
         ("&gEfiBlockIoProtocolGuid", "BlockIo lookup"),
         ("&gEfiSimpleFileSystemProtocolGuid", "SimpleFileSystem lookup"),
+        ("BlockIoStatus", "BlockIo enumeration status"),
+        ("FileSystemStatus", "same-handle SFS query status"),
+        ("HandleProtocol (", "same-handle SFS protocol query"),
+        ("blockio=%r handles=%u ramdisk=%p sfs=%r", "handle and protocol diagnostics"),
         ("Y          = Height - BarHeight", "bottom-edge placement"),
         ("UniXNUPayloadProbe (", "payload-probe implementation"),
     ):
@@ -228,9 +232,12 @@ def main():
     require(payload_probe_start >= 0, "cannot isolate the payload probe")
     payload_probe_source = probe_source[payload_probe_start:]
     require(
-        "FileSystemHandle = PayloadProbeFindRamDiskHandle (" in payload_probe_source
+        "FileSystemStatus = gBS->HandleProtocol (" in payload_probe_source
+        and "RamDiskHandle," in payload_probe_source
+        and "&gEfiSimpleFileSystemProtocolGuid," in payload_probe_source
+        and "FileSystemHandle = RamDiskHandle;" in payload_probe_source
         and "return FileSystemHandle;" in payload_probe_source,
-        "payload probe must return the same SFS handle used for stage 5",
+        "payload probe must query SFS on and return the matched BlockIo handle",
     )
     require(
         "EFI_HANDLE            PayloadVolume;" in main_source
@@ -243,12 +250,14 @@ def main():
             ("entry HOB", "GetFirstGuidHob (&mEntryArgHobGuid)"),
             ("FDT header", "FdtCheckHeader"),
             ("initrd range", "PayloadProbeInitrdRange"),
-            ("BlockIo", "PayloadProbeFindRamDiskHandle (&gEfiBlockIoProtocolGuid)"),
-            (
-                "SimpleFileSystem",
-                "PayloadProbeFindRamDiskHandle (&gEfiSimpleFileSystemProtocolGuid)",
-            ),
+            ("BlockIo", "BlockIoStatus = PayloadProbeFindRamDiskBlockIo ("),
+            ("SimpleFileSystem", "FileSystemStatus = gBS->HandleProtocol ("),
         ),
+    )
+    require(
+        "PaintPayloadProbe (Stage, (Stage < PAYLOAD_PROBE_COUNT));" in payload_probe_source
+        and "else if ((Index == Stage) && Failed)" in probe_source,
+        "payload probe must mark the first failed, unvisited stage red",
     )
 
     require(
@@ -352,6 +361,13 @@ def main():
             "stage_order": list(PAYLOAD_STAGES),
             "settle_microseconds": PAYLOAD_SETTLE_US,
             "panel": "five cumulative blocks along the bottom edge",
+            "stage_5_protocol_lookup": "HandleProtocol(SimpleFileSystem) on the matched ramdisk BlockIo handle",
+            "runtime_log_fields": [
+                "BlockIo enumeration EFI_STATUS",
+                "BlockIo handle count",
+                "matched ramdisk handle",
+                "same-handle SimpleFileSystem EFI_STATUS",
+            ],
         },
         "config_probe": {
             "stage_count": len(CONFIG_STAGES),
