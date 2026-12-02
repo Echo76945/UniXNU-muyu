@@ -219,6 +219,7 @@ def main():
     for fragment, description in (
         ("PAYLOAD_PROBE_COUNT            5", "five payload stages"),
         ("PAYLOAD_PROBE_BOOT_SECTOR_BYTES 512", "512-byte diagnostic read size"),
+        ("PAYLOAD_PROBE_MAX_IO_ALIGN     4096", "bounded power-of-two I/O alignment"),
         (
             f"PAYLOAD_PROBE_SETTLE_US        {PAYLOAD_SETTLE_US}",
             "payload-stage settle interval",
@@ -243,8 +244,10 @@ def main():
         ("BlockIo->Media->LogicalPartition", "identifying logical-partition children"),
         ("&gEfiDiskIoProtocolGuid", "DiskIo presence on the ramdisk handle"),
         ("DiskIo->ReadDisk (", "reading the payload boot sector as a byte-addressed FAT probe"),
-        ("AllocateAlignedPool (BlockIo->Media->IoAlign, PAYLOAD_PROBE_BOOT_SECTOR_BYTES)", "IoAlign-compliant read buffer allocation"),
-        ("FreeAlignedPool (BootSector)", "matching release for the aligned read buffer"),
+        ("BootSectorAllocation = AllocatePool (", "read buffer backing allocation"),
+        ("Alignment = MAX (BlockIo->Media->IoAlign, 1U)", "zero-safe I/O alignment normalization"),
+        ("~((UINTN)Alignment - 1)", "manual IoAlign pointer adjustment"),
+        ("FreePool (BootSectorAllocation)", "matching release for the read buffer allocation"),
         ("PAYLOAD_PROBE_BOOT_SECTOR_BYTES,", "full 512-byte boot-sector probe"),
         ("BlockIo->Media->BlockSize", "ramdisk BlockIo geometry"),
         ("BlockIo->Media->LastBlock", "ramdisk BlockIo capacity"),

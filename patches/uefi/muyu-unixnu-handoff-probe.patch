@@ -285,10 +285,10 @@ index 59db487..000d4e5 100644
  
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..ddaead2
+index 0000000..cf8465f
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,803 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -313,6 +313,7 @@ index 0000000..ddaead2
 +#define PAYLOAD_PROBE_COUNT            5
 +#define PAYLOAD_PROBE_SETTLE_US        250000
 +#define PAYLOAD_PROBE_BOOT_SECTOR_BYTES 512
++#define PAYLOAD_PROBE_MAX_IO_ALIGN     4096
 +#define PAYLOAD_PROBE_MAX_BYTES        (2ULL * 1024 * 1024 * 1024)
 +#define PAYLOAD_PROBE_CONNECT_PASSES   3
 +
@@ -478,9 +479,11 @@ index 0000000..ddaead2
 +  EFI_BLOCK_IO_PROTOCOL     *BlockIo;
 +  EFI_DISK_IO_PROTOCOL      *DiskIo;
 +  UINT8                     *BootSector;
++  VOID                      *BootSectorAllocation;
 +  EFI_STATUS                Status;
 +  UINTN                     Index;
 +  UINTN                     Pass;
++  UINTN                     Alignment;
 +
 +  *FileSystemHandle      = NULL;
 +  *HandleCount           = 0;
@@ -497,6 +500,7 @@ index 0000000..ddaead2
 +  *RamDiskHandle         = NULL;
 +  *FileSystem            = NULL;
 +  BootSector             = NULL;
++  BootSectorAllocation   = NULL;
 +
 +  for (Pass = 0; Pass < PAYLOAD_PROBE_CONNECT_PASSES; Pass++) {
 +    Handles = NULL;
@@ -540,25 +544,38 @@ index 0000000..ddaead2
 +                            (VOID **)&DiskIo
 +                            );
 +          if (!EFI_ERROR (*DiskIoStatus) && (DiskIo != NULL) && (BlockIo->Media->BlockSize != 0)) {
-+            BootSector = (BlockIo->Media->IoAlign > 1)
-+                           ? AllocateAlignedPool (BlockIo->Media->IoAlign, PAYLOAD_PROBE_BOOT_SECTOR_BYTES)
-+                           : AllocatePool (PAYLOAD_PROBE_BOOT_SECTOR_BYTES);
-+            if (BootSector == NULL) {
-+              *ReadStatus = EFI_OUT_OF_RESOURCES;
++            Alignment = MAX (BlockIo->Media->IoAlign, 1U);
++            if ((Alignment > PAYLOAD_PROBE_MAX_IO_ALIGN) ||
++                ((Alignment & (Alignment - 1)) != 0))
++            {
++              *ReadStatus = EFI_UNSUPPORTED;
 +            } else {
-+              *ReadStatus = DiskIo->ReadDisk (
-+                              DiskIo,
-+                              BlockIo->Media->MediaId,
-+                              0,
-+                              PAYLOAD_PROBE_BOOT_SECTOR_BYTES,
-+                              BootSector
-+                              );
-+              if (BlockIo->Media->IoAlign > 1) {
-+                FreeAlignedPool (BootSector);
-+              } else {
-+                FreePool (BootSector);
++              BootSectorAllocation = AllocatePool (
++                                       PAYLOAD_PROBE_BOOT_SECTOR_BYTES + Alignment - 1
++                                       );
++              if (BootSectorAllocation != NULL) {
++                BootSector = (UINT8 *)(((UINTN)BootSectorAllocation +
++                                        Alignment - 1) &
++                                       ~((UINTN)Alignment - 1));
 +              }
 +
++              if (BootSector == NULL) {
++                *ReadStatus = EFI_OUT_OF_RESOURCES;
++              } else {
++                *ReadStatus = DiskIo->ReadDisk (
++                                DiskIo,
++                                BlockIo->Media->MediaId,
++                                0,
++                                PAYLOAD_PROBE_BOOT_SECTOR_BYTES,
++                                BootSector
++                                );
++              }
++
++              if (BootSectorAllocation != NULL) {
++                FreePool (BootSectorAllocation);
++              }
++
++              BootSectorAllocation = NULL;
 +              BootSector = NULL;
 +            }
 +          }

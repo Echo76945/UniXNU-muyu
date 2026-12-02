@@ -45,7 +45,7 @@ env:
 
 jobs:
   firmware:
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
     timeout-minutes: 180
 
     steps:
@@ -72,6 +72,11 @@ jobs:
           path: Mu-Silicium
           submodules: false
           persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
 
       - name: Verify source pins
         run: |
@@ -178,7 +183,7 @@ jobs:
           curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
             --connect-timeout 20 --max-time 600 \
             "$ONECRYPTO_URL" --output "$archive"
-          printf '%s  %s\n' "$ONECRYPTO_SHA256" "$archive" | sha256sum -c -
+          printf '%s  %s\n' "$ONECRYPTO_SHA256" "$archive" | shasum -a 256 -c -
 
           extract="$RUNNER_TEMP/onecrypto-v1.2.0"
           mkdir -p "$extract"
@@ -204,7 +209,7 @@ jobs:
           echo "ONE_CRYPTO_PATH=$source" >> "$GITHUB_ENV"
           (
             cd "$source"
-            sha256sum \
+            shasum -a 256 \
               OneCryptoBin/OneCryptoBinDxe.efi \
               OneCryptoBin/OneCryptoBinDxe.depex \
               OneCryptoBin/OneCryptoBinDxe.inf \
@@ -212,38 +217,34 @@ jobs:
               OneCryptoLoaders/OneCryptoLoaderDxe.depex \
               OneCryptoLoaders/OneCryptoLoaderDxe.inf
           ) | tee "$RUNNER_TEMP/onecrypto-source.sha256"
-          sha256sum "$archive" > "$RUNNER_TEMP/onecrypto-archive.sha256"
+          shasum -a 256 "$archive" > "$RUNNER_TEMP/onecrypto-archive.sha256"
 
-      - name: Install the Ubuntu build toolchain
+      - name: Install the macOS build toolchain
         run: |
-          packages=(
-            acpica-tools build-essential clang-18 device-tree-compiler
-            gcc-aarch64-linux-gnu git libfdt-dev libssl-dev lld-18 llvm-18
-            make nasm pkg-config python3 python3-pip python3-venv uuid-dev
-          )
-          for attempt in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y "${packages[@]}"; then
-              break
-            fi
-            if test "$attempt" = 3; then
-              exit 1
-            fi
-            sleep $((attempt * 10))
-          done
-          python3 -m pip install --break-system-packages \
+          brew install acpica dtc llvm@20 lld@20 nasm openssl@3 pkgconf
+          python3 -m venv "$RUNNER_TEMP/edk2-venv"
+          "$RUNNER_TEMP/edk2-venv/bin/python" -m pip install \
             -r Mu-Silicium/pip-requirements.txt
+          echo "$RUNNER_TEMP/edk2-venv/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix llvm@20)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld@20)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          echo "CPPFLAGS=-I$(brew --prefix openssl@3)/include${CPPFLAGS:+ $CPPFLAGS}" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-L$(brew --prefix openssl@3)/lib${LDFLAGS:+ $LDFLAGS}" >> "$GITHUB_ENV"
 
       - name: Prepare matching CLANGPDB tools
         run: |
           toolchain="$GITHUB_WORKSPACE/edk2-clang-bin"
           mkdir -p "$toolchain"
+          llvm_bin="$(brew --prefix llvm@20)/bin"
+          lld_bin="$(brew --prefix lld@20)/bin"
           for name in clang llvm-lib llvm-rc llvm-objcopy llvm-nm; do
-            source_tool="$(command -v "${name}-18")"
-            test -n "$source_tool"
-            ln -sf "$source_tool" "$toolchain/$name"
+            test -x "$llvm_bin/$name"
+            ln -sf "$llvm_bin/$name" "$toolchain/$name"
           done
-          linker="$(command -v lld-link-18)"
-          test -n "$linker"
+          linker="$lld_bin/lld-link"
+          test -x "$linker"
           ln -sf "$linker" "$toolchain/lld-link"
           for name in clang lld-link llvm-lib llvm-rc llvm-objcopy llvm-nm; do
             test -x "$toolchain/$name"
@@ -252,9 +253,33 @@ jobs:
           "$toolchain/lld-link" --version | head -n 1
           "$toolchain/llvm-lib" --version | head -n 1
           "$toolchain/llvm-rc" -? >/dev/null
+          CLANG_BIN="$toolchain" python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          root = Path(os.environ["CLANG_BIN"])
+          versions = {}
+          for name in ("clang", "lld-link"):
+              output = subprocess.check_output([root / name, "--version"], text=True)
+              match = re.search(r"\b(\d+\.\d+\.\d+)\b", output)
+              if not match:
+                  raise SystemExit(f"cannot identify {name} version: {output.splitlines()[0]}")
+              versions[name] = match.group(1)
+          if versions["clang"] != versions["lld-link"]:
+              raise SystemExit(f"CLANGPDB needs matching LLVM/LLD: {versions}")
+          print(f"CLANGPDB LLVM/LLD match: {versions['clang']}")
+          PY
+          for name in iasl dtc nasm pkg-config openssl; do
+            command -v "$name"
+          done
+          iasl -v
+          dtc --version
+          nasm -v
+          openssl version
           echo "CLANG_BIN=$toolchain" >> "$GITHUB_ENV"
-          echo "PATH=$toolchain:$PATH" >> "$GITHUB_ENV"
-          echo "CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-" >> "$GITHUB_ENV"
+          echo "$toolchain" >> "$GITHUB_PATH"
 
       - name: Apply the pinned UniXNU integration patch
         run: |
@@ -280,11 +305,13 @@ jobs:
             OneCryptoLoaders/OneCryptoLoaderDxe.efi \
             OneCryptoLoaders/OneCryptoLoaderDxe.depex \
             OneCryptoLoaders/OneCryptoLoaderDxe.inf; do
-            install -D -m 0644 "$ONE_CRYPTO_PATH/$file" "$stage/$file"
+            destination="$stage/$file"
+            mkdir -p "$(dirname "$destination")"
+            cp "$ONE_CRYPTO_PATH/$file" "$destination"
           done
           (
             cd "$stage"
-            sha256sum \
+            shasum -a 256 \
               OneCryptoBin/OneCryptoBinDxe.efi \
               OneCryptoBin/OneCryptoBinDxe.depex \
               OneCryptoBin/OneCryptoBinDxe.inf \
@@ -583,7 +610,7 @@ jobs:
           python3 device/scripts/verify-firmware-fd.py \
             "$fd" \
             --output "$RUNNER_TEMP/firmware-verification.json"
-          test "$(stat -c '%s' "$fd")" = "$FD_SIZE"
+          test "$(stat -f '%z' "$fd")" = "$FD_SIZE"
           test "$(od -An -tx1 -j40 -N4 "$fd" | tr -d ' \n')" = "5f465648"
 
       - name: Pack and verify the UEFI boot image
@@ -801,36 +828,27 @@ jobs:
           require_file "$RUNNER_TEMP/mu-sec-entry-arg-verification.json"
 
           mkdir -p "$artifact/logs" "$artifact/boot" "$artifact/inputs"
-          install -D -m 0644 "$source_fd" "$artifact_fd"
-          install -D -m 0644 "$source_report" "$artifact_report"
-          install -D -m 0644 "$source_boot" "$artifact_boot"
-          install -D -m 0644 "$source_boot_report" "$artifact_boot_report"
-          install -D -m 0644 "$source_dtb" "$artifact_dtb"
-          install -D -m 0644 "$source_firmware_config" "$artifact_firmware_config"
-          install -D -m 0644 "$RUNNER_TEMP/source-status.json" \
-            "$artifact/source-status.json"
-          install -D -m 0644 "$RUNNER_TEMP/submodules.txt" "$artifact/submodules.txt"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/onecrypto-archive.sha256" \
-            "$artifact/onecrypto-archive.sha256"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/onecrypto-source.sha256" \
-            "$artifact/onecrypto-source.sha256"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/onecrypto-staged.sha256" \
-            "$artifact/onecrypto-staged.sha256"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/unixnu-handoff-probe-verification.json" \
-            "$artifact/unixnu-handoff-probe-verification.json"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/darwinboot-stage-probe-verification.json" \
-            "$artifact/darwinboot-stage-probe-verification.json"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/bds-direct-unixnu-start-verification.json" \
-            "$artifact/bds-direct-unixnu-start-verification.json"
-          install -D -m 0644 \
-            "$RUNNER_TEMP/mu-sec-entry-arg-verification.json" \
-            "$artifact/mu-sec-entry-arg-verification.json"
+          for pair in \
+            "$source_fd|$artifact_fd" \
+            "$source_report|$artifact_report" \
+            "$source_boot|$artifact_boot" \
+            "$source_boot_report|$artifact_boot_report" \
+            "$source_dtb|$artifact_dtb" \
+            "$source_firmware_config|$artifact_firmware_config" \
+            "$RUNNER_TEMP/source-status.json|$artifact/source-status.json" \
+            "$RUNNER_TEMP/submodules.txt|$artifact/submodules.txt" \
+            "$RUNNER_TEMP/onecrypto-archive.sha256|$artifact/onecrypto-archive.sha256" \
+            "$RUNNER_TEMP/onecrypto-source.sha256|$artifact/onecrypto-source.sha256" \
+            "$RUNNER_TEMP/onecrypto-staged.sha256|$artifact/onecrypto-staged.sha256" \
+            "$RUNNER_TEMP/unixnu-handoff-probe-verification.json|$artifact/unixnu-handoff-probe-verification.json" \
+            "$RUNNER_TEMP/darwinboot-stage-probe-verification.json|$artifact/darwinboot-stage-probe-verification.json" \
+            "$RUNNER_TEMP/bds-direct-unixnu-start-verification.json|$artifact/bds-direct-unixnu-start-verification.json" \
+            "$RUNNER_TEMP/mu-sec-entry-arg-verification.json|$artifact/mu-sec-entry-arg-verification.json"; do
+            source="${pair%%|*}"
+            destination="${pair#*|}"
+            mkdir -p "$(dirname "$destination")"
+            cp "$source" "$destination"
+          done
 
           expected_fd_sha="$(
             python3 -c '
@@ -843,13 +861,13 @@ jobs:
           print(report["sha256"])
           ' "$artifact_report"
           )"
-          actual_fd_sha="$(sha256sum "$artifact_fd" | awk '{print $1}')"
+          actual_fd_sha="$(shasum -a 256 "$artifact_fd" | awk '{print $1}')"
           if test "$actual_fd_sha" != "$expected_fd_sha"; then
             echo "::error::verification report FD SHA-256 does not match the copied FD" >&2
             echo "expected=$expected_fd_sha actual=$actual_fd_sha" >&2
             exit 1
           fi
-          report_sha="$(sha256sum "$artifact_report" | awk '{print $1}')"
+          report_sha="$(shasum -a 256 "$artifact_report" | awk '{print $1}')"
           boot_report_fd_sha="$(
             python3 -c '
           import json
@@ -861,7 +879,7 @@ jobs:
           ' "$artifact_boot_report" "$actual_fd_sha"
           )"
           test "$boot_report_fd_sha" = "$actual_fd_sha"
-          actual_boot_sha="$(sha256sum "$artifact_boot" | awk '{print $1}')"
+          actual_boot_sha="$(shasum -a 256 "$artifact_boot" | awk '{print $1}')"
           boot_report_sha="$(
             python3 -c '
           import json
@@ -879,7 +897,9 @@ jobs:
             > "$RUNNER_TEMP/firmware-logs.list"
           while IFS= read -r -d '' log; do
             relative="${log#unixnu/out/}"
-            install -D -m 0644 "$log" "$artifact/logs/$relative"
+            destination="$artifact/logs/$relative"
+            mkdir -p "$(dirname "$destination")"
+            cp "$log" "$destination"
           done < "$RUNNER_TEMP/firmware-logs.list"
 
           git -C unixnu status --porcelain=v1 > "$artifact/unixnu-status.txt"
@@ -898,8 +918,8 @@ jobs:
             echo "runner_os=${ImageOS:-unknown}"
             echo "runner_image=${ImageVersion:-unknown}"
             echo "kernel=$(uname -srm)"
-            source /etc/os-release
-            echo "os=${PRETTY_NAME:-unknown}"
+            sw_vers
+            xcodebuild -version
             echo "python=$(python3 --version 2>&1)"
             echo "git=$(git --version)"
             echo "clang=$("$CLANG_BIN/clang" --version | head -n 1)"
@@ -920,7 +940,7 @@ jobs:
             echo "darwinboot_sha=$(git -C unixnu/drivers/DarwinBoot rev-parse --verify HEAD)"
             echo "soc_sha=${SOC_SHA}"
             echo "soc_source=feeds.toml"
-            echo "source_status_sha256=$(sha256sum "$artifact/source-status.json" | awk '{print $1}')"
+            echo "source_status_sha256=$(shasum -a 256 "$artifact/source-status.json" | awk '{print $1}')"
             echo "onecrypto_release=v1.2.0-OneCrypto"
             echo "onecrypto_url=${ONECRYPTO_URL}"
             echo "onecrypto_archive_sha256=${ONECRYPTO_SHA256}"
@@ -928,15 +948,15 @@ jobs:
             echo "onecrypto_bin_guid=A7D8A8E6-2B1C-4D5F-9E3A-1C8F6B2D4E5A"
             echo "onecrypto_loader_guid=4F25834D-11D0-4A8F-9860-72B303B9F242"
             echo "device_sha=${GITHUB_SHA}"
-            echo "integration_patch_sha256=$(sha256sum device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
-            echo "handoff_probe_patch_sha256=$(sha256sum device/patches/uefi/muyu-unixnu-handoff-probe.patch | awk '{print $1}')"
-            echo "stage_probe_patch_sha256=$(sha256sum device/patches/uefi/muyu-darwinboot-stage-probe.patch | awk '{print $1}')"
-            echo "bds_direct_start_patch_sha256=$(sha256sum device/patches/uefi/muyu-bds-direct-unixnu-start.patch | awk '{print $1}')"
-            echo "sec_entry_arg_patch_sha256=$(sha256sum device/patches/uefi/muyu-sec-entry-arg.patch | awk '{print $1}')"
-            echo "unixnu_diff_sha256=$(sha256sum "$artifact/unixnu.diff" | awk '{print $1}')"
-            echo "darwinboot_diff_sha256=$(sha256sum "$artifact/darwinboot.diff" | awk '{print $1}')"
-            echo "mu_silicium_diff_sha256=$(sha256sum "$artifact/mu-silicium.diff" | awk '{print $1}')"
-            echo "device_diff_sha256=$(sha256sum "$artifact/device.diff" | awk '{print $1}')"
+            echo "integration_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
+            echo "handoff_probe_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-unixnu-handoff-probe.patch | awk '{print $1}')"
+            echo "stage_probe_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-darwinboot-stage-probe.patch | awk '{print $1}')"
+            echo "bds_direct_start_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-bds-direct-unixnu-start.patch | awk '{print $1}')"
+            echo "sec_entry_arg_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-sec-entry-arg.patch | awk '{print $1}')"
+            echo "unixnu_diff_sha256=$(shasum -a 256 "$artifact/unixnu.diff" | awk '{print $1}')"
+            echo "darwinboot_diff_sha256=$(shasum -a 256 "$artifact/darwinboot.diff" | awk '{print $1}')"
+            echo "mu_silicium_diff_sha256=$(shasum -a 256 "$artifact/mu-silicium.diff" | awk '{print $1}')"
+            echo "device_diff_sha256=$(shasum -a 256 "$artifact/device.diff" | awk '{print $1}')"
             echo "handoff_probe_status=offline_verified"
             echo "handoff_probe_count=4"
             echo "handoff_probe_labels=application_entry,boot_entry,loader_protocol,before_loader_boot"
@@ -966,12 +986,12 @@ jobs:
             echo "fd_sha256=$actual_fd_sha"
             echo "verification_report_sha256=$report_sha"
             echo "firmware_verification=offline_pass"
-            echo "firmware_config_sha256=$(sha256sum "$artifact_firmware_config" | awk '{print $1}')"
-            echo "firmware_dtb_sha256=$(sha256sum "$artifact_dtb" | awk '{print $1}')"
+            echo "firmware_config_sha256=$(shasum -a 256 "$artifact_firmware_config" | awk '{print $1}')"
+            echo "firmware_dtb_sha256=$(shasum -a 256 "$artifact_dtb" | awk '{print $1}')"
             echo "boot_image=mu-muyu-uefi-boot.img"
-            echo "boot_image_bytes=$(stat -c '%s' "$artifact_boot")"
-            echo "boot_image_sha256=$(sha256sum "$artifact_boot" | awk '{print $1}')"
-            echo "boot_report_sha256=$(sha256sum "$artifact_boot_report" | awk '{print $1}')"
+            echo "boot_image_bytes=$(stat -f '%z' "$artifact_boot")"
+            echo "boot_image_sha256=$(shasum -a 256 "$artifact_boot" | awk '{print $1}')"
+            echo "boot_report_sha256=$(shasum -a 256 "$artifact_boot_report" | awk '{print $1}')"
             echo "boot_image_status=offline_verified"
             echo "m4_status=BLOCKED"
             echo "hardware_tested=false"
@@ -979,12 +999,13 @@ jobs:
 
           (
             cd "$artifact"
-            sha256sum SILICIUM_UEFI.fd > SILICIUM_UEFI.fd.sha256
-            find . -type f ! -name SHA256SUMS.txt -print0 |
-              sort -z |
-              xargs -0 sha256sum > SHA256SUMS.txt
+            shasum -a 256 SILICIUM_UEFI.fd > SILICIUM_UEFI.fd.sha256
+            find . -type f ! -name SHA256SUMS.txt -print | LC_ALL=C sort |
+              while IFS= read -r file; do
+                shasum -a 256 "$file"
+              done > SHA256SUMS.txt
           )
-          find "$artifact" -type f -maxdepth 2 -printf '%P %s bytes\n' | sort
+          find "$artifact" -type f -print | sort
 
       - name: Upload the verified firmware artifact
         id: upload

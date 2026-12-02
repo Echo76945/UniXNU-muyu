@@ -497,8 +497,25 @@
       "log_capture_improvement": "workflow updated locally to retain build output on the next run",
       "device_operation_performed": false
     },
+    "firmware_build_fix": {
+      "failed_run_id": 46883843912,
+      "failure_log_artifact_id": 15604551815,
+      "failure_log_artifact_bytes": 1464,
+      "failure_log_sha256": "b45a644fd4334d50b513125301491da5a89e749f092f824ca3c86a6951ed85ac",
+      "errors": [
+        "AllocateAlignedPool() returned int in this EDK2 environment, causing pointer/integer conditional mismatch.",
+        "FreeAlignedPool() was undeclared."
+      ],
+      "fix": "Use AllocatePool() for extra alignment slack, manually align the read buffer for bounded power-of-two IoAlign, and release the original pointer with FreePool().",
+      "patch_sha256": "42eac2868d09b6d30b277235cd3824df9f405a74c288e139230ce7078373d4fb",
+      "local_edk2_compile_available": false,
+      "local_linux_install_requested": false,
+      "firmware_ci_runner": "GitHub Actions macos-26",
+      "macos_runner_build_started": false,
+      "device_operation_performed": false
+    },
     "device_command_issued": false,
     "partition_written_or_erased": false,
-    "next_step": "Review/export corrected patch, compile and build with source provenance, then request new one-shot RAM-only fastboot boot authorization."
+    "next_step": "Validate the macos-26 firmware workflow, commit and push the corrected probe with macOS CI migration, wait for the hosted build and provenance artifact, then request new one-shot RAM-only fastboot boot authorization."
   }
 }
