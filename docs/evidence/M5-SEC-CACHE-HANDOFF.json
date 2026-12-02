@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "sfs_missing_reproduced_diagnostic_notice_fix_pending_build",
+  "status": "diagnostic_candidate_offline_verified_pending_device_test",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -522,6 +522,55 @@
     },
     "device_command_issued": false,
     "partition_written_or_erased": false,
-    "next_step": "Retry firmware build on GitHub macos-26-intel, inspect build result/logs, obtain provenance-verified firmware artifact if successful, then request new one-shot RAM-only fastboot boot authorization."
+    "next_step": "Diagnostic firmware build 46903622072 succeeded and an offline-verified RAM-only candidate is prepared. Review the exact candidate and obtain single-use authorization before any device command; inspect the compact SFS diagnostics and the five payload stages. M5 remains pending."
+  },
+  "latest_diagnostic_firmware_build": {
+    "workflow_run_id": 46903622072,
+    "workflow_attempt": 1,
+    "conclusion": "success",
+    "commit": "03cc939422ca2639877ef7c4f6a71a380b15543b",
+    "runner": "macos-26-intel",
+    "artifact_id": 15618568972,
+    "artifact_name": "muyu-uefi-fd-46903622072-1",
+    "artifact_bytes": 4534664,
+    "artifact_sha256": "67dd86098fe56398ff1df8d70e8cc1ce964459ad9e5eeb9402cdca156b388bf9",
+    "sha256sums_entries": 29,
+    "sha256sums_checked": 29,
+    "sha256sums_failed": 0,
+    "handoff_probe_patch_sha256": "42eac2868d09b6d30b277235cd3824df9f405a74c288e139230ce7078373d4fb",
+    "firmware_probe_status": {
+      "payload_probe": "offline_verified",
+      "config_probe": "offline_verified",
+      "device_tested": false
+    },
+    "firmware": {
+      "fd_bytes": 3145728,
+      "fd_sha256": "ecfc270da083a6d563ee910a0d8795dc2aadc6b0eff0dd3b08faadce56bb17ab",
+      "required_modules_present": 6,
+      "verification_status": "pass",
+      "m4_status": "BLOCKED"
+    },
+    "candidate": {
+      "path": "D:\\muyu\\artifacts\\m5-diagnostic-run-46903622072\\entry-reset-6\\muyu-m5-entry-reset.img",
+      "bytes": 101617664,
+      "sha256": "7464d7883673d45fb158f3f7d26ba067ee39782d7bbb730498d78591aca2d881",
+      "payload_sha256": "5fe7006a10d40c55fdabaf2480996fcb97ac91c1ce00ec55c01bb699bf227816",
+      "uefi_boot_sha256": "ee5a123f03cf378ea779efd216ca33f4bf29c279278031a499c146963b30ddcc",
+      "entry_probe": "pass",
+      "reset_delay_seconds": 6,
+      "adt": "pass",
+      "boot_fdt": "pass",
+      "compose_report_sha256": "538499771c72dfe5b3e4d6ed651c5b23628729083dc2a52e694aaf883c564e9f",
+      "entry_report_sha256": "58dfe2f95ee9a3e9b95d605c9e093c3f68c84f59c906d7c18fe02a3a4b5c1f68",
+      "adt_report_sha256": "9d8f2f4ae23b979e5fb0cb1111a2af93c34c4e159c7d39f5d1913cd7bffedf548",
+      "boot_fdt_report_sha256": "acdc0ed3b745c39251bbfab36bf30c764af1046145771ba74dc6ea5254788845",
+      "device_tested": false
+    },
+    "safety": {
+      "device_command_issued": false,
+      "partition_written_or_erased": false,
+      "flash_erase_restore_format_or_relock": false,
+      "new_single_use_authorization_required": true
+    }
   }
 }
