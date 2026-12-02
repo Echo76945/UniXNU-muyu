@@ -515,11 +515,13 @@
       "macos_runner_workflow_run_id": 46897956217,
       "macos_runner_workflow_commit": "2615d5e106992dc169ce2a1431484dc011ad398b",
       "macos_runner_workflow_url": "https://github.com/Echo76945/UniXNU-muyu/actions/runs/46897956217",
-      "macos_runner_workflow_status_at_handoff": "queued",
+      "macos_runner_workflow_status_at_handoff": "cancelled_runner_capacity",
+      "macos_runner_failure": "The hosted job was not acquired after multiple attempts; GitHub reported macOS arm64 runner capacity constraints.",
+      "macos_runner_retry_label": "macos-26-intel",
       "device_operation_performed": false
     },
     "device_command_issued": false,
     "partition_written_or_erased": false,
-    "next_step": "Wait for GitHub macos-26 run 46897956217, inspect build result/logs, obtain provenance-verified firmware artifact if successful, then request new one-shot RAM-only fastboot boot authorization."
+    "next_step": "Retry firmware build on GitHub macos-26-intel, inspect build result/logs, obtain provenance-verified firmware artifact if successful, then request new one-shot RAM-only fastboot boot authorization."
   }
 }
