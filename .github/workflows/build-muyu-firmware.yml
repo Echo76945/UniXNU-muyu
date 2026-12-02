@@ -514,6 +514,7 @@ jobs:
         id: firmware
         working-directory: unixnu
         run: |
+          set -o pipefail
           ./unixnu build firmware \
             -D "$GITHUB_WORKSPACE/device" \
             --uefi "$GITHUB_WORKSPACE/Mu-Silicium" \
@@ -521,7 +522,7 @@ jobs:
             --clang-bin "$CLANG_BIN" \
             --local-module "refer:edk2=$GITHUB_WORKSPACE/Mu-Silicium/Mu_Basecore" \
             --skip-preflight \
-            -j 4
+            -j 4 2>&1 | tee "$RUNNER_TEMP/firmware-build.log"
           test -f "$GITHUB_WORKSPACE/Mu-Silicium/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
 
       - name: Verify the resolved SoC checkout
@@ -995,6 +996,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload firmware build diagnostics
+        if: failure() && steps.firmware.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: firmware-build-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/firmware-build.log
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Summarize the firmware result
         if: always()
         run: |
@@ -1107,6 +1117,15 @@ jobs:
           PY
             else
               echo "- BDS direct UniXNU start: unavailable"
+            fi
+            if test "${{ steps.firmware.outcome }}" = failure && \
+               test -f "$RUNNER_TEMP/firmware-build.log"; then
+              echo
+              echo "### Firmware build failure context"
+              echo
+              echo '```text'
+              tail -n 160 "$RUNNER_TEMP/firmware-build.log"
+              echo '```'
             fi
             echo
             echo "The offline firmware and boot image are verified. M4 remains **BLOCKED** until the physical device enters UEFI and produces attributable evidence."

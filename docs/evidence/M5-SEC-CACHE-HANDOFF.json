@@ -486,6 +486,17 @@
     "patch_exported_to_device_repository": true,
     "patch_reverse_apply_check": "pass",
     "patch_sha256": "f8b1c5262d18527810606a210591502f52d7506f900473b919914347908e3c47",
+    "firmware_build_attempt": {
+      "workflow_run_id": 46880255835,
+      "commit": "586227f5d79b6dd899b1db3814628e3628161028",
+      "conclusion": "failure",
+      "failed_step": "Build the firmware volume",
+      "source_patch_verification": "pass",
+      "artifact_produced": false,
+      "raw_logs_available_to_anonymous_api": false,
+      "log_capture_improvement": "workflow updated locally to retain build output on the next run",
+      "device_operation_performed": false
+    },
     "device_command_issued": false,
     "partition_written_or_erased": false,
     "next_step": "Review/export corrected patch, compile and build with source provenance, then request new one-shot RAM-only fastboot boot authorization."
