@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "diagnostic_candidate_offline_verified_pending_device_test",
+  "status": "tested_candidate_missing_payload_filesystem_runtime_geometry_probe_prepared",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -574,18 +574,25 @@
     }
   },
   "latest_device_photo_and_runtime_geometry": {
+    "next_probe_patch_sha256": "410b09deabe428bb706cdd1ccfa6508625163b5ce6116612db53ecdb51bb9a64",
+    "photo_sha256": "616c00c982c97cd8c41b567405b118eb1268da9b62db6132e418f30d863ce738",
     "candidate_sha256": "7464d7883673d45fb158f3f7d26ba067ee39782d7bbb730498d78591aca2d881",
     "photo": "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-934b9f6e-0d82-46d0-b3ce-a192ae7fb4f1.jpg",
-    "status_line": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l1117E6",
-    "runtime_last_block": "0x1117E6",
-    "runtime_capacity_bytes": 573558272,
+    "status_line_initial_transcription": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l1117E6",
+    "status_line_verified_from_magnified_photo_crop": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l117E6",
+    "runtime_last_block": "0x117E6",
+    "runtime_capacity_bytes": 36687360,
     "offline_fdt_initrd_start": "0x1000000",
     "offline_fdt_initrd_end": "0x6e00000",
     "offline_fdt_initrd_bytes": 98566144,
     "candidate_payload_bytes": 98566144,
     "payload_is_unxnfat1_packed": false,
     "expected_last_block_for_payload": "0x2EFFF",
-    "investigation": "Runtime media geometry does not match offline boot FDT/payload geometry. Do not infer which runtime DTB or memory range UniXNURamDiskDxe used until the next diagnostic reports runtime initrd start/end/length and media fields."
+    "photo_status_text_verified": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l117E6",
+    "magnified_crop_path": "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-934b9f6e-status-crop.png",
+    "magnified_crop_sha256": "37cda5a818ce43532adae7de83b83faff510ed90df89410e3661be93588a4f3b",
+    "interpretation_correction": "The first reading inserted an extra 1. A magnified crop confirms LastBlock=0x117E6, not 0x1117E6.",
+    "investigation": "Runtime LastBlock capacity is about 34.99 MiB and does not match the offline 94 MiB initrd; the displayed candidate did not report runtime FDT start/end or BPB. The next probe reports the initrd range even when no BlockIo handle exists, plus parent BlockIo LastBlock and DiskIo-read BPB total sectors/signature. It has not been built or tested. Nearby local stock candidates have different OTA provenance and cannot identify the device runtime range."
   },
   "latest_diagnostic_device_test": {
     "authorized": true,
@@ -611,11 +618,33 @@
       "photo": "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-934b9f6e-0d82-46d0-b3ce-a192ae7fb4f1.jpg",
       "menu_source": "built-in configuration",
       "boot_entry_visible": false,
-      "red_diagnostic": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l1117E6",
-      "payload_probe_stage": "4 green, stage 5 red",
+      "red_diagnostic_initial_transcription": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l1117E6",
+      "red_diagnostic_verified": "SFS h1 p0 n3 cE d0 r0 s3 b512 a1 l117E6",
+      "payload_probe_stage": "inferred stage 4/5 from h1 and s3: BlockIo matched, SimpleFileSystem absent; the color blocks are not separately recorded in the photo",
       "m5_pass": false
     },
     "single_use_authorization_consumed": true,
     "new_single_use_authorization_required": true
+  },
+  "latest_runtime_geometry_probe_source": {
+    "base_unixnu_sha": "5fb27f3eece0512210eecfea18c551600db8e5b3",
+    "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
+    "patch_sha256": "410b09deabe428bb706cdd1ccfa6508625163b5ce6116612db53ecdb51bb9a64",
+    "forward_apply_check": "pass after pinned bootimg compatibility patch",
+    "reverse_apply_check": "pass",
+    "static_verifier": "pass",
+    "python_compile": "pass",
+    "git_diff_check": "pass",
+    "firmware_c_compile": "not run locally; use GitHub Actions macos-26-intel",
+    "device_tested": false,
+    "menu_notice": "ramdisk/partition counts, connection/DiskIo/read/SFS statuses, LastBlock, runtime FDT initrd start+length, FAT bytes/sector, total sectors and signature",
+    "expected_candidate_geometry": {
+      "block_size": 512,
+      "last_block": "0x2EFFF",
+      "initrd_bytes": 98566144,
+      "fat_total_sectors": "0x2F000",
+      "fat_signature": "0xAA55"
+    },
+    "caution": "A relocated initrd start is acceptable. The prior device photo came from an earlier firmware patch and does not contain these fields."
   }
 }

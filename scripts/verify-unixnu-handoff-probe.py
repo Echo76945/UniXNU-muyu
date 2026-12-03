@@ -261,7 +261,11 @@ def main():
         ("FileSystemStatus", "same-handle SFS query status"),
         ("HandleProtocol (", "same-handle SFS protocol query"),
         ("blockio=%r handles=%u ramdisks=%u logical=%u ramdisk=%p bs=%u align=%u last=%lu diskio=%r read=%r connect_passes=%u connect=%r sfs_handle=%p sfs=%r", "parent/child handle, geometry, disk read, connection and SFS diagnostics"),
-        ("SFS h%u p%u n%u c%x d%x r%x s%x b%u a%u l%lx", "compact menu-visible SFS failure notice"),
+        ("BPB bps=%u spc=%u total=%u fat=%u sig=%x", "runtime FAT boot-sector fields"),
+        ("BootSector + 510", "boot signature in bytes 510 and 511"),
+        ("InitrdStart,", "runtime FDT initrd start in menu status"),
+        ("InitrdBytes,", "runtime FDT initrd length in menu status"),
+        ("h%up%un%u c%x d%xr%x s%x L=%lx i%lx+%lx f%u/%x/%x", "compact menu-visible runtime range, BPB and SFS status"),
         ("UniXNUPayloadProbeNotice (", "menu notice accessor"),
         ("Y          = Height - BarHeight", "bottom-edge placement"),
         ("UniXNUPayloadProbe (", "payload-probe implementation"),
@@ -278,6 +282,19 @@ def main():
         "cannot isolate the ramdisk parent/child handle lookup",
     )
     payload_handle_lookup_source = probe_source[payload_handle_lookup_start:]
+    ordered(
+        payload_handle_lookup_source,
+        (
+            ("non-partition media", "!BlockIo->Media->LogicalPartition"),
+            ("read sector zero", "*ReadStatus = DiskIo->ReadDisk ("),
+            ("successful read", "if (!EFI_ERROR (*ReadStatus))"),
+            ("sector size", "BootSector + 11"),
+            ("16-bit total sectors", "BootSector + 19"),
+            ("32-bit fallback", "if (*BpbTotalSectors == 0)"),
+            ("32-bit total sectors", "BootSector + 32"),
+            ("signature", "BootSector + 510"),
+        ),
+    )
     require(
         "*FileSystemStatus = gBS->HandleProtocol (" in payload_handle_lookup_source
         and "Handles[Index]," in payload_handle_lookup_source
@@ -428,6 +445,9 @@ def main():
                 "connection pass count and last ConnectController EFI_STATUS",
                 "selected SimpleFileSystem handle",
                 "last same-handle SimpleFileSystem EFI_STATUS",
+                "runtime FDT initrd start and byte length",
+                "runtime DiskIo-read FAT BPB bytes per sector, total sectors and boot signature",
+                "runtime BlockIo LastBlock and initrd start plus byte length in compact menu notice",
             ],
         },
         "config_probe": {

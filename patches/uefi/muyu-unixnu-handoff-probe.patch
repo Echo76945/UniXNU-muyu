@@ -285,10 +285,10 @@ index 59db487..000d4e5 100644
  
 diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
 new file mode 100644
-index 0000000..cf8465f
+index 0000000..3ed2d74
 --- /dev/null
 +++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,846 @@
 +/** @file
 +  Persistent display probes for the UniXNU-to-DarwinBoot handoff and the
 +  Mu-Silicium to UniXNU payload handoff.
@@ -416,7 +416,6 @@ index 0000000..cf8465f
 +PayloadProbeUpdateNotice (
 +  OUT CHAR8      *Notice,
 +  IN  UINTN      NoticeSize,
-+  IN  EFI_HANDLE RamDiskHandle,
 +  IN  UINTN      RamDiskHandleCount,
 +  IN  UINTN      LogicalPartitionCount,
 +  IN  UINTN      ConnectPassCount,
@@ -424,24 +423,22 @@ index 0000000..cf8465f
 +  IN  EFI_STATUS DiskIoStatus,
 +  IN  EFI_STATUS ReadStatus,
 +  IN  EFI_STATUS FileSystemStatus,
-+  IN  UINT32     BlockSize,
-+  IN  UINT32     IoAlign,
-+  IN  UINT64     LastBlock
++  IN  UINT64     LastBlock,
++  IN  UINT64     InitrdStart,
++  IN  UINT64     InitrdBytes,
++  IN  UINT16     BpbBytesPerSector,
++  IN  UINT32     BpbTotalSectors,
++  IN  UINT16     BpbSignature
 +  )
 +{
 +  if (Notice == NULL || NoticeSize == 0) {
 +    return;
 +  }
 +
-+  if (RamDiskHandle == NULL) {
-+    AsciiSPrint (Notice, NoticeSize, "payload BlockIo missing c=%lx", ConnectStatus);
-+    return;
-+  }
-+
 +  AsciiSPrint (
 +    Notice,
 +    NoticeSize,
-+    "SFS h%u p%u n%u c%x d%x r%x s%x b%u a%u l%lx",
++    "h%up%un%u c%x d%xr%x s%x L=%lx i%lx+%lx f%u/%x/%x",
 +    (UINT32)RamDiskHandleCount,
 +    (UINT32)LogicalPartitionCount,
 +    (UINT32)ConnectPassCount,
@@ -449,9 +446,12 @@ index 0000000..cf8465f
 +    (UINT32)DiskIoStatus,
 +    (UINT32)ReadStatus,
 +    (UINT32)FileSystemStatus,
-+    BlockSize,
-+    IoAlign,
-+    LastBlock
++    LastBlock,
++    InitrdStart,
++    InitrdBytes,
++    BpbBytesPerSector,
++    BpbTotalSectors,
++    BpbSignature
 +    );
 +}
 +
@@ -470,6 +470,11 @@ index 0000000..cf8465f
 +  OUT UINT32                           *BlockSize,
 +  OUT UINT32                           *IoAlign,
 +  OUT UINT64                           *LastBlock,
++  OUT UINT16                           *BpbBytesPerSector,
++  OUT UINT8                            *BpbSectorsPerCluster,
++  OUT UINT32                           *BpbTotalSectors,
++  OUT UINT32                           *BpbSectorsPerFat,
++  OUT UINT16                           *BpbSignature,
 +  OUT EFI_HANDLE                       *RamDiskHandle,
 +  OUT EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  **FileSystem
 +  )
@@ -497,6 +502,11 @@ index 0000000..cf8465f
 +  *BlockSize             = 0;
 +  *IoAlign               = 0;
 +  *LastBlock             = 0;
++  *BpbBytesPerSector     = 0;
++  *BpbSectorsPerCluster  = 0;
++  *BpbTotalSectors       = 0;
++  *BpbSectorsPerFat      = 0;
++  *BpbSignature          = 0;
 +  *RamDiskHandle         = NULL;
 +  *FileSystem            = NULL;
 +  BootSector             = NULL;
@@ -532,7 +542,8 @@ index 0000000..cf8465f
 +          (*LogicalPartitionCount)++;
 +        }
 +
-+        if ((*RamDiskHandle == NULL) && (BlockIo != NULL) && (BlockIo->Media != NULL)) {
++        if ((BlockIo != NULL) && (BlockIo->Media != NULL) && !BlockIo->Media->LogicalPartition &&
++            ((*RamDiskHandle == NULL) || ((*RamDiskHandle == Handles[Index]) && EFI_ERROR (*ReadStatus)))) {
 +          *RamDiskHandle = Handles[Index];
 +          *BlockSize = BlockIo->Media->BlockSize;
 +          *IoAlign = BlockIo->Media->IoAlign;
@@ -569,6 +580,16 @@ index 0000000..cf8465f
 +                                PAYLOAD_PROBE_BOOT_SECTOR_BYTES,
 +                                BootSector
 +                                );
++                if (!EFI_ERROR (*ReadStatus)) {
++                  *BpbBytesPerSector    = ReadUnaligned16 ((CONST UINT16 *)(BootSector + 11));
++                  *BpbSectorsPerCluster = BootSector[13];
++                  *BpbTotalSectors      = ReadUnaligned16 ((CONST UINT16 *)(BootSector + 19));
++                  if (*BpbTotalSectors == 0) {
++                    *BpbTotalSectors = ReadUnaligned32 ((CONST UINT32 *)(BootSector + 32));
++                  }
++                  *BpbSectorsPerFat     = ReadUnaligned32 ((CONST UINT32 *)(BootSector + 36));
++                  *BpbSignature         = ReadUnaligned16 ((CONST UINT16 *)(BootSector + 510));
++                }
 +              }
 +
 +              if (BootSectorAllocation != NULL) {
@@ -991,6 +1012,11 @@ index 0000000..cf8465f
 +  UINT32                          BlockSize;
 +  UINT32                          IoAlign;
 +  UINT64                          LastBlock;
++  UINT16                          BpbBytesPerSector;
++  UINT8                           BpbSectorsPerCluster;
++  UINT32                          BpbTotalSectors;
++  UINT32                          BpbSectorsPerFat;
++  UINT16                          BpbSignature;
 +  UINTN                           Stage;
 +
 +  Stage = 0;
@@ -1012,6 +1038,11 @@ index 0000000..cf8465f
 +  BlockSize = 0;
 +  IoAlign = 0;
 +  LastBlock = 0;
++  BpbBytesPerSector = 0;
++  BpbSectorsPerCluster = 0;
++  BpbTotalSectors = 0;
++  BpbSectorsPerFat = 0;
++  BpbSignature = 0;
 +  mPayloadProbeNotice[0] = '\0';
 +  Hob   = GetFirstGuidHob (&mEntryArgHobGuid);
 +  if ((Hob != NULL) && (GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (UINT64))) {
@@ -1036,6 +1067,11 @@ index 0000000..cf8465f
 +                          &BlockSize,
 +                          &IoAlign,
 +                          &LastBlock,
++                          &BpbBytesPerSector,
++                          &BpbSectorsPerCluster,
++                          &BpbTotalSectors,
++                          &BpbSectorsPerFat,
++                          &BpbSignature,
 +                          &RamDiskHandle,
 +                          &FileSystem
 +                          );
@@ -1050,7 +1086,7 @@ index 0000000..cf8465f
 +  }
 +
 +  UniXNULog (
-+    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx blockio=%r handles=%u ramdisks=%u logical=%u ramdisk=%p bs=%u align=%u last=%lu diskio=%r read=%r connect_passes=%u connect=%r sfs_handle=%p sfs=%r",
++    "payload probe: stage %u/%u HOB=%u dtb=0x%lx initrd=0x%lx-0x%lx blockio=%r handles=%u ramdisks=%u logical=%u ramdisk=%p bs=%u align=%u last=%lu diskio=%r read=%r connect_passes=%u connect=%r sfs_handle=%p sfs=%r BPB bps=%u spc=%u total=%u fat=%u sig=%x",
 +    (UINT32)Stage,
 +    PAYLOAD_PROBE_COUNT,
 +    (Hob != NULL) ? 1U : 0U,
@@ -1070,23 +1106,30 @@ index 0000000..cf8465f
 +    (UINT32)ConnectPassCount,
 +    ConnectStatus,
 +    FileSystemHandle,
-+    FileSystemStatus
++    FileSystemStatus,
++    BpbBytesPerSector,
++    BpbSectorsPerCluster,
++    BpbTotalSectors,
++    BpbSectorsPerFat,
++    BpbSignature
 +    );
 +  if (Stage < PAYLOAD_PROBE_COUNT) {
 +    PayloadProbeUpdateNotice (
-+    mPayloadProbeNotice,
-+    sizeof (mPayloadProbeNotice),
-+    RamDiskHandle,
-+    RamDiskHandleCount,
-+    LogicalPartitionCount,
-+    ConnectPassCount,
-+    ConnectStatus,
-+    DiskIoStatus,
-+    ReadStatus,
-+    FileSystemStatus,
-+    BlockSize,
-+    IoAlign,
-+      LastBlock
++      mPayloadProbeNotice,
++      sizeof (mPayloadProbeNotice),
++      RamDiskHandleCount,
++      LogicalPartitionCount,
++      ConnectPassCount,
++      ConnectStatus,
++      DiskIoStatus,
++      ReadStatus,
++      FileSystemStatus,
++      LastBlock,
++      Start,
++      (End > Start) ? End - Start : 0,
++      BpbBytesPerSector,
++      BpbTotalSectors,
++      BpbSignature
 +      );
 +  }
 +  PaintPayloadProbe (Stage, (Stage < PAYLOAD_PROBE_COUNT));

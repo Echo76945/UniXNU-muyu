@@ -79,8 +79,15 @@ It also paints five cumulative payload blocks along the bottom edge:
 5. `HandleProtocol(SimpleFileSystem)` succeeded on that exact BlockIo handle.
 
 The payload probe logs the BlockIo enumeration status and count, matched handle,
-and same-handle SFS status. Its first incomplete stage is red, so no matching
-BlockIo handle is distinguishable from a matched handle without SFS.
+and same-handle SFS status. On failure, its menu footer shows the parent
+medium's last block (`L=`, hex), the runtime FDT initrd start+length (`i`,
+hex), and three values from sector zero (`f`): bytes per sector (decimal),
+total sectors (hex), and the little-endian boot signature (hex). Only
+interpret the sector fields if the parent DiskIo read succeeded (`d0r0`).
+For the 94 MiB FAT candidate, expect `L=2EFFF` and `f512/2F000/AA55`.
+A relocated initrd start alone is not a mismatch. The first incomplete stage is
+red, so no matching BlockIo handle is distinguishable from a matched handle
+without SFS.
 
 A third row of ten blocks sits immediately below the top handoff row and tracks
 the actual configuration read path:
