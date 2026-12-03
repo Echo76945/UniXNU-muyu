@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "tested_candidate_missing_payload_filesystem_runtime_geometry_probe_prepared",
+  "status": "runtime_geometry_candidate_verified_offline_pending_device_test",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -592,7 +592,7 @@
     "magnified_crop_path": "C:\\Users\\33540\\AppData\\Local\\Temp\\codex-clipboard-934b9f6e-status-crop.png",
     "magnified_crop_sha256": "37cda5a818ce43532adae7de83b83faff510ed90df89410e3661be93588a4f3b",
     "interpretation_correction": "The first reading inserted an extra 1. A magnified crop confirms LastBlock=0x117E6, not 0x1117E6.",
-    "investigation": "Runtime LastBlock capacity is about 34.99 MiB and does not match the offline 94 MiB initrd; the displayed candidate did not report runtime FDT start/end or BPB. The next probe reports the initrd range even when no BlockIo handle exists, plus parent BlockIo LastBlock and DiskIo-read BPB total sectors/signature. It has not been built or tested. Nearby local stock candidates have different OTA provenance and cannot identify the device runtime range."
+    "investigation": "Runtime LastBlock capacity is about 34.99 MiB and does not match the offline 94 MiB initrd. This photo does not show runtime FDT range or BPB values. Run 47049441640 produced a follow-up probe to capture them; it is verified offline, not tested on-device. Nearby local stock candidates have different OTA provenance and cannot identify the device runtime range."
   },
   "latest_diagnostic_device_test": {
     "authorized": true,
@@ -627,6 +627,13 @@
     "new_single_use_authorization_required": true
   },
   "latest_runtime_geometry_probe_source": {
+    "hosted_firmware_run": 47049441640,
+    "hosted_firmware_result": "success",
+    "artifact_id": 15693190713,
+    "artifact_zip_sha256": "e6437e64916cfb9240fba94752c6c8c2077445dd05206cd13a184e9e9f364c00",
+    "artifact_manifest_entries_verified": 29,
+    "candidate_path": "D:/muyu/artifacts/m5-runtime-geometry-20261203/muyu-m5-geometry.img",
+    "candidate_sha256": "b6bec2c6678e32c9fec1724fb35c7ea05ae984aaff98d32926552feb537072f6",
     "base_unixnu_sha": "5fb27f3eece0512210eecfea18c551600db8e5b3",
     "patch": "patches/uefi/muyu-unixnu-handoff-probe.patch",
     "patch_sha256": "410b09deabe428bb706cdd1ccfa6508625163b5ce6116612db53ecdb51bb9a64",
