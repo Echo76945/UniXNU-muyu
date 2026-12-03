@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "milestone": "M5",
-  "status": "runtime_geometry_candidate_verified_offline_pending_device_test",
+  "status": "runtime_geometry_probe_device_tested_initrd_mismatch_confirmed",
   "m5_pass": false,
   "source": {
     "repair_head_sha": "113e2ee468d6169b598f3a07cc06e6767d00c09a",
@@ -643,7 +643,7 @@
     "python_compile": "pass",
     "git_diff_check": "pass",
     "firmware_c_compile": "not run locally; use GitHub Actions macos-26-intel",
-    "device_tested": false,
+    "device_tested": true,
     "menu_notice": "ramdisk/partition counts, connection/DiskIo/read/SFS statuses, LastBlock, runtime FDT initrd start+length, FAT bytes/sector, total sectors and signature",
     "expected_candidate_geometry": {
       "block_size": 512,
@@ -652,6 +652,79 @@
       "fat_total_sectors": "0x2F000",
       "fat_signature": "0xAA55"
     },
-    "caution": "A relocated initrd start is acceptable. The prior device photo came from an earlier firmware patch and does not contain these fields."
+    "caution": "A relocated initrd start is acceptable. This field evidence came from the built probe patch; the tested photo is recorded below."
+  },
+  "latest_runtime_geometry_device_test": {
+    "authorized": true,
+    "authorization_scope": "one RAM-only fastboot boot of the exact candidate",
+    "serial": "8c0eb373",
+    "product": "muyu",
+    "unlocked": true,
+    "is_userspace_fastboot": false,
+    "operation": "fastboot boot",
+    "candidate_path": "D:/muyu/artifacts/m5-runtime-geometry-20261203/muyu-m5-geometry.img",
+    "image_sha256": "b6bec2c6678e32c9fec1724fb35c7ea05ae984aaff98d32926552feb537072f6",
+    "command_started": "2026-12-03T18:21:26.2117507+08:00",
+    "fastboot_exit_code": 0,
+    "fastboot_output": [
+      "Sending 'boot.img' (99236 KB) OKAY",
+      "Booting OKAY",
+      "Finished. Total time: 2.722s"
+    ],
+    "receipt": "D:/muyu/artifacts/m5-runtime-geometry-20261203/device-boot-20261203-geometry-once.txt",
+    "receipt_sha256": "627d436c8ec52ead9777644669595c1d8f05cde783c845551b1da930b1d6d0d8",
+    "partition_written": false,
+    "photo": "C:/Users/33540/AppData/Local/Temp/codex-clipboard-958b6b26-7f0f-4366-81ad-7eb0e15690a5.jpg",
+    "photo_sha256": "49409e3f9a0db902eaebfd8c512231b651e4e7571fa26cccf8129be998762933",
+    "photo_crop": "D:/muyu/artifacts/m5-runtime-geometry-20261203/photo-status-crop.png",
+    "photo_crop_sha256": "b09674d396de8da43969ff158fee8ba34a086eb0982e8ee6bbbe60adb14c3a0",
+    "menu_source": "built-in configuration",
+    "boot_entry_visible": false,
+    "footer_verified": "h1p0n3 cE d0r0 s3 L=117E6 iB5D02000+22FCD9C f14128/3339/726F",
+    "runtime_last_block": "0x117E6",
+    "runtime_block_size": 512,
+    "runtime_capacity_bytes": 36687360,
+    "runtime_initrd_start": "0xB5D02000",
+    "runtime_initrd_bytes": 36687260,
+    "runtime_initrd_end": "0xB7FFED9C",
+    "runtime_initrd_end_inclusive": "0xB7FFED9B",
+    "fat_bytes_per_sector_read": 14128,
+    "fat_total_sectors_read": "0x3339",
+    "sector_signature_read": "0x726F",
+    "diskio_status": "EFI_SUCCESS",
+    "diskio_read_status": "EFI_SUCCESS",
+    "same_handle_sfs_status": "EFI_UNSUPPORTED",
+    "interpretation": "The runtime initrd length and BlockIo capacity both describe about 35 MiB, confirming the firmware was handed a truncated range. The first sector is not the intended FAT payload: its BPB values exactly match the beginning of locally retained CN and Global stock vendor_boot ramdisks, including bytes/sector 14128, total sectors 0x3339, signature 0x726F. This strongly indicates the boot chain passed a vendor_boot ramdisk prefix or another vendor ramdisk, not the embedded 94 MiB boot.img ramdisk. The exact on-device firmware provenance is not identified because retained stock OTA candidates do not match the historical device pin. The original RAM-only Android image is a separate transport issue to investigate.",
+    "single_use_authorization_consumed": true,
+    "new_single_use_authorization_required_for_any_device_command": true
+  },
+  "offline_source_trace": {
+    "candidate_boot_v4_ramdisk_bytes": 98566144,
+    "candidate_fdt_initrd_start": "0x01000000",
+    "candidate_fdt_initrd_end": "0x06E00000",
+    "runtime_fdt_initrd_start": "0xB5D02000",
+    "runtime_fdt_initrd_end": "0xB7FFED9C",
+    "runtime_fdt_initrd_bytes": 36687260,
+    "ramdisk_dxe_behavior": "reads linux,initrd-start/end from the entry FDT /chosen and publishes that exact range as BlockIo",
+    "local_stock_dtb_comparison": {
+      "source": "Mu-Silicium Resources/DTBs/muyu.dts",
+      "initrd_start": "0xB5DC5000",
+      "initrd_end": "0xB7FFF1A0",
+      "initrd_bytes": 35889568,
+      "bootargs_fingerprint": "WOYMIXM",
+      "matches_runtime_exactly": false,
+      "device_firmware_provenance_proven": false
+    },
+    "boot_transport_source": "scripts/patch-vendor-boot.py documents uke, not muyu; its ABL behavior is comparative evidence only",
+    "historical_read_only_partition_sizes": {
+      "boot_slot_bytes": 100663296,
+      "vendor_boot_slot_bytes": 100663296,
+      "init_boot_slot_bytes": 8388608,
+      "source": "D:/muyu/artifacts/m5-run-46556185903/fastboot-entry-reset-getvar-20261201.err.txt",
+      "partition_writes_performed_by_query": false
+    },
+    "root_cause_assessment": "The candidate FAT is in the boot.img ramdisk field, but the observed FDT range and sector zero do not describe that FAT. A vendor ramdisk prefix is likely; neither the full composition of the runtime initrd nor the specific muyu ABL selection branch has been proven.",
+    "next": "offline audit a RAM-only transport that keeps the payload resident alongside UEFI and deliberately exposes its address through validated FDT handoff, or another non-destructive mechanism; verify offline and in GitHub Actions before requesting fresh one-time authorization",
+    "device_commands_allowed": false
   }
 }
