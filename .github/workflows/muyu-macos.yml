@@ -45,6 +45,10 @@ on:
         description: Expected SHA-256 of the decrypted Muyu packed Data seed (required for payload)
         required: false
         default: ""
+      post_mmu_probe:
+        description: Build a diagnostic payload that resets 17 seconds after the XNU MMU checkpoint
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -112,6 +116,7 @@ jobs:
           DATA_SEED_SOURCE_SHA: ${{ inputs.data_seed_source_sha }}
           DATA_SEED_PACKED_SHA256: ${{ inputs.data_seed_packed_sha256 }}
           HAS_PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE != '' }}
+          POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
@@ -133,6 +138,9 @@ jobs:
           fi
           if [[ "$STEPS" != *payload* ]] && { [ -n "$DATA_SEED_RUN_ID" ] || [ -n "$DATA_SEED_SOURCE_SHA" ] || [ -n "$DATA_SEED_PACKED_SHA256" ]; }; then
             fail "Data seed inputs only apply to the payload step"
+          fi
+          if [ "$POST_MMU_PROBE" = true ] && { [ "$STEPS" != 'kernel payload' ] || [ "$DEFCONFIG" != muyu-userland_defconfig ]; }; then
+            fail "The post-MMU diagnostic requires muyu-userland_defconfig and kernel payload"
           fi
           python3 - <<'PY'
           import os, sys
@@ -336,10 +344,39 @@ jobs:
         if: contains(inputs.steps, 'payload')
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
+          WORK: ${{ steps.check.outputs.work }}
         run: |
+          probe_args=()
+          if [ "$POST_MMU_PROBE" = true ]; then
+            python3 - <<'PY'
+          import re, tomllib
+          from pathlib import Path
+          path = Path('device/board.toml')
+          original = path.read_text(encoding='utf-8')
+          expected = tomllib.loads(original)
+          payload = expected['payload']
+          if payload.get('timeout') != 0 or any(key.startswith('entry_probe_reset_') for key in payload):
+              raise SystemExit('Unexpected baseline payload probe settings')
+          payload.update(timeout=-1, title='M5 V0 RAM XNU post-MMU probe', entry_probe_reset_delay=17)
+          updated, count = re.subn(r'(?ms)(^\[payload\]\s*\n.*?^timeout = )0$',
+                                   r'\g<1>-1\nentry_probe_reset_delay = 17', original, count=1)
+          updated, title_count = re.subn(r'(?m)^title = "muyu first boot: source 4K XNU to console"$',
+                                         'title = "M5 V0 RAM XNU post-MMU probe"', updated, count=1)
+          if count != 1 or title_count != 1 or tomllib.loads(updated) != expected:
+              raise SystemExit('Could not apply the post-MMU payload settings')
+          path.write_text(updated, encoding='utf-8')
+          PY
+            probe_args=(--kernel-arg muyu-source-storage=0 --kernel-arg native-ufs-root=0
+                        --kernel-arg native-ufs-smmu-takeover=0 --kernel-arg sheng-data-persist=0
+                        --kernel-arg sheng-log=0)
+          fi
           ./unixnu build payload \
             --trust-cache "$RUNNER_TEMP/trustcache" \
-            --data-ramdisk "$RUNNER_TEMP/data.dbr"
+            --data-ramdisk "$RUNNER_TEMP/data.dbr" "${probe_args[@]}"
+          if [ "$POST_MMU_PROBE" = true ]; then
+            grep -F 'stage 3 reset 17 s after the MMU is on' "$WORK/logs/payload-patch.log"
+          fi
 
       - name: Export the Apple-derived outputs
         id: export
