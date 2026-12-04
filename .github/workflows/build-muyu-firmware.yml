@@ -21,6 +21,8 @@ on:
       - firmware/unixnu-diagnostic.toml
       - scripts/verify-bds-direct-unixnu-start.py
       - scripts/verify-mu-sec-entry-arg.py
+      - scripts/verify-m5-boot-fdt.py
+      - scripts/test-verify-m5-boot-fdt.py
 
 concurrency:
   group: build-muyu-uefi-fd
@@ -144,9 +146,6 @@ jobs:
           git -C unixnu add -N \
             package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
           git -C unixnu diff --check
-          python3 device/scripts/verify-unixnu-handoff-probe.py \
-            unixnu \
-            --json "$RUNNER_TEMP/unixnu-handoff-probe-verification.json"
 
       - name: Apply and verify the DarwinBoot stage probe
         run: |
@@ -365,9 +364,18 @@ jobs:
           grep -q 'INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf' \
             Mu-Silicium/Platforms/Xiaomi/muyuPkg/muyu.fdf
           cmp -s "$config" Mu-Silicium/Platforms/Xiaomi/muyuPkg/UniXNUConfig/unixnu.toml
+          tail_patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-unixnu-kernel-tail-probe.patch"
+          test -f "$tail_patch"
+          git -C unixnu apply --check "$tail_patch"
+          git -C unixnu apply "$tail_patch"
+          git -C unixnu diff --check
+          python3 device/scripts/verify-unixnu-handoff-probe.py \
+            unixnu \
+            --json "$RUNNER_TEMP/unixnu-handoff-probe-verification.json"
           python3 device/scripts/verify-unixnu-handoff-probe.py \
             unixnu \
             --json "$RUNNER_TEMP/unixnu-fv-config-verification.json"
+          python3 unixnu/scripts/unixnu/test_boot_template.py
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -685,6 +693,12 @@ jobs:
             exit "$rc"
           fi
           test -f "$RUNNER_TEMP/m4-boot/boot.json"
+          python3 device/scripts/verify-m5-boot-fdt.py \
+            --boot "$out" \
+            --initrd-start 0x1000000 \
+            --initrd-end 0x6e00000 \
+            --tail-probe-id M5TAIL-PROBE-20261204 \
+            --json "$RUNNER_TEMP/m4-boot/boot-fdt-tail-verification.json"
           verify_log="$RUNNER_TEMP/m4-boot/bootimg-verify.log"
           set +e
           python3 - "$out" "$RUNNER_TEMP/m4-boot/boot.json" "$fd" <<'PY'
@@ -759,11 +773,20 @@ jobs:
           tree = unpacker.unused_data
           if len(tree) < 8 or tree[:4] != b"\xd0\x0d\xfe\xed":
               raise SystemExit("boot image kernel field has no appended FDT")
-          if struct.unpack_from(">I", tree, 4)[0] != len(tree):
+          fdt_size, = struct.unpack_from(">I", tree, 4)
+          if fdt_size < 40 or fdt_size > len(tree):
               raise SystemExit(
-                  f"appended FDT length is {struct.unpack_from('>I', tree, 4)[0]}, "
-                  f"actual {len(tree)}"
+                  f"appended FDT length is {fdt_size}, suffix is {len(tree)} bytes"
               )
+          tail = tree[fdt_size:]
+          expected_tail = (
+              b"M5TAIL01" + struct.pack("<II", 32, 1) + b"M5HEAD01" + b"M5END001"
+          )
+          if tail != expected_tail:
+              raise SystemExit("kernel field tail record, padding or length differs")
+          tree = tree[:fdt_size]
+          if b"M5TAIL-PROBE-20261204\0" not in tree:
+              raise SystemExit("appended FDT is missing the selected tail-probe identity")
 
           def sha256(data):
               return hashlib.sha256(data).hexdigest()
@@ -780,6 +803,10 @@ jobs:
               raise SystemExit("boot.json kernel hash does not match the image")
           if report.get("dtb_sha256") != sha256(tree):
               raise SystemExit("boot.json DTB hash does not match the appended FDT")
+          if report.get("kernel_tail_probe_bytes") != len(tail):
+              raise SystemExit("boot.json kernel-tail byte count differs")
+          if report.get("kernel_tail_probe_sha256") != sha256(tail):
+              raise SystemExit("boot.json kernel-tail hash differs")
           if report.get("fd_sha256") != sha256(firmware):
               raise SystemExit("boot.json FD hash does not match the firmware volume")
           if report.get("selected_fd_sha256") != sha256(firmware):
@@ -856,12 +883,14 @@ jobs:
           source_boot_report="$RUNNER_TEMP/m4-boot/boot.json"
           source_dtb="$GITHUB_WORKSPACE/Mu-Silicium/Resources/DTBs/muyu.dtb"
           source_firmware_config="$GITHUB_WORKSPACE/Mu-Silicium/Resources/Configs/muyu.toml"
+          source_tail_report="$RUNNER_TEMP/m4-boot/boot-fdt-tail-verification.json"
           require_file "$source_fd"
           require_file "$source_report"
           require_file "$source_boot"
           require_file "$source_boot_report"
           require_file "$source_dtb"
           require_file "$source_firmware_config"
+          require_file "$source_tail_report"
           require_file "$RUNNER_TEMP/submodules.txt"
           require_file "$RUNNER_TEMP/onecrypto-archive.sha256"
           require_file "$RUNNER_TEMP/onecrypto-source.sha256"
@@ -881,6 +910,7 @@ jobs:
             "$source_boot_report|$artifact_boot_report" \
             "$source_dtb|$artifact_dtb" \
             "$source_firmware_config|$artifact_firmware_config" \
+            "$source_tail_report|$artifact/boot/boot-fdt-tail-verification.json" \
             "$RUNNER_TEMP/source-status.json|$artifact/source-status.json" \
             "$RUNNER_TEMP/submodules.txt|$artifact/submodules.txt" \
             "$RUNNER_TEMP/unixnu-fv-config-verification.json|$artifact/unixnu-fv-config-verification.json" \
@@ -998,6 +1028,10 @@ jobs:
             echo "integration_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-unixnu-integration.patch | awk '{print $1}')"
             echo "handoff_probe_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-unixnu-handoff-probe.patch | awk '{print $1}')"
             echo "fv_config_source_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-unixnu-fv-config-fallback.patch | awk '{print $1}')"
+            echo "kernel_tail_source_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-unixnu-kernel-tail-probe.patch | awk '{print $1}')"
+            echo "kernel_tail_probe_id=M5TAIL-PROBE-20261204"
+            echo "kernel_tail_probe_status=offline_verified"
+            echo "kernel_tail_probe_report_sha256=$(shasum -a 256 "$artifact/boot/boot-fdt-tail-verification.json" | awk '{print $1}')"
             echo "fv_config_fdf_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-fv-config-fdf.patch | awk '{print $1}')"
             echo "fv_diagnostic_config_sha256=$(shasum -a 256 device/firmware/unixnu-diagnostic.toml | awk '{print $1}')"
             echo "stage_probe_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-darwinboot-stage-probe.patch | awk '{print $1}')"

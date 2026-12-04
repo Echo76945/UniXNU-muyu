@@ -74,14 +74,14 @@ def parse_appended_dtb(kernel):
         raise ValueError("gzip stream in the kernel field is truncated")
     if decompressor.unconsumed_tail:
         raise ValueError("gzip parser left unconsumed input")
-    dtb = decompressor.unused_data
-    if not dtb:
+    suffix = decompressor.unused_data
+    if not suffix:
         raise ValueError("kernel field has no DTB after the gzip stream")
     return {
-        "compressed_bytes": len(kernel) - len(dtb),
+        "compressed_bytes": len(kernel) - len(suffix),
         "expanded_bytes": len(expanded),
         "expanded_sha256": sha256(expanded),
-    }, dtb
+    }, suffix
 
 
 def read_c_string(data, offset, limit, label, allow_empty):
@@ -232,9 +232,35 @@ def property_cell(node, name, path):
     return int.from_bytes(value, "big")
 
 
-def verify(path, expected_start, expected_end):
+def parse_kernel_suffix(suffix, expected_tail_probe=None):
+    if len(suffix) < 40 or suffix[:4] != b"\xd0\x0d\xfe\xed":
+        raise ValueError("kernel suffix does not start with an FDT")
+    fdt_bytes = struct.unpack_from(">I", suffix, 4)[0]
+    if fdt_bytes < 40 or fdt_bytes > len(suffix):
+        raise ValueError("FDT total size exceeds the appended kernel suffix")
+    dtb = suffix[:fdt_bytes]
+    kernel_tail = suffix[fdt_bytes:]
+    if expected_tail_probe is None:
+        if kernel_tail:
+            raise ValueError("unexpected bytes after the appended FDT")
+        return dtb, kernel_tail
+
+    record = b"M5TAIL01" + struct.pack("<II", 32, 1) + b"M5HEAD01" + b"M5END001"
+    if len(kernel_tail) != len(record):
+        raise ValueError("kernel-tail probe has an unexpected total length")
+    if kernel_tail != record:
+        raise ValueError("kernel-tail probe sentinels or geometry differ")
+    nodes, _ = parse_fdt(dtb)
+    chosen = nodes.get("/chosen")
+    if chosen is None or chosen.get("muyu,kernel-tail-probe") != expected_tail_probe.encode("ascii") + b"\0":
+        raise ValueError("/chosen kernel-tail probe property differs")
+    return dtb, kernel_tail
+
+
+def verify(path, expected_start, expected_end, expected_tail_probe=None):
     boot, kernel = parse_boot_kernel(path.read_bytes())
-    gzip_report, dtb = parse_appended_dtb(kernel)
+    gzip_report, suffix = parse_appended_dtb(kernel)
+    dtb, kernel_tail = parse_kernel_suffix(suffix, expected_tail_probe)
     nodes, dtb_report = parse_fdt(dtb)
     chosen = nodes.get("/chosen")
     if chosen is None:
@@ -249,6 +275,10 @@ def verify(path, expected_start, expected_end):
         raise ValueError(
             f"/chosen linux,initrd-end is {end:#x}, expected {expected_end:#x}"
         )
+    if expected_tail_probe is not None:
+        chosen_probe = chosen.get("muyu,kernel-tail-probe")
+        if chosen_probe != expected_tail_probe.encode("ascii") + b"\0":
+            raise ValueError("/chosen kernel-tail probe property differs")
     model = None
     if "model" in nodes["/"]:
         model = nodes["/"]["model"].split(b"\0", 1)[0].decode("utf-8", "replace")
@@ -269,6 +299,11 @@ def verify(path, expected_start, expected_end):
             "initrd_end": f"{end:#x}",
             "initrd_bytes": end - start,
         },
+        "kernel_tail": {
+            "bytes": len(kernel_tail),
+            "sha256": sha256(kernel_tail),
+            "probe_id": expected_tail_probe,
+        },
         "expected": {
             "initrd_start": f"{expected_start:#x}",
             "initrd_end": f"{expected_end:#x}",
@@ -286,9 +321,10 @@ def main():
         "--initrd-end", type=lambda value: int(value, 0), default=0x6E00000
     )
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--tail-probe-id")
     args = parser.parse_args()
     try:
-        report = verify(args.boot, args.initrd_start, args.initrd_end)
+        report = verify(args.boot, args.initrd_start, args.initrd_end, args.tail_probe_id)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

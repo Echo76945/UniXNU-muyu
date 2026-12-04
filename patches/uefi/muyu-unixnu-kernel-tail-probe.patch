@@ -1,0 +1,415 @@
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Config.c b/package/UniXNUPkg/Library/UniXNULib/Config.c
+index feec63d..55bc60e 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Config.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Config.c
+@@ -1713,7 +1713,16 @@ UniXNUConfigLoad (
+ 
+   if (Loaded) {
+     if (Config->FirmwareConfigRead) {
+-      AsciiStrCpyS (Config->Notice, sizeof (Config->Notice), "FV config read and parsed; payload config not read");
++      CHAR8  TailNotice[32];
++      CHAR8  Notice[sizeof (Config->Notice)];
++      UniXNUKernelTailProbeNotice (TailNotice, sizeof (TailNotice));
++      AsciiSPrint (
++        Notice,
++        sizeof (Notice),
++        "%a; payload config not read",
++        TailNotice
++        );
++      AsciiStrCpyS (Config->Notice, sizeof (Config->Notice), Notice);
+       UnicodeSPrint (Label, sizeof (Label), L"firmware-volume config");
+     } else {
+       UniXNUConfigProbe (2, TRUE);
+diff --git a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
+index 3ed2d74..43521ca 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
++++ b/package/UniXNUPkg/Library/UniXNULib/HandoffProbe.c
+@@ -29,6 +29,8 @@
+ #define CONFIG_PROBE_COUNT             10
+ #define CONFIG_PROBE_SETTLE_US         250000
+ 
++#define KERNEL_TAIL_PROBE_MAX_FDT     (2U * 1024U * 1024U)
++
+ STATIC CONST EFI_GUID  mEntryArgHobGuid = {
+   0xDAEE82E6, 0x8090, 0x4E72, { 0xBF, 0xB9, 0x78, 0xC1, 0x3C, 0xD4, 0xE3, 0x59 }
+ };
+@@ -41,6 +43,171 @@ STATIC BOOLEAN  mConfigProbeSeen;
+ STATIC BOOLEAN  mConfigProbeSuccess;
+ STATIC UINTN    mConfigProbeStage;
+ STATIC CHAR8    mPayloadProbeNotice[96];
++STATIC CONST CHAR8  mKernelTailProbeId[] = "M5TAIL-PROBE-20261204";
++STATIC CONST UINT8  mKernelTailProbeRecord[] = {
++  'M', '5', 'T', 'A', 'I', 'L', '0', '1',
++  0x20, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
++  'M', '5', 'H', 'E', 'A', 'D', '0', '1',
++  'M', '5', 'E', 'N', 'D', '0', '0', '1'
++};
++STATIC CONST CHAR8  *mKernelTailProbeStatus = "NOT-RUN";
++
++STATIC
++BOOLEAN
++KernelTailProbeRangeMapped (
++  IN UINT64  Start,
++  IN UINTN   Bytes
++  )
++{
++  EFI_MEMORY_DESCRIPTOR  *Map;
++  EFI_MEMORY_DESCRIPTOR  *Descriptor;
++  EFI_STATUS             Status;
++  UINTN                  MapBytes;
++  UINTN                  MapKey;
++  UINTN                  DescriptorSize;
++  UINT32                 DescriptorVersion;
++  UINTN                  Index;
++  UINT64                 End;
++  UINT64                 RegionStart;
++  UINT64                 RegionBytes;
++
++  if ((Bytes == 0) || (Start > MAX_UINT64 - Bytes)) {
++    return FALSE;
++  }
++
++  MapBytes = 0;
++  Status = gBS->GetMemoryMap (&MapBytes, NULL, &MapKey, &DescriptorSize, &DescriptorVersion);
++  if ((Status != EFI_BUFFER_TOO_SMALL) || (DescriptorSize < sizeof (EFI_MEMORY_DESCRIPTOR)) ||
++      (MapBytes > 1024 * 1024))
++  {
++    return FALSE;
++  }
++
++  if ((DescriptorSize > MAX_UINTN / 8) || (MapBytes > MAX_UINTN - DescriptorSize * 8)) {
++    return FALSE;
++  }
++
++  MapBytes += DescriptorSize * 8;
++  Map = AllocatePool (MapBytes);
++  if (Map == NULL) {
++    return FALSE;
++  }
++
++  Status = gBS->GetMemoryMap (&MapBytes, Map, &MapKey, &DescriptorSize, &DescriptorVersion);
++  if (EFI_ERROR (Status) || (DescriptorSize < sizeof (EFI_MEMORY_DESCRIPTOR))) {
++    FreePool (Map);
++    return FALSE;
++  }
++
++  End = Start + Bytes;
++  for (Index = 0; Index < MapBytes / DescriptorSize; Index++) {
++    Descriptor = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Index * DescriptorSize);
++    if (((Descriptor->Type != EfiConventionalMemory) &&
++         (Descriptor->Type != EfiLoaderCode) &&
++         (Descriptor->Type != EfiLoaderData) &&
++         (Descriptor->Type != EfiBootServicesCode) &&
++         (Descriptor->Type != EfiBootServicesData) &&
++         (Descriptor->Type != EfiRuntimeServicesCode) &&
++         (Descriptor->Type != EfiRuntimeServicesData) &&
++         (Descriptor->Type != EfiACPIReclaimMemory) &&
++         (Descriptor->Type != EfiACPIMemoryNVS)) ||
++        (Descriptor->NumberOfPages > (MAX_UINT64 >> EFI_PAGE_SHIFT)))
++    {
++      continue;
++    }
++
++    RegionStart = Descriptor->PhysicalStart;
++    RegionBytes = Descriptor->NumberOfPages << EFI_PAGE_SHIFT;
++    if ((RegionStart <= Start) && (RegionStart <= MAX_UINT64 - RegionBytes) &&
++        (End <= RegionStart + RegionBytes))
++    {
++      FreePool (Map);
++      return TRUE;
++    }
++  }
++
++  FreePool (Map);
++  return FALSE;
++}
++
++STATIC
++VOID
++CheckKernelTailProbe (
++  IN CONST VOID  *Fdt
++  )
++{
++  CONST VOID  *ProbeId;
++  CONST UINT8 *Record;
++  UINT64      Address;
++  UINT32      FdtBytes;
++  INT32       Chosen;
++  INT32       Length;
++  UINT64      Offset;
++
++  Address = (UINT64)(UINTN)Fdt;
++  if ((Address > MAX_UINT64 - 40) ||
++      !KernelTailProbeRangeMapped (Address, 40))
++  {
++    mKernelTailProbeStatus = "FDT-UNSAFE";
++    return;
++  }
++
++  FdtBytes = FdtTotalSize (Fdt);
++  if ((FdtBytes < 40) || (FdtBytes > KERNEL_TAIL_PROBE_MAX_FDT)) {
++    mKernelTailProbeStatus = "BAD-FDT-SIZE";
++    return;
++  }
++
++  Offset = FdtBytes;
++  if ((Offset < FdtBytes) || (Address > MAX_UINT64 - Offset) ||
++      (Address + Offset > MAX_UINTN - sizeof (mKernelTailProbeRecord)) ||
++      !KernelTailProbeRangeMapped (Address, (UINTN)Offset + sizeof (mKernelTailProbeRecord)))
++  {
++    mKernelTailProbeStatus = "TAIL-UNSAFE";
++    return;
++  }
++
++  Chosen = FdtPathOffset (Fdt, "/chosen");
++  if (Chosen < 0) {
++    mKernelTailProbeStatus = "NO-CHOSEN";
++    return;
++  }
++
++  ProbeId = FdtGetProp (Fdt, Chosen, "muyu,kernel-tail-probe", &Length);
++  if (ProbeId == NULL) {
++    mKernelTailProbeStatus = "NO-ID";
++    return;
++  }
++
++  if ((Length != sizeof (mKernelTailProbeId)) ||
++      (CompareMem (ProbeId, mKernelTailProbeId, sizeof (mKernelTailProbeId)) != 0))
++  {
++    mKernelTailProbeStatus = "ID-MISMATCH";
++    return;
++  }
++
++  Record = (CONST UINT8 *)(UINTN)(Address + Offset);
++  if (CompareMem (Record, mKernelTailProbeRecord, sizeof (mKernelTailProbeRecord)) != 0) {
++    mKernelTailProbeStatus = "BAD-TAIL";
++    return;
++  }
++
++  mKernelTailProbeStatus = "PASS";
++  DEBUG ((DEBUG_ERROR, "UNIXNU: kernel tail probe PASS fdt=0x%lx bytes=%u tail=0x%lx record=%u\n",
++          Address, FdtBytes, Address + Offset, (UINT32)sizeof (mKernelTailProbeRecord)));
++}
++
++VOID
++EFIAPI
++UniXNUKernelTailProbeNotice (
++  OUT CHAR8  *Notice,
++  IN  UINTN  NoticeSize
++  )
++{
++  if ((Notice != NULL) && (NoticeSize != 0)) {
++    AsciiSPrint (Notice, NoticeSize, "tail %a; FV config read", mKernelTailProbeStatus);
++  }
++}
+ 
+ STATIC
+ UINT64
+@@ -758,9 +925,11 @@ UniXNUPayloadProbe (
+     Stage = 1;
+     Dtb   = ReadUnaligned64 ((CONST UINT64 *)GET_GUID_HOB_DATA (Hob));
+     if ((Dtb != 0) && ((Dtb & 3) == 0) &&
++        KernelTailProbeRangeMapped (Dtb, 40) &&
+         (FdtCheckHeader ((VOID *)(UINTN)Dtb) == 0))
+     {
+       Stage = 2;
++      CheckKernelTailProbe ((CONST VOID *)(UINTN)Dtb);
+       if (PayloadProbeInitrdRange ((VOID *)(UINTN)Dtb, &Start, &End)) {
+         Stage = 3;
+         BlockIoStatus = PayloadProbeFindRamDiskFileSystem (
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+index 392fc77..750abb7 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
++++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+@@ -325,6 +325,13 @@ UniXNUPayloadProbe (
+   VOID
+   );
+ 
++VOID
++EFIAPI
++UniXNUKernelTailProbeNotice (
++  OUT CHAR8  *Notice,
++  IN  UINTN  NoticeSize
++  );
++
+ /**
+   Record and paint a configuration-discovery stage.
+ 
+diff --git a/scripts/unixnu/bootimg.py b/scripts/unixnu/bootimg.py
+index 66c9acb..b7aa8f9 100644
+--- a/scripts/unixnu/bootimg.py
++++ b/scripts/unixnu/bootimg.py
+@@ -65,6 +65,25 @@ def patch_dtb(dtb, nodes, scratch):
+     return work.read_bytes()
+ 
+ 
++def kernel_tail_probe(dtb, probe_id):
++    """Build a small sentinel after the unchanged FDT, inside the kernel field."""
++    if not isinstance(probe_id, str) or not probe_id or len(probe_id) > 64:
++        raise Error('bootimg.kernel_tail_probe must be a non-empty ID of at most 64 characters')
++    if len(dtb) < 40 or dtb[:4] != b'\xd0\x0d\xfe\xed':
++        raise Error('cannot append a kernel-tail probe to an invalid FDT')
++    total_size = struct.unpack_from('>I', dtb, 4)[0]
++    if total_size != len(dtb) or total_size > 2 * 1024 * 1024:
++        raise Error('kernel-tail probe FDT has invalid or oversized geometry')
++    marker = probe_id.encode('ascii') + b'\0'
++    if marker not in dtb:
++        raise Error('compiled FDT does not contain the configured kernel-tail probe ID')
++    record = (b'M5TAIL01' + struct.pack('<II', 32, 1) +
++              b'M5HEAD01' + b'M5END001')
++    if total_size + len(record) > 2 * 1024 * 1024:
++        raise Error('kernel-tail probe FDT suffix exceeds the 2 MiB bound')
++    return record
++
++
+ def settings(ctx, uefi):
+     fw = ctx.board.get('firmware', {})
+     config = load_toml(uefi / 'Resources/Configs' / f'{fw["config"]}.toml') if fw.get('config') else {}
+@@ -97,15 +116,21 @@ def build(ctx, uefi, fd, dtb, ramdisk=None, output=None):
+     compatibility = {}
+     with tempfile.TemporaryDirectory(prefix='unixnu-bootimg-') as scratch_name:
+         scratch = Path(scratch_name)
++        tail = b''
+         if template:
+             shim, firmware, tree, template_image, compatibility = boot_template.prepare(ctx, template, firmware)
+             image.update(template_image)
+             log('bootimg: using qualified firmware transport with the current DarwinBoot loader')
++            tree = patch_dtb(tree, ctx.board.get('bootimg', {}).get('dtb_node', []), scratch)
++            probe_id = ctx.board.get('bootimg', {}).get('kernel_tail_probe')
++            tail = kernel_tail_probe(tree, probe_id) if probe_id else b''
+         else:
+             shim = compile_shim(uefi, base, size, requires_header, scratch)
+             tree = patch_dtb(Path(dtb).read_bytes(), ctx.board.get('bootimg', {}).get('dtb_node', []), scratch)
+             if tree[:4] != b'\xd0\x0d\xfe\xed' or struct.unpack_from('>I', tree, 4)[0] != len(tree):
+                 raise Error('invalid compiled device tree')
++            probe_id = ctx.board.get('bootimg', {}).get('kernel_tail_probe')
++            tail = kernel_tail_probe(tree, probe_id) if probe_id else b''
+         combined = shim + firmware
+         # [bootimg.image] kernel_compression selects the kernel encoding. The
+         # default keeps the gzip convention; "none" writes the uncompressed
+@@ -114,7 +139,7 @@ def build(ctx, uefi, fd, dtb, ramdisk=None, output=None):
+         compression = str(image.get('kernel_compression', 'gzip')).lower()
+         if compression not in ('gzip', 'none'):
+             raise Error(f'unsupported kernel_compression: {compression}')
+-        kernel = (gzip.compress(combined, mtime=0) if compression == 'gzip' else combined) + tree
++        kernel = (gzip.compress(combined, mtime=0) if compression == 'gzip' else combined) + tree + tail
+         kernel_path = scratch / (('Image.gz-dtb' if compression == 'gzip' else 'Image-dtb'))
+         kernel_path.write_bytes(kernel)
+         if ramdisk:
+@@ -144,7 +169,9 @@ def build(ctx, uefi, fd, dtb, ramdisk=None, output=None):
+         limit = ctx.board.get('bootimg', {}).get('max_image_bytes')
+         if limit is not None and (not isinstance(limit, int) or limit <= 0 or candidate.stat().st_size > limit):
+             raise Error(f'boot image is {candidate.stat().st_size} bytes, exceeding the qualified limit {limit}')
+-        report = verify(candidate, combined, tree, ramdisk_path, image, compression)
++        report = verify(candidate, combined, tree, ramdisk_path, image, compression, tail)
++        report.update(kernel_tail_probe_bytes=len(tail),
++                      kernel_tail_probe_sha256=hashlib.sha256(tail).hexdigest() if tail else None)
+         report.update(ramdisk_encoding=encoding, ramdisk_decoded_bytes=decoded_size)
+         # Publish only the fully verified image; a failed repack leaves the previous image intact.
+         with tempfile.NamedTemporaryFile(prefix='.boot-', dir=out.parent, delete=False) as handle:
+@@ -162,7 +189,7 @@ def build(ctx, uefi, fd, dtb, ramdisk=None, output=None):
+     return out
+ 
+ 
+-def verify(path, combined, tree, ramdisk_path, image, compression='gzip'):
++def verify(path, combined, tree, ramdisk_path, image, compression='gzip', tail=b''):
+     """Unpack the image and compare every part with its input."""
+     data = Path(path).read_bytes()
+     if data[:8] != b'ANDROID!':
+@@ -195,10 +222,10 @@ def verify(path, combined, tree, ramdisk_path, image, compression='gzip'):
+     kernel = data[start:start + kernel_size]
+     if compression == 'gzip':
+         unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
+-        if unpacker.decompress(kernel) != combined or not unpacker.eof or unpacker.unused_data != tree:
+-            raise Error('gzip, firmware and appended device tree do not round-trip')
+-    elif kernel != combined + tree:
+-        raise Error('firmware and appended device tree do not round-trip')
++        if unpacker.decompress(kernel) != combined or not unpacker.eof or unpacker.unused_data != tree + tail:
++            raise Error('gzip, firmware, appended device tree and kernel tail do not round-trip')
++    elif kernel != combined + tree + tail:
++        raise Error('firmware, appended device tree and kernel tail do not round-trip')
+     if data[ramdisk_start:ramdisk_start + ramdisk_size] != Path(ramdisk_path).read_bytes():
+         raise Error('ramdisk bytes differ')
+     return {'kernel_sha256': hashlib.sha256(kernel).hexdigest(), 'ramdisk_bytes': ramdisk_size,
+diff --git a/scripts/unixnu/test_boot_template.py b/scripts/unixnu/test_boot_template.py
+index 413331e..d56a0e5 100644
+--- a/scripts/unixnu/test_boot_template.py
++++ b/scripts/unixnu/test_boot_template.py
+@@ -58,10 +58,10 @@ def firmware(pe=b'MZold'):
+     return fv([file(OTHER, section(2, guided), kind=0x0b)], size=65536)
+ 
+ 
+-def boot_image(fd, ramdisk=b'payload'):
++def boot_image(fd, ramdisk=b'payload', tree=b'\xd0\x0d\xfe\xed\0\0\0\x08'):
+     shim = bytearray(192)
+     shim[56:60] = b'ARMd'
+-    kernel = gzip.compress(bytes(shim) + fd, mtime=0) + b'\xd0\x0d\xfe\xed\0\0\0\x08'
++    kernel = gzip.compress(bytes(shim) + fd, mtime=0) + tree
+     header = bytearray(4096)
+     header[:8] = b'ANDROID!'
+     struct.pack_into('<10I', header, 8, len(kernel), 0x8000, len(ramdisk), 0x1000000, 0, 0,
+@@ -70,6 +70,26 @@ def boot_image(fd, ramdisk=b'payload'):
+ 
+ 
+ class BootTemplate(unittest.TestCase):
++    def test_kernel_tail_probe_stays_after_the_exact_fdt(self):
++        probe_id = 'M5TAIL-PROBE-20261204'
++        dtb = b'\xd0\x0d\xfe\xed' + struct.pack('>I', 40 + len(probe_id) + 1)
++        dtb += bytes(32) + probe_id.encode('ascii') + b'\0'
++
++        tail = bootimg.kernel_tail_probe(dtb, probe_id)
++
++        record = b'M5TAIL01' + struct.pack('<II', 32, 1) + b'M5HEAD01' + b'M5END001'
++        self.assertEqual(tail, record)
++        self.assertEqual(len(tail), 32)
++
++    def test_kernel_tail_probe_rejects_wrong_fdt_id_and_size(self):
++        probe_id = 'M5TAIL-PROBE-20261204'
++        dtb = b'\xd0\x0d\xfe\xed' + struct.pack('>I', 40 + len(probe_id) + 1)
++        dtb += bytes(32) + probe_id.encode('ascii') + b'\0'
++        with self.assertRaisesRegex(Error, 'does not contain'):
++            bootimg.kernel_tail_probe(dtb, 'OTHER-ID')
++        with self.assertRaisesRegex(Error, 'invalid FDT'):
++            bootimg.kernel_tail_probe(dtb[:39], probe_id)
++
+     def test_template_boot_image_needs_no_external_device_tree(self):
+         with tempfile.TemporaryDirectory() as directory:
+             root = Path(directory)
+@@ -78,9 +98,17 @@ class BootTemplate(unittest.TestCase):
+             source = root / 'source.fd'
+             source.write_bytes(firmware(b'MZcurrent'))
+             archive = root / 'template.xz'
+-            archive.write_bytes(lzma.compress(boot_image(firmware())))
++            probe_id = 'M5TAIL-PROBE-20261204'
++            marker = b'muyu,kernel-tail-probe\0' + probe_id.encode('ascii') + b'\0'
++            tree = b'\xd0\x0d\xfe\xed' + struct.pack('>I', 40 + len(marker)) + bytes(32) + marker
++            archive.write_bytes(lzma.compress(boot_image(firmware(), tree=tree)))
+             spec = {'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(), 'loader_guid': LOADER}
+-            ctx = SimpleNamespace(board={'bootimg': {'template': spec}}, work=root)
++            nodes = [{
++                'path': '/chosen',
++                'props': [{'name': 'muyu,kernel-tail-probe', 'type': 's', 'value': probe_id}],
++            }]
++            ctx = SimpleNamespace(board={'bootimg': {'template': spec, 'dtb_node': nodes,
++                                                     'kernel_tail_probe': probe_id}}, work=root)
+ 
+             def pack(command, **kwargs):
+                 kernel = Path(command[command.index('--kernel') + 1]).read_bytes()
+@@ -93,6 +121,7 @@ class BootTemplate(unittest.TestCase):
+                     bytes(header) + kernel + b'\0' * (template.align(len(kernel), 4096) - len(kernel)) + ramdisk)
+ 
+             with patch.dict('os.environ', UNIXNU_BOOT_TEMPLATE=str(archive)), \
++                 patch.object(bootimg, 'patch_dtb', side_effect=lambda source, _nodes, _scratch: source), \
+                  patch.object(bootimg, 'settings', return_value=({}, 0, source.stat().st_size, True, {})), \
+                  patch.object(bootimg, 'run', side_effect=pack):
+                 for dtb in (None, root / 'missing.dtb'):
+@@ -100,7 +129,8 @@ class BootTemplate(unittest.TestCase):
+                         output = bootimg.build(ctx, root, source, dtb)
+                         _, selected, tree, _ = template.parse_boot_image(output.read_bytes())
+                         self.assertEqual(template.loader_pe(selected, LOADER), b'MZcurrent')
+-                        self.assertEqual(tree, template.parse_boot_image(boot_image(firmware()))[2])
++                        self.assertTrue(tree.endswith(bootimg.kernel_tail_probe(tree[:-32], probe_id)))
++                        self.assertIn(probe_id.encode('ascii') + b'\0', tree)
+ 
+     def test_native_boot_image_still_requires_a_device_tree(self):
+         with tempfile.TemporaryDirectory() as directory:

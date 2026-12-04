@@ -24,14 +24,17 @@ def align(value):
     return (value + 3) & ~3
 
 
-def make_fdt(start=0x1000000, end=0x6E00000):
+def make_fdt(start=0x1000000, end=0x6E00000, tail_probe=None):
     strings = (
         b"model\0"
         b"linux,initrd-start\0"
         b"linux,initrd-end\0"
     )
+    if tail_probe is not None:
+        strings += b"muyu,kernel-tail-probe\0"
     start_name = strings.index(b"linux,initrd-start")
     end_name = strings.index(b"linux,initrd-end")
+    tail_name = strings.index(b"muyu,kernel-tail-probe") if tail_probe is not None else 0
 
     def begin_node(name):
         raw = struct.pack(">I", verifier.FDT_BEGIN_NODE) + name + b"\0"
@@ -51,6 +54,7 @@ def make_fdt(start=0x1000000, end=0x6E00000):
         + begin_node(b"chosen")
         + prop(start_name, struct.pack(">I", start))
         + prop(end_name, struct.pack(">I", end))
+        + (prop(tail_name, tail_probe.encode("ascii") + b"\0") if tail_probe is not None else b"")
         + end_node()
         + end_node()
         + struct.pack(">I", verifier.FDT_END)
@@ -108,6 +112,31 @@ class BootFdtTests(unittest.TestCase):
         self.assertEqual(extracted, dtb)
         self.assertEqual(report["compressed_bytes"], len(stream))
         self.assertEqual(report["expanded_bytes"], len(b"expanded firmware"))
+
+    def test_fdt_suffix_preserves_exact_fdt_and_finds_tail_probe(self):
+        probe_id = "M5TAIL-PROBE-20261204"
+        dtb = make_fdt(tail_probe=probe_id)
+        record = b"M5TAIL01" + struct.pack("<II", 32, 1) + b"M5HEAD01" + b"M5END001"
+        suffix = dtb + record
+
+        parsed_dtb, parsed_tail = verifier.parse_kernel_suffix(suffix, probe_id)
+
+        self.assertEqual(parsed_dtb, dtb)
+        self.assertEqual(parsed_tail, suffix[len(dtb):])
+
+    def test_kernel_tail_probe_rejects_bad_id_padding_and_sentinels(self):
+        probe_id = "M5TAIL-PROBE-20261204"
+        dtb = make_fdt(tail_probe=probe_id)
+        record = b"M5TAIL01" + struct.pack("<II", 32, 1) + b"M5HEAD01" + b"M5END001"
+        suffix = dtb + record
+
+        bad_record = bytearray(suffix)
+        bad_record[-1] ^= 1
+        for bad in (bytes(bad_record), suffix[:-1]):
+            with self.subTest(bad=bad[-8:]), self.assertRaises(ValueError):
+                verifier.parse_kernel_suffix(bad, probe_id)
+        with self.assertRaisesRegex(ValueError, "property differs"):
+            verifier.parse_kernel_suffix(suffix, "OTHER-ID")
 
     def test_truncated_dtb_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "declares"):

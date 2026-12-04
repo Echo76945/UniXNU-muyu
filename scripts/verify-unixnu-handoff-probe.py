@@ -271,6 +271,40 @@ def main():
         ("UniXNUPayloadProbe (", "payload-probe implementation"),
     ):
         require(fragment in probe_source, f"payload probe is missing {description}")
+    for fragment, description in (
+        ('"muyu,kernel-tail-probe"', "candidate-specific FDT property"),
+        ("M5TAIL-PROBE-20261204", "candidate-specific probe identity"),
+        ("KERNEL_TAIL_PROBE_MAX_FDT     (2U * 1024U * 1024U)", "bounded FDT size"),
+        ("Offset = FdtBytes;", "tail immediately follows exact FDT"),
+        ("KernelTailProbeRangeMapped (", "memory-map validation before tail read"),
+        ("Descriptor->Type != EfiConventionalMemory", "conventional-memory whitelist"),
+        ("Descriptor->Type != EfiLoaderData", "loader-data whitelist"),
+        ("Descriptor->Type != EfiBootServicesData", "boot-services-data whitelist"),
+        ("Descriptor->Type != EfiRuntimeServicesData", "runtime-services-data whitelist"),
+        ("mKernelTailProbeRecord[]", "fixed-size probe record"),
+        ("'M', '5', 'H', 'E', 'A', 'D', '0', '1'", "leading sentinel"),
+        ("'M', '5', 'E', 'N', 'D', '0', '0', '1'", "trailing sentinel"),
+        ('mKernelTailProbeStatus = "FDT-UNSAFE"', "unmapped FDT refusal"),
+        ('mKernelTailProbeStatus = "TAIL-UNSAFE"', "unmapped full-tail refusal"),
+        ('mKernelTailProbeStatus = "BAD-TAIL"', "tail mismatch status"),
+        ("UniXNUKernelTailProbeNotice", "menu-visible tail result"),
+        ('"tail %a; FV config read"', "compact tail result text"),
+    ):
+        require(fragment in probe_source, f"kernel-tail probe is missing {description}")
+    tail_check_start = probe_source.find("CheckKernelTailProbe (")
+    payload_probe_start = probe_source.find("UniXNUPayloadProbe (")
+    tail_check_source = probe_source[tail_check_start:payload_probe_start]
+    ordered(
+        tail_check_source,
+        (
+            ("mapped FDT header", "KernelTailProbeRangeMapped (Address, 40)"),
+            ("bounded FDT length", "KERNEL_TAIL_PROBE_MAX_FDT"),
+            ("checked range arithmetic", "Address > MAX_UINT64 - Offset"),
+            ("memory descriptor check", "KernelTailProbeRangeMapped (Address, (UINTN)Offset + sizeof"),
+            ("FDT identity property", 'FdtGetProp (Fdt, Chosen, "muyu,kernel-tail-probe"'),
+            ("only then read fixed sentinel", "CompareMem (Record, mKernelTailProbeRecord"),
+        ),
+    )
     payload_probe_start = probe_source.find("UniXNUPayloadProbe (")
     require(payload_probe_start >= 0, "cannot isolate the payload probe")
     payload_probe_source = probe_source[payload_probe_start:]
@@ -322,6 +356,7 @@ def main():
         probe_source,
         (
             ("entry HOB", "GetFirstGuidHob (&mEntryArgHobGuid)"),
+            ("mapped FDT header before parsing", "KernelTailProbeRangeMapped (Dtb, 40)"),
             ("FDT header", "FdtCheckHeader"),
             ("initrd range", "PayloadProbeInitrdRange"),
             ("BlockIo", "BlockIoStatus = PayloadProbeFindRamDiskFileSystem ("),

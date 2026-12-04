@@ -714,6 +714,8 @@ ipad_identity = true
 unique_chip_id = "required"          # the platform seed is not stored in any repository
 
 # Image parameters come from the Mu-Silicium device config; [bootimg.image] would override them.
+[bootimg]
+kernel_tail_probe = "M5TAIL-PROBE-20261204"
 
 # The stock ABL powers the panel off when the device tree has no splash region, so add it.
 
@@ -732,6 +734,7 @@ path = "/chosen"
 props = [
   { name = "linux,initrd-start", type = "x", value = ["0x1000000"] },
   { name = "linux,initrd-end", type = "x", value = ["0x6e00000"] },
+  { name = "muyu,kernel-tail-probe", type = "s", value = "M5TAIL-PROBE-20261204" },
 ]
 
 # No Apple PMGR or SEP on this SoC: report a virtual platform so AMFI does not wait for an
