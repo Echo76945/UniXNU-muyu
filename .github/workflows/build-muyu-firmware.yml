@@ -693,7 +693,7 @@ jobs:
             exit "$rc"
           fi
           test -f "$RUNNER_TEMP/m4-boot/boot.json"
-          python3 device/scripts/verify-m5-boot-fdt.py \
+          python3 "$GITHUB_WORKSPACE/device/scripts/verify-m5-boot-fdt.py" \
             --boot "$out" \
             --initrd-start 0x1000000 \
             --initrd-end 0x6e00000 \
