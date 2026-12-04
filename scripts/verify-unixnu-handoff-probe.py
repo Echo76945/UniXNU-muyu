@@ -346,6 +346,34 @@ def main():
         "UniXNUConfigProbe (" in internal_source,
         "internal configuration-probe declaration is missing",
     )
+    if "TryFirmwareVolumeConfig (" in config_source:
+        require(
+            "Status != EFI_SUCCESS" in volume_source
+            and "Status != EFI_BUFFER_TOO_SMALL" in volume_source
+            and "Type != EFI_FV_FILETYPE_FREEFORM" in volume_source
+            and "FileSize > 65536" in volume_source,
+            "FV reader must accept successful metadata queries and bound FREEFORM files",
+        )
+        require(
+            "if (Status != EFI_SUCCESS) {"
+            in volume_source[volume_source.index("Status = Fv->ReadSection (") :]
+            and "Status = EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;"
+            in volume_source[volume_source.index("Status = Fv->ReadSection (") :],
+            "FV reader must reject ReadSection warnings and return a definite failure",
+        )
+        require(
+            "UniXNUConfigProbe (10, Config->EntryCount != 0);" in config_source
+            and config_source.index("UniXNUConfigProbe (10, Config->EntryCount != 0);")
+            < config_source.index("if (Config->FirmwareConfigRead)"),
+            "FAT config probe must only turn green after a FAT config was parsed",
+        )
+        require(
+            "M5 FV config read PASS" in config_source
+            and 'TomlGetString (Entry, "action", ""), "exit"' in config_source
+            and 'TomlGetString (Entry, "action", ""), "reset"' not in config_source
+            and 'TomlGetString (Entry, "action", ""), "shutdown"' not in config_source,
+            "FV diagnostic action must be a read-only exit",
+        )
     require(
         "UniXNUReadFileWithProgress (" in internal_source,
         "detailed file-read declaration is missing",

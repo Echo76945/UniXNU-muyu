@@ -1,0 +1,10 @@
+diff --git a/Platforms/Xiaomi/muyuPkg/muyu.fdf b/Platforms/Xiaomi/muyuPkg/muyu.fdf
+--- a/Platforms/Xiaomi/muyuPkg/muyu.fdf
++++ b/Platforms/Xiaomi/muyuPkg/muyu.fdf
+@@ -99,0 +100,6 @@
++  # Diagnostic config used to prove firmware-volume read and TOML parsing.
++  FILE FREEFORM = 4D5A8B22-4421-4D8A-9476-AD4E97DF27F1 {
++    SECTION UI = "UniXNU diagnostic config"
++    SECTION RAW = muyuPkg/UniXNUConfig/unixnu.toml
++  }
++

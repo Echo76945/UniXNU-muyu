@@ -1,0 +1,12 @@
+version = 1
+
+[boot]
+timeout = -1
+fallback_timeout = 86400
+default = "fv-config-check"
+
+[[entry]]
+id = "fv-config-check"
+title = "M5 FV config read PASS"
+type = "action"
+action = "exit"

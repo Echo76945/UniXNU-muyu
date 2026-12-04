@@ -3,6 +3,7 @@
 
 import importlib.util
 import struct
+import tempfile
 import sys
 import unittest
 import uuid
@@ -32,6 +33,46 @@ def write_ffs_file(data, offset):
     header = bytearray(data[offset:offset + 24])
     header[17] = header[23] = 0
     data[offset + 16] = (-sum(header)) & 0xFF
+
+
+def finalize_ffs_header(blob):
+    header = bytearray(blob[:24])
+    header[16] = header[17] = header[23] = 0
+    blob[16] = (-sum(header)) & 0xFF
+
+
+def make_fv_config_file(guid, payloads, *, file_type=0x02):
+    sections = bytearray()
+    for index, (kind, payload) in enumerate(payloads):
+        sections.extend((len(payload) + 4).to_bytes(3, "little"))
+        sections.append(kind)
+        sections.extend(payload)
+        if index + 1 < len(payloads):
+            while len(sections) & 3:
+                sections.append(0xFF)
+
+    blob = bytearray(b"\xff" * 24)
+    blob[:16] = guid.bytes_le
+    blob[18] = file_type
+    blob[19] = 0
+    blob[20:23] = (24 + len(sections)).to_bytes(3, "little")
+    finalize_ffs_header(blob)
+    return bytes(blob) + bytes(sections)
+
+
+def make_fv_with_files(files, *, length=0x400):
+    fv = make_fv(length=length)
+    offset = 0x48
+    for file_blob in files:
+        end = offset + len(file_blob)
+        if end > len(fv):
+            raise ValueError("test FFS files exceed fixture FV")
+        fv[offset:end] = file_blob
+        offset = verifier.align(end, 8)
+    if offset < len(fv):
+        fv[offset:] = b"\xff" * (len(fv) - offset)
+    update_fv_checksum(fv)
+    return fv
 
 
 def update_fv_checksum(data):
@@ -73,6 +114,81 @@ def make_fv(
 
 
 class FirmwareVolumeTests(unittest.TestCase):
+    def test_fv_config_raw_section_matches_source_and_rejects_mismatch(self):
+        payload = b"version = 1\n[[entry]]\ntitle = \"FV config PASS\"\n"
+        fv = make_fv_with_files([
+            make_fv_config_file(verifier.DIAGNOSTIC_CONFIG_GUID, [(0x19, payload)])
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "unixnu.toml"
+            config_path.write_bytes(payload)
+            report = verifier.verify_fv_config(fv, config_path)
+            self.assertTrue(report["matches_source"])
+            self.assertEqual(report["raw_section_bytes"], len(payload))
+            config_path.write_bytes(payload + b"# changed\n")
+            with self.assertRaisesRegex(ValueError, "does not exactly match"):
+                verifier.verify_fv_config(fv, config_path)
+
+    def test_missing_fv_config_file_is_rejected(self):
+        payload = b"config"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "expected one diagnostic config"):
+                verifier.verify_fv_config(make_fv_with_files([]), path)
+
+    def test_duplicate_fv_config_guid_is_rejected(self):
+        payload = b"config"
+        file_blob = make_fv_config_file(
+            verifier.DIAGNOSTIC_CONFIG_GUID, [(0x19, payload)]
+        )
+        fv = make_fv_with_files([file_blob, file_blob])
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "found 2"):
+                verifier.verify_fv_config(fv, path)
+
+    def test_fv_config_requires_exactly_one_raw_section(self):
+        payload = b"config"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_bytes(payload)
+            for sections, expected_count in (([], 0), ([(0x19, payload), (0x19, payload)], 2)):
+                fv = make_fv_with_files([
+                    make_fv_config_file(verifier.DIAGNOSTIC_CONFIG_GUID, sections)
+                ])
+                with self.subTest(raw_sections=expected_count):
+                    with self.assertRaisesRegex(ValueError, f"found {expected_count}"):
+                        verifier.verify_fv_config(fv, path)
+
+    def test_fv_config_must_be_freeform_and_contain_raw_section(self):
+        payload = b"config"
+        fv = make_fv_with_files([
+            make_fv_config_file(
+                verifier.DIAGNOSTIC_CONFIG_GUID, [(0x19, payload)], file_type=0x07
+            )
+        ])
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "not FREEFORM"):
+                verifier.verify_fv_config(fv, path)
+
+    def test_fv_config_raw_section_must_match_source_bytes(self):
+        payload = b"config"
+        fv = make_fv_with_files([
+            make_fv_config_file(verifier.DIAGNOSTIC_CONFIG_GUID, [(0x19, b"other")])
+        ])
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "does not exactly match"):
+                verifier.verify_fv_config(fv, path)
+
     def test_without_extended_header_uses_base_header_end(self):
         volume = verifier.parse_fv(make_fv(), 0, "test FV")
 

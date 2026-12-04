@@ -1,0 +1,241 @@
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Config.c b/package/UniXNUPkg/Library/UniXNULib/Config.c
+index 000d4e5..feec63d 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Config.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Config.c
+@@ -1504,6 +1504,73 @@ ApplyRoot (
+   }
+ }
+ 
++STATIC
++BOOLEAN
++TryFirmwareVolumeConfig (
++  IN UNIXNU_CONFIG  *Config
++  )
++{
++  EFI_STATUS  Status;
++  VOID        *Text;
++  UINTN       Size;
++  TOML_NODE   *Root;
++  TOML_NODE   *Entries;
++  TOML_NODE   *Entry;
++  TOML_NODE   *Boot;
++  CHAR8       Error[96];
++  UINTN       MarkerCount;
++
++  Status = UniXNUReadFirmwareConfig (&Text, &Size);
++  if (EFI_ERROR (Status) || (Text == NULL) || (Size == 0) || (Size > 65536)) {
++    if (Text != NULL) {
++      FreePool (Text);
++    }
++
++    return FALSE;
++  }
++
++  Status = TomlParse (Text, Size, &Root, Error, sizeof (Error));
++  FreePool (Text);
++  if (EFI_ERROR (Status)) {
++    ConfigError (Config, "firmware unixnu.toml %a", Error);
++    return FALSE;
++  }
++
++  Entries = TomlGet (Root, "entry");
++  Boot = TomlGet (Root, "boot");
++  MarkerCount = 0;
++  for (Entry = (Entries != NULL) ? Entries->Child : NULL; Entry != NULL; Entry = Entry->Next) {
++    if ((AsciiStrCmp (TomlGetString (Entry, "id", ""), "fv-config-check") == 0) &&
++        (AsciiStrCmp (TomlGetString (Entry, "title", ""), "M5 FV config read PASS") == 0))
++    {
++      MarkerCount++;
++      if ((AsciiStrCmp (TomlGetString (Entry, "type", ""), "action") != 0) ||
++          (AsciiStrCmp (TomlGetString (Entry, "action", ""), "exit") != 0))
++      {
++        MarkerCount = 0;
++        break;
++      }
++    }
++  }
++
++  if ((TomlGetInteger (Root, "version", 0) != UNIXNU_SCHEMA_VERSION) ||
++      (MarkerCount != 1) || (TomlCount (Entries) != 1) ||
++      (TomlGetInteger (Boot, "timeout", 0) >= 0) ||
++      (TomlGetInteger (Boot, "fallback_timeout", 0) != 86400) ||
++      (AsciiStrCmp (TomlGetString (Boot, "default", ""), "fv-config-check") != 0))
++  {
++    TomlFree (Root);
++    ConfigError (Config, "firmware config lacks the unique safe diagnostic marker");
++    return FALSE;
++  }
++
++  UniXNULog ("config: loaded firmware-volume unixnu.toml");
++  Config->FirmwareConfigRead = TRUE;
++  ApplyRoot (Config, Root);
++  TomlFree (Root);
++  return TRUE;
++}
++
+ STATIC
+ BOOLEAN
+ TryVolume (
+@@ -1640,14 +1707,23 @@ UniXNUConfigLoad (
+     }
+   }
+ 
++  if (!Loaded && (Config->Error[0] == '\0')) {
++    Loaded = TryFirmwareVolumeConfig (Config);
++  }
++
+   if (Loaded) {
+-    UniXNUConfigProbe (2, TRUE);
+-    UniXNUConfigProbe (3, TRUE);
+-    UniXNUConfigProbe (8, TRUE);
+-    UniXNUConfigProbe (9, TRUE);
+-    UniXNUConfigProbe (10, Config->EntryCount != 0);
+-    Config->Notice[0] = '\0';
+-    UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
++    if (Config->FirmwareConfigRead) {
++      AsciiStrCpyS (Config->Notice, sizeof (Config->Notice), "FV config read and parsed; payload config not read");
++      UnicodeSPrint (Label, sizeof (Label), L"firmware-volume config");
++    } else {
++      UniXNUConfigProbe (2, TRUE);
++      UniXNUConfigProbe (3, TRUE);
++      UniXNUConfigProbe (8, TRUE);
++      UniXNUConfigProbe (9, TRUE);
++      UniXNUConfigProbe (10, Config->EntryCount != 0);
++      Config->Notice[0] = '\0';
++      UnicodeSPrint (Label, sizeof (Label), L"config: %s", (CONST CHAR16 *)PcdGetPtr (PcdUniXNUConfigPath));
++    }
+   } else {
+     if (RamDiskSeen && (Config->Notice[0] == '\0') && (Config->Error[0] == '\0')) {
+       UniXNUPayloadProbeNotice (Config->Notice, sizeof (Config->Notice));
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+index 43fb040..392fc77 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
++++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+@@ -297,6 +297,7 @@ typedef struct {
+   // Provenance and diagnostics shown on screen.
+   //
+   EFI_HANDLE     Volume;           ///< Volume the config came from (NULL = built-in).
++  BOOLEAN        FirmwareConfigRead;
+   CHAR16         *SourceLabel;
+   CHAR8          Error[160];       ///< First config/kit error, empty if none.
+   CHAR8          Notice[96];       ///< Note for the menu that is not an error, empty if none.
+@@ -359,6 +360,12 @@ UniXNUReadFile (
+   OUT UINTN         *Size
+   );
+ 
++EFI_STATUS
++UniXNUReadFirmwareConfig (
++  OUT VOID   **Buffer,
++  OUT UINTN  *Size
++  );
++
+ /**
+   Read a file while reporting the exact failing EFI_FILE_PROTOCOL step.
+ **/
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Volume.c b/package/UniXNUPkg/Library/UniXNULib/Volume.c
+index b16f838..cf68afd 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Volume.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Volume.c
+@@ -353,6 +353,102 @@ UniXNUFileExists (
+   return TRUE;
+ }
+ 
++EFI_STATUS
++UniXNUReadFirmwareConfig (
++  OUT VOID   **Buffer,
++  OUT UINTN  *Size
++  )
++{
++  EFI_STATUS                     Status;
++  EFI_HANDLE                     *Handles;
++  UINTN                          Count;
++  UINTN                          Index;
++  EFI_FIRMWARE_VOLUME2_PROTOCOL  *Fv;
++  EFI_FV_FILETYPE                Type;
++  EFI_FV_FILE_ATTRIBUTES         Attributes;
++  UINTN                          FileSize;
++  UINT32                         AuthenticationStatus;
++  CONST EFI_GUID                 FileGuid = {
++    0x4D5A8B22, 0x4421, 0x4D8A, { 0x94, 0x76, 0xAD, 0x4E, 0x97, 0xDF, 0x27, 0xF1 }
++  };
++
++  if ((Buffer == NULL) || (Size == NULL)) {
++    return EFI_INVALID_PARAMETER;
++  }
++
++  *Buffer = NULL;
++  *Size = 0;
++  Status = gBS->LocateHandleBuffer (
++                  ByProtocol,
++                  &gEfiFirmwareVolume2ProtocolGuid,
++                  NULL,
++                  &Count,
++                  &Handles
++                  );
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Status = EFI_NOT_FOUND;
++  for (Index = 0; Index < Count; Index++) {
++    Status = gBS->HandleProtocol (Handles[Index], &gEfiFirmwareVolume2ProtocolGuid, (VOID **)&Fv);
++    if (EFI_ERROR (Status)) {
++      continue;
++    }
++
++    FileSize = 0;
++    Status = Fv->ReadFile (Fv, &FileGuid, NULL, &FileSize, &Type, &Attributes, &AuthenticationStatus);
++    // A NULL buffer is a metadata query: firmware may report success after
++    // returning the file size, or EFI_BUFFER_TOO_SMALL.
++    if (((Status != EFI_SUCCESS) && (Status != EFI_BUFFER_TOO_SMALL)) ||
++        (Type != EFI_FV_FILETYPE_FREEFORM) || (FileSize == 0) || (FileSize > 65536))
++    {
++      continue;
++    }
++
++    Status = Fv->ReadSection (
++                   Fv,
++                   &FileGuid,
++                   EFI_SECTION_RAW,
++                   0,
++                   Buffer,
++                   Size,
++                   &AuthenticationStatus
++                   );
++    if (Status != EFI_SUCCESS) {
++      if (*Buffer != NULL) {
++        FreePool (*Buffer);
++        *Buffer = NULL;
++      }
++
++      *Size = 0;
++      Status = EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
++      continue;
++    }
++
++    if ((*Buffer != NULL) && (*Size > 0) && (*Size <= 65536)) {
++      break;
++    }
++
++    if (*Buffer != NULL) {
++      FreePool (*Buffer);
++      *Buffer = NULL;
++    }
++
++    *Size = 0;
++    Status = EFI_BAD_BUFFER_SIZE;
++  }
++
++  FreePool (Handles);
++  if (EFI_ERROR (Status) && (*Buffer != NULL)) {
++    FreePool (*Buffer);
++    *Buffer = NULL;
++    *Size = 0;
++  }
++
++  return Status;
++}
++
+ EFI_STATUS
+ UniXNUListDirectory (
+   IN  EFI_HANDLE    Volume,

@@ -15,6 +15,7 @@ MAX_FV = 64 << 20
 LZMA_GUID = uuid.UUID("ee4e5898-3914-4259-9d6e-dc7bd79403cf")
 FVMAIN_GUID = uuid.UUID("cd8d4c84-20ad-4073-8a28-3400fae05941")
 ENTRY_ARG_GUID = uuid.UUID("daee82e6-8090-4e72-bfb9-78c13cd4e359")
+DIAGNOSTIC_CONFIG_GUID = uuid.UUID("4d5a8b22-4421-4d8a-9476-ad4e97df27f1")
 REQUIRED_MODULES = {
     "UniXNU": uuid.UUID("9b665204-a133-47a2-9396-9e2b370a4e25"),
     "UniXNUDxe": uuid.UUID("29b950cf-586d-49ea-9d71-f88645ccdaf6"),
@@ -164,7 +165,44 @@ def verify_sec_entry_argument(outer_fv, expanded_fvmain):
     }
 
 
-def verify(path):
+def verify_fv_config(expanded_fvmain, expected_path):
+    expected = expected_path.read_bytes()
+    inner_offset = 8 if expanded_fvmain[8 + 40:8 + 44] == b"_FVH" else 0
+    inner = parse_fv(expanded_fvmain, inner_offset, "FVMAIN")
+    matches = [
+        item
+        for item in inner["files"]
+        if item["guid"].lower() == str(DIAGNOSTIC_CONFIG_GUID)
+    ]
+    if len(matches) != 1:
+        fail(f"expected one diagnostic config FFS file, found {len(matches)}")
+
+    file_info = matches[0]
+    if file_info["type"] != 0x02:
+        fail("diagnostic config FFS file is not FREEFORM type")
+    file_offset = inner["offset"] + file_info["offset"]
+    file_blob = expanded_fvmain[file_offset:file_offset + file_info["size"]]
+    raw_sections = [
+        section
+        for _, kind, section in sections(file_blob, 24, len(file_blob))
+        if kind == 0x19
+    ]
+    if len(raw_sections) != 1:
+        fail(f"expected one diagnostic RAW section, found {len(raw_sections)}")
+    actual = raw_sections[0][4:]
+    if actual != expected:
+        fail("diagnostic RAW section does not exactly match the source TOML")
+
+    return {
+        "guid": str(DIAGNOSTIC_CONFIG_GUID),
+        "file_type": "FREEFORM",
+        "raw_section_bytes": len(actual),
+        "sha256": hashlib.sha256(actual).hexdigest(),
+        "matches_source": True,
+    }
+
+
+def verify(path, fv_config_path=None):
     data = path.read_bytes()
     if len(data) != FD_SIZE:
         fail(f"FD is {len(data):#x} bytes, expected {FD_SIZE:#x}")
@@ -179,6 +217,7 @@ def verify(path):
         data[:outer["length"]],
         expanded,
     )
+    fv_config = verify_fv_config(expanded, fv_config_path) if fv_config_path else None
 
     present = {item["guid"].lower() for item in inner["files"]}
     required = {}
@@ -210,6 +249,7 @@ def verify(path):
         },
         "required_modules": required,
         "sec_entry_argument": sec_entry_argument,
+        "fv_diagnostic_config": fv_config,
         "valid": True,
         "hardware_tested": False,
         "m4_status": "BLOCKED",
@@ -220,10 +260,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("fd", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--fv-config", type=Path)
     args = parser.parse_args()
 
     try:
-        report = verify(args.fd)
+        report = verify(args.fd, args.fv_config)
     except (OSError, ValueError) as error:
         parser.exit(1, f"FAIL: {error}\n")
 
