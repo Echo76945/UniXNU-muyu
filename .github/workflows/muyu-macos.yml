@@ -57,6 +57,10 @@ on:
         description: With platform_init_probe, reset immediately before the first platform initialization call
         type: boolean
         default: false
+      arm_init_probe:
+        description: Reset at the first instruction of arm_init after the MMU handoff
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,7 +95,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: d67634316029b99579c425fe548a9290a10e7c77
+      SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 449ae0d32dd6896e465974000739d2ef27dbe5ea
       DATA_SEED_REPOSITORY: ${{ github.repository }}
@@ -127,6 +131,7 @@ jobs:
           POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
+          ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
@@ -146,7 +151,10 @@ jobs:
           if [ "$PLATFORM_INIT_BEFORE" = true ] && [ "$PLATFORM_INIT_PROBE" != true ]; then
             fail "platform_init_before requires platform_init_probe"
           fi
-          if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; then
+          if [ "$ARM_INIT_PROBE" = true ] && { [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; }; then
+            fail "Select only one XNU diagnostic checkpoint"
+          fi
+          if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ] || [ "$ARM_INIT_PROBE" = true ]; then
             [ "$STEPS" = 'kernel payload' ] && [ "$DEFCONFIG" = muyu-userland_defconfig ] ||
               fail "XNU diagnostics require muyu-userland_defconfig and kernel payload"
             profile_url=$(python3 -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("profiles/os/ipados-27.0.1-24A446/profile.toml").read_text())["ipsw"]["url"])')
@@ -371,10 +379,11 @@ jobs:
           POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
+          ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
           probe_args=()
-          if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; then
+          if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ] || [ "$ARM_INIT_PROBE" = true ]; then
             python3 - <<'PY'
           import os, re, tomllib
           from pathlib import Path
@@ -389,15 +398,22 @@ jobs:
           platform_init = os.environ.get('PLATFORM_INIT_PROBE') == 'true'
           title = 'M5 V0 RAM XNU platform-init probe' if platform_init else 'M5 V0 RAM XNU post-MMU probe'
           delay = 23 if platform_init else 17
-          payload.update(timeout=-1, title=title, entry_probe_reset_delay=delay, panic_screen=False)
-          options = f'-1\nentry_probe_reset_delay = {delay}'
+          payload.update(timeout=-1, panic_screen=False)
+          if os.environ.get('ARM_INIT_PROBE') == 'true':
+              title = 'M5 XNU arm_init entry'
+              payload.update(entry_probe_reset_at_function='_arm_init')
+              options = '-1\nentry_probe_reset_at_function = "_arm_init"'
+          else:
+              payload.update(entry_probe_reset_delay=delay)
+              options = f'-1\nentry_probe_reset_delay = {delay}'
           if platform_init:
               payload.update(entry_probe_reset_after='_PE_init_platform', entry_probe_reset_in='_arm_init')
               options += '\nentry_probe_reset_after = "_PE_init_platform"\nentry_probe_reset_in = "_arm_init"'
               if os.environ.get('PLATFORM_INIT_BEFORE') == 'true':
                   title = 'M5 V0 RAM XNU before platform-init probe'
-                  payload.update(title=title, entry_probe_reset_before=True)
+                  payload.update(entry_probe_reset_before=True)
                   options += '\nentry_probe_reset_before = true'
+          payload['title'] = title
           updated, count = re.subn(r'(?ms)(^\[payload\]\s*\n.*?^timeout = )0$',
                                    lambda match: match[1] + options, original, count=1)
           updated, title_count = re.subn(r'(?m)^title = "muyu first boot: source 4K XNU to console"$',
@@ -414,7 +430,9 @@ jobs:
           ./unixnu build payload \
             --trust-cache "$RUNNER_TEMP/trustcache" \
             --data-ramdisk "$RUNNER_TEMP/data.dbr" "${probe_args[@]}"
-          if [ "$POST_MMU_PROBE" = true ]; then
+          if [ "$ARM_INIT_PROBE" = true ]; then
+            grep -F 'stage 4 reset at entry of _arm_init' "$WORK/logs/payload-patch.log"
+          elif [ "$POST_MMU_PROBE" = true ]; then
             grep -F 'stage 3 reset 17 s after the MMU is on' "$WORK/logs/payload-patch.log"
           elif [ "$PLATFORM_INIT_BEFORE" = true ]; then
             grep -F 'stage 4 reset before call #1 to _PE_init_platform in _arm_init' "$WORK/logs/payload-patch.log"
