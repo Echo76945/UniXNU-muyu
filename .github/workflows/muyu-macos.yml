@@ -30,7 +30,7 @@ on:
           - macos-26-intel
         default: macos-26
       ipsw_url:
-        description: IPSW URL (empty uses board.toml)
+        description: IPSW URL (optional for the post-MMU probe, which uses the pinned OS profile)
         required: false
         default: ""
       data_seed_run_id:
@@ -130,6 +130,16 @@ jobs:
           [ -f device/board.toml ] || fail "the device repository has no board.toml"
           [ -f "device/configs/$DEFCONFIG" ] || fail "device/configs/$DEFCONFIG not found: $(cd device/configs 2>/dev/null && printf '%s ' *_defconfig)"
           [ -d "$DEVELOPER_DIR" ] || fail "Xcode not found at $DEVELOPER_DIR; installed: $(printf '%s ' /Applications/Xcode_*.app)"
+          if [ "$POST_MMU_PROBE" = true ]; then
+            [ "$STEPS" = 'kernel payload' ] && [ "$DEFCONFIG" = muyu-userland_defconfig ] ||
+              fail "The post-MMU diagnostic requires muyu-userland_defconfig and kernel payload"
+            profile_url=$(python3 -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("profiles/os/ipados-27.0.1-24A446/profile.toml").read_text())["ipsw"]["url"])')
+            if [ -n "$UNIXNU_IPSW" ] && [ "$UNIXNU_IPSW" != "$profile_url" ]; then
+              fail "For the post-MMU diagnostic, omit ipsw_url or use the exact URL from the pinned 24A446 OS profile"
+            fi
+            UNIXNU_IPSW="$profile_url"
+            printf 'UNIXNU_IPSW=%s\n' "$UNIXNU_IPSW" >> "$GITHUB_ENV"
+          fi
           if [[ "$STEPS" == *payload* ]]; then
             [ -n "$UNIXNU_IPSW" ] || fail "payload builds need ipsw_url"
             [[ "$DATA_SEED_RUN_ID" =~ ^[1-9][0-9]*$ ]] || fail "payload builds need a numeric data_seed_run_id"
@@ -139,9 +149,6 @@ jobs:
           fi
           if [[ "$STEPS" != *payload* ]] && { [ -n "$DATA_SEED_RUN_ID" ] || [ -n "$DATA_SEED_SOURCE_SHA" ] || [ -n "$DATA_SEED_PACKED_SHA256" ]; }; then
             fail "Data seed inputs only apply to the payload step"
-          fi
-          if [ "$POST_MMU_PROBE" = true ] && { [ "$STEPS" != 'kernel payload' ] || [ "$DEFCONFIG" != muyu-userland_defconfig ]; }; then
-            fail "The post-MMU diagnostic requires muyu-userland_defconfig and kernel payload"
           fi
           python3 - <<'PY'
           import os, sys
