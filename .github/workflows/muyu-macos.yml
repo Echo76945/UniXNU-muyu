@@ -97,7 +97,7 @@ jobs:
       SOURCE_REPOSITORY: Echo76945/UniXNU
       SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
-      DEVICE_REF: 449ae0d32dd6896e465974000739d2ef27dbe5ea
+      DEVICE_REF: fe7b96ce8ec6c22e90dd7f19af761bc66144c4f1
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out the pinned UniXNU source
@@ -153,6 +153,11 @@ jobs:
           fi
           if [ "$ARM_INIT_PROBE" = true ] && { [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; }; then
             fail "Select only one XNU diagnostic checkpoint"
+          fi
+          if [ "$ARM_INIT_PROBE" = true ]; then
+            # The device overlay takes precedence over the source-tree probe.
+            probe_help=$(python3 device/scripts/patch-xnu-entry-probe.py --help)
+            [[ "$probe_help" == *--reset-at-function* ]] || fail "The pinned device probe lacks --reset-at-function"
           fi
           if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ] || [ "$ARM_INIT_PROBE" = true ]; then
             [ "$STEPS" = 'kernel payload' ] && [ "$DEFCONFIG" = muyu-userland_defconfig ] ||
