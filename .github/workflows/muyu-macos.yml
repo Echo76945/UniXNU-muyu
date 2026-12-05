@@ -356,14 +356,18 @@ jobs:
           original = path.read_text(encoding='utf-8')
           expected = tomllib.loads(original)
           payload = expected['payload']
-          if payload.get('timeout') != 0 or any(key.startswith('entry_probe_reset_') for key in payload):
+          if (payload.get('timeout') != 0 or payload.get('panic_screen') is not True
+                  or any(key.startswith('entry_probe_reset_') for key in payload)):
               raise SystemExit('Unexpected baseline payload probe settings')
-          payload.update(timeout=-1, title='M5 V0 RAM XNU post-MMU probe', entry_probe_reset_delay=17)
+          # The panic renderer and stage 3 cannot share the available kernel padding.
+          payload.update(timeout=-1, title='M5 V0 RAM XNU post-MMU probe',
+                         entry_probe_reset_delay=17, panic_screen=False)
           updated, count = re.subn(r'(?ms)(^\[payload\]\s*\n.*?^timeout = )0$',
                                    r'\g<1>-1\nentry_probe_reset_delay = 17', original, count=1)
           updated, title_count = re.subn(r'(?m)^title = "muyu first boot: source 4K XNU to console"$',
                                          'title = "M5 V0 RAM XNU post-MMU probe"', updated, count=1)
-          if count != 1 or title_count != 1 or tomllib.loads(updated) != expected:
+          updated, screen_count = re.subn(r'(?m)^panic_screen = true$', 'panic_screen = false', updated)
+          if (count, title_count, screen_count) != (1, 1, 1) or tomllib.loads(updated) != expected:
               raise SystemExit('Could not apply the post-MMU payload settings')
           path.write_text(updated, encoding='utf-8')
           PY
