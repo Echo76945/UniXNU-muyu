@@ -61,6 +61,10 @@ on:
         description: Reset at the first instruction of arm_init after the MMU handoff
         type: boolean
         default: false
+      arm_init_prologue_probe:
+        description: With arm_init_probe, reset after the arm_init prologue
+        type: boolean
+        default: false
       kc_header_probe:
         description: With platform_init_before, reset before arm_init sets the kernel collection header
         type: boolean
@@ -101,7 +105,7 @@ jobs:
       SOURCE_REPOSITORY: Echo76945/UniXNU
       SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
-      DEVICE_REF: fe7b96ce8ec6c22e90dd7f19af761bc66144c4f1
+      DEVICE_REF: 253fad5731d65b579b16cc82c4bff0c794a85e28
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out the pinned UniXNU source
@@ -136,6 +140,7 @@ jobs:
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
+          ARM_INIT_PROLOGUE_PROBE: ${{ inputs.arm_init_prologue_probe }}
           KC_HEADER_PROBE: ${{ inputs.kc_header_probe }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
@@ -162,10 +167,16 @@ jobs:
           if [ "$ARM_INIT_PROBE" = true ] && { [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; }; then
             fail "Select only one XNU diagnostic checkpoint"
           fi
+          if [ "$ARM_INIT_PROLOGUE_PROBE" = true ] && [ "$ARM_INIT_PROBE" != true ]; then
+            fail "arm_init_prologue_probe requires arm_init_probe"
+          fi
           if [ "$ARM_INIT_PROBE" = true ]; then
             # The device overlay takes precedence over the source-tree probe.
             probe_help=$(python3 device/scripts/patch-xnu-entry-probe.py --help)
             [[ "$probe_help" == *--reset-at-function* ]] || fail "The pinned device probe lacks --reset-at-function"
+            if [ "$ARM_INIT_PROLOGUE_PROBE" = true ]; then
+              [[ "$probe_help" == *'SYMBOL[+OFFSET]'* ]] || fail "The pinned device probe lacks function offsets"
+            fi
           fi
           if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ] || [ "$ARM_INIT_PROBE" = true ]; then
             [ "$STEPS" = 'kernel payload' ] && [ "$DEFCONFIG" = muyu-userland_defconfig ] ||
@@ -393,6 +404,7 @@ jobs:
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
+          ARM_INIT_PROLOGUE_PROBE: ${{ inputs.arm_init_prologue_probe }}
           KC_HEADER_PROBE: ${{ inputs.kc_header_probe }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
@@ -414,9 +426,11 @@ jobs:
           delay = 23 if platform_init else 17
           payload.update(timeout=-1, panic_screen=False)
           if os.environ.get('ARM_INIT_PROBE') == 'true':
-              title = 'M5 XNU arm_init entry'
-              payload.update(entry_probe_reset_at_function='_arm_init')
-              options = '-1\nentry_probe_reset_at_function = "_arm_init"'
+              prologue = os.environ.get('ARM_INIT_PROLOGUE_PROBE') == 'true'
+              title = 'M5 XNU after arm_init prologue' if prologue else 'M5 XNU arm_init entry'
+              selector = '_arm_init+0x40' if prologue else '_arm_init'
+              payload.update(entry_probe_reset_at_function=selector)
+              options = f'-1\nentry_probe_reset_at_function = "{selector}"'
           else:
               payload.update(entry_probe_reset_delay=delay)
               options = f'-1\nentry_probe_reset_delay = {delay}'
@@ -447,7 +461,9 @@ jobs:
           ./unixnu build payload \
             --trust-cache "$RUNNER_TEMP/trustcache" \
             --data-ramdisk "$RUNNER_TEMP/data.dbr" "${probe_args[@]}"
-          if [ "$ARM_INIT_PROBE" = true ]; then
+          if [ "$ARM_INIT_PROLOGUE_PROBE" = true ]; then
+            grep -F 'stage 4 reset at offset _arm_init+0x40' "$WORK/logs/payload-patch.log"
+          elif [ "$ARM_INIT_PROBE" = true ]; then
             grep -F 'stage 4 reset at entry of _arm_init' "$WORK/logs/payload-patch.log"
           elif [ "$POST_MMU_PROBE" = true ]; then
             grep -F 'stage 3 reset 17 s after the MMU is on' "$WORK/logs/payload-patch.log"
