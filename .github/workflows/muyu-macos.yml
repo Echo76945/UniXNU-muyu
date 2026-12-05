@@ -65,6 +65,10 @@ on:
         description: With arm_init_probe, reset after the arm_init prologue
         type: boolean
         default: false
+      arm_init_fixup_probe:
+        description: With arm_init_probe, reset before reading a chained fixup pointer
+        type: boolean
+        default: false
       kc_header_probe:
         description: With platform_init_before, reset before arm_init sets the kernel collection header
         type: boolean
@@ -141,6 +145,7 @@ jobs:
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
           ARM_INIT_PROLOGUE_PROBE: ${{ inputs.arm_init_prologue_probe }}
+          ARM_INIT_FIXUP_PROBE: ${{ inputs.arm_init_fixup_probe }}
           KC_HEADER_PROBE: ${{ inputs.kc_header_probe }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
@@ -167,14 +172,17 @@ jobs:
           if [ "$ARM_INIT_PROBE" = true ] && { [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; }; then
             fail "Select only one XNU diagnostic checkpoint"
           fi
-          if [ "$ARM_INIT_PROLOGUE_PROBE" = true ] && [ "$ARM_INIT_PROBE" != true ]; then
-            fail "arm_init_prologue_probe requires arm_init_probe"
+          if { [ "$ARM_INIT_PROLOGUE_PROBE" = true ] || [ "$ARM_INIT_FIXUP_PROBE" = true ]; } && [ "$ARM_INIT_PROBE" != true ]; then
+            fail "Function-offset probes require arm_init_probe"
+          fi
+          if [ "$ARM_INIT_PROLOGUE_PROBE" = true ] && [ "$ARM_INIT_FIXUP_PROBE" = true ]; then
+            fail "Select only one arm_init function offset"
           fi
           if [ "$ARM_INIT_PROBE" = true ]; then
             # The device overlay takes precedence over the source-tree probe.
             probe_help=$(python3 device/scripts/patch-xnu-entry-probe.py --help)
             [[ "$probe_help" == *--reset-at-function* ]] || fail "The pinned device probe lacks --reset-at-function"
-            if [ "$ARM_INIT_PROLOGUE_PROBE" = true ]; then
+            if [ "$ARM_INIT_PROLOGUE_PROBE" = true ] || [ "$ARM_INIT_FIXUP_PROBE" = true ]; then
               [[ "$probe_help" == *'SYMBOL[+OFFSET]'* ]] || fail "The pinned device probe lacks function offsets"
             fi
           fi
@@ -405,6 +413,7 @@ jobs:
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
           ARM_INIT_PROLOGUE_PROBE: ${{ inputs.arm_init_prologue_probe }}
+          ARM_INIT_FIXUP_PROBE: ${{ inputs.arm_init_fixup_probe }}
           KC_HEADER_PROBE: ${{ inputs.kc_header_probe }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
@@ -429,6 +438,8 @@ jobs:
               prologue = os.environ.get('ARM_INIT_PROLOGUE_PROBE') == 'true'
               title = 'M5 XNU after arm_init prologue' if prologue else 'M5 XNU arm_init entry'
               selector = '_arm_init+0x40' if prologue else '_arm_init'
+              if os.environ.get('ARM_INIT_FIXUP_PROBE') == 'true':
+                  title, selector = 'M5 XNU before first fixup', '_arm_init+0x548'
               payload.update(entry_probe_reset_at_function=selector)
               options = f'-1\nentry_probe_reset_at_function = "{selector}"'
           else:
@@ -461,7 +472,9 @@ jobs:
           ./unixnu build payload \
             --trust-cache "$RUNNER_TEMP/trustcache" \
             --data-ramdisk "$RUNNER_TEMP/data.dbr" "${probe_args[@]}"
-          if [ "$ARM_INIT_PROLOGUE_PROBE" = true ]; then
+          if [ "$ARM_INIT_FIXUP_PROBE" = true ]; then
+            grep -F 'stage 4 reset at offset _arm_init+0x548' "$WORK/logs/payload-patch.log"
+          elif [ "$ARM_INIT_PROLOGUE_PROBE" = true ]; then
             grep -F 'stage 4 reset at offset _arm_init+0x40' "$WORK/logs/payload-patch.log"
           elif [ "$ARM_INIT_PROBE" = true ]; then
             grep -F 'stage 4 reset at entry of _arm_init' "$WORK/logs/payload-patch.log"
