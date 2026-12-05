@@ -203,6 +203,18 @@ def function_range(symbols, name):
     raise SystemExit(f'No symbol {name} in the kernel')
 
 
+def function_reset_site(symbols, selector):
+    name, separator, offset_text = selector.partition('+')
+    start, end = function_range(symbols, name)
+    try:
+        offset = int(offset_text, 0) if separator else 0
+    except ValueError:
+        raise SystemExit(f'Invalid function offset: {selector}') from None
+    if offset < 0 or offset % 4 or start + offset >= end:
+        raise SystemExit(f'Offset must identify an instruction inside {name}: {selector}')
+    return start + offset
+
+
 def find_call(data, symbols, function, name, occurrence):
     """The VA and target of the Nth `bl name` inside FUNCTION."""
     hits = []
@@ -541,8 +553,8 @@ def main():
                         help='with --fill-screen: paint this many pixels instead of the handed-over geometry')
     parser.add_argument('--reset-at-entry', action='store_true',
                         help='wait --reset-delay seconds at kernel entry, then issue PSCI SYSTEM_RESET and park')
-    parser.add_argument('--reset-at-function', metavar='SYMBOL',
-                        help='reset at the first instruction of SYMBOL instead of stage 3')
+    parser.add_argument('--reset-at-function', metavar='SYMBOL[+OFFSET]',
+                        help='reset at a function entry or aligned byte offset instead of stage 3')
     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
     parser.add_argument('--in', dest='function', default='_arm_init', help='function that makes the call (default _arm_init)')
     args = parser.parse_args()
@@ -624,9 +636,10 @@ def main():
     elif args.no_reset:
         description = 'no reset probe'
     elif args.reset_at_function:
-        site, _ = function_range(kernel_symbols(args.kernel), args.reset_at_function)
+        site = function_reset_site(kernel_symbols(args.kernel), args.reset_at_function)
         sites.append((site, 4, {}))
-        description = f'stage 4 reset at entry of {args.reset_at_function} (at {site:#x})'
+        position = 'offset' if '+' in args.reset_at_function else 'entry of'
+        description = f'stage 4 reset at {position} {args.reset_at_function} (at {site:#x})'
     elif args.reset_after:
         symbols = kernel_symbols(args.kernel)
         call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
