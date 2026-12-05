@@ -61,6 +61,10 @@ on:
         description: Reset at the first instruction of arm_init after the MMU handoff
         type: boolean
         default: false
+      kc_header_probe:
+        description: With platform_init_before, reset before arm_init sets the kernel collection header
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -132,6 +136,7 @@ jobs:
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
+          KC_HEADER_PROBE: ${{ inputs.kc_header_probe }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
@@ -150,6 +155,9 @@ jobs:
           fi
           if [ "$PLATFORM_INIT_BEFORE" = true ] && [ "$PLATFORM_INIT_PROBE" != true ]; then
             fail "platform_init_before requires platform_init_probe"
+          fi
+          if [ "$KC_HEADER_PROBE" = true ] && [ "$PLATFORM_INIT_BEFORE" != true ]; then
+            fail "kc_header_probe requires platform_init_before"
           fi
           if [ "$ARM_INIT_PROBE" = true ] && { [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; }; then
             fail "Select only one XNU diagnostic checkpoint"
@@ -385,6 +393,7 @@ jobs:
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           ARM_INIT_PROBE: ${{ inputs.arm_init_probe }}
+          KC_HEADER_PROBE: ${{ inputs.kc_header_probe }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
           probe_args=()
@@ -412,10 +421,13 @@ jobs:
               payload.update(entry_probe_reset_delay=delay)
               options = f'-1\nentry_probe_reset_delay = {delay}'
           if platform_init:
-              payload.update(entry_probe_reset_after='_PE_init_platform', entry_probe_reset_in='_arm_init')
-              options += '\nentry_probe_reset_after = "_PE_init_platform"\nentry_probe_reset_in = "_arm_init"'
+              kc_header = os.environ.get('KC_HEADER_PROBE') == 'true'
+              callee = '_PE_set_kc_header' if kc_header else '_PE_init_platform'
+              payload.update(entry_probe_reset_after=callee, entry_probe_reset_in='_arm_init')
+              options += f'\nentry_probe_reset_after = "{callee}"\nentry_probe_reset_in = "_arm_init"'
               if os.environ.get('PLATFORM_INIT_BEFORE') == 'true':
-                  title = 'M5 V0 RAM XNU before platform-init probe'
+                  title = ('M5 XNU before KC header' if kc_header
+                           else 'M5 V0 RAM XNU before platform-init probe')
                   payload.update(entry_probe_reset_before=True)
                   options += '\nentry_probe_reset_before = true'
           payload['title'] = title
@@ -439,6 +451,8 @@ jobs:
             grep -F 'stage 4 reset at entry of _arm_init' "$WORK/logs/payload-patch.log"
           elif [ "$POST_MMU_PROBE" = true ]; then
             grep -F 'stage 3 reset 17 s after the MMU is on' "$WORK/logs/payload-patch.log"
+          elif [ "$KC_HEADER_PROBE" = true ]; then
+            grep -F 'stage 4 reset before call #1 to _PE_set_kc_header in _arm_init' "$WORK/logs/payload-patch.log"
           elif [ "$PLATFORM_INIT_BEFORE" = true ]; then
             grep -F 'stage 4 reset before call #1 to _PE_init_platform in _arm_init' "$WORK/logs/payload-patch.log"
           elif [ "$PLATFORM_INIT_PROBE" = true ]; then
