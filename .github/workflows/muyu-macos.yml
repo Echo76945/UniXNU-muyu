@@ -83,7 +83,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: 5fb27f3eece0512210eecfea18c551600db8e5b3
+      SOURCE_REF: d67634316029b99579c425fe548a9290a10e7c77
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 449ae0d32dd6896e465974000739d2ef27dbe5ea
       DATA_SEED_REPOSITORY: ${{ github.repository }}
@@ -120,6 +120,7 @@ jobs:
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
+          python3 scripts/unixnu/test_ipsw.py
           fail() { echo "::error::$1"; exit 1; }
           [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "source_repository must be owner/name"
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "source_ref must be a lowercase 40-character commit"
