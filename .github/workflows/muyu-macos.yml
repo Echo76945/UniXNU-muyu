@@ -53,6 +53,10 @@ on:
         description: Reset 23 seconds after the first XNU platform initialization call returns
         type: boolean
         default: false
+      platform_init_before:
+        description: With platform_init_probe, reset immediately before the first platform initialization call
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -122,6 +126,7 @@ jobs:
           HAS_PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE != '' }}
           POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
+          PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
@@ -137,6 +142,9 @@ jobs:
           [ -d "$DEVELOPER_DIR" ] || fail "Xcode not found at $DEVELOPER_DIR; installed: $(printf '%s ' /Applications/Xcode_*.app)"
           if [ "$POST_MMU_PROBE" = true ] && [ "$PLATFORM_INIT_PROBE" = true ]; then
             fail "Select only one XNU diagnostic checkpoint"
+          fi
+          if [ "$PLATFORM_INIT_BEFORE" = true ] && [ "$PLATFORM_INIT_PROBE" != true ]; then
+            fail "platform_init_before requires platform_init_probe"
           fi
           if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; then
             [ "$STEPS" = 'kernel payload' ] && [ "$DEFCONFIG" = muyu-userland_defconfig ] ||
@@ -362,6 +370,7 @@ jobs:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
           PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
+          PLATFORM_INIT_BEFORE: ${{ inputs.platform_init_before }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
           probe_args=()
@@ -385,6 +394,10 @@ jobs:
           if platform_init:
               payload.update(entry_probe_reset_after='_PE_init_platform', entry_probe_reset_in='_arm_init')
               options += '\nentry_probe_reset_after = "_PE_init_platform"\nentry_probe_reset_in = "_arm_init"'
+              if os.environ.get('PLATFORM_INIT_BEFORE') == 'true':
+                  title = 'M5 V0 RAM XNU before platform-init probe'
+                  payload.update(title=title, entry_probe_reset_before=True)
+                  options += '\nentry_probe_reset_before = true'
           updated, count = re.subn(r'(?ms)(^\[payload\]\s*\n.*?^timeout = )0$',
                                    lambda match: match[1] + options, original, count=1)
           updated, title_count = re.subn(r'(?m)^title = "muyu first boot: source 4K XNU to console"$',
@@ -403,6 +416,8 @@ jobs:
             --data-ramdisk "$RUNNER_TEMP/data.dbr" "${probe_args[@]}"
           if [ "$POST_MMU_PROBE" = true ]; then
             grep -F 'stage 3 reset 17 s after the MMU is on' "$WORK/logs/payload-patch.log"
+          elif [ "$PLATFORM_INIT_BEFORE" = true ]; then
+            grep -F 'stage 4 reset before call #1 to _PE_init_platform in _arm_init' "$WORK/logs/payload-patch.log"
           elif [ "$PLATFORM_INIT_PROBE" = true ]; then
             grep -F 'stage 4 reset after call #1 to _PE_init_platform in _arm_init' "$WORK/logs/payload-patch.log"
           fi
