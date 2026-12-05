@@ -49,6 +49,10 @@ on:
         description: Build a diagnostic payload that resets 17 seconds after the XNU MMU checkpoint
         type: boolean
         default: false
+      platform_init_probe:
+        description: Reset 23 seconds after the first XNU platform initialization call returns
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -117,6 +121,7 @@ jobs:
           DATA_SEED_PACKED_SHA256: ${{ inputs.data_seed_packed_sha256 }}
           HAS_PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE != '' }}
           POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
+          PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
         run: |
           python3 scripts/unixnu/test_boot_template.py
           python3 scripts/unixnu/test_kernel.py
@@ -130,12 +135,15 @@ jobs:
           [ -f device/board.toml ] || fail "the device repository has no board.toml"
           [ -f "device/configs/$DEFCONFIG" ] || fail "device/configs/$DEFCONFIG not found: $(cd device/configs 2>/dev/null && printf '%s ' *_defconfig)"
           [ -d "$DEVELOPER_DIR" ] || fail "Xcode not found at $DEVELOPER_DIR; installed: $(printf '%s ' /Applications/Xcode_*.app)"
-          if [ "$POST_MMU_PROBE" = true ]; then
+          if [ "$POST_MMU_PROBE" = true ] && [ "$PLATFORM_INIT_PROBE" = true ]; then
+            fail "Select only one XNU diagnostic checkpoint"
+          fi
+          if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; then
             [ "$STEPS" = 'kernel payload' ] && [ "$DEFCONFIG" = muyu-userland_defconfig ] ||
-              fail "The post-MMU diagnostic requires muyu-userland_defconfig and kernel payload"
+              fail "XNU diagnostics require muyu-userland_defconfig and kernel payload"
             profile_url=$(python3 -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("profiles/os/ipados-27.0.1-24A446/profile.toml").read_text())["ipsw"]["url"])')
             if [ -n "$UNIXNU_IPSW" ] && [ "$UNIXNU_IPSW" != "$profile_url" ]; then
-              fail "For the post-MMU diagnostic, omit ipsw_url or use the exact URL from the pinned 24A446 OS profile"
+              fail "For XNU diagnostics, omit ipsw_url or use the exact URL from the pinned 24A446 OS profile"
             fi
             UNIXNU_IPSW="$profile_url"
             printf 'UNIXNU_IPSW=%s\n' "$UNIXNU_IPSW" >> "$GITHUB_ENV"
@@ -353,12 +361,13 @@ jobs:
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           POST_MMU_PROBE: ${{ inputs.post_mmu_probe }}
+          PLATFORM_INIT_PROBE: ${{ inputs.platform_init_probe }}
           WORK: ${{ steps.check.outputs.work }}
         run: |
           probe_args=()
-          if [ "$POST_MMU_PROBE" = true ]; then
+          if [ "$POST_MMU_PROBE" = true ] || [ "$PLATFORM_INIT_PROBE" = true ]; then
             python3 - <<'PY'
-          import re, tomllib
+          import os, re, tomllib
           from pathlib import Path
           path = Path('device/board.toml')
           original = path.read_text(encoding='utf-8')
@@ -367,16 +376,22 @@ jobs:
           if (payload.get('timeout') != 0 or payload.get('panic_screen') is not True
                   or any(key.startswith('entry_probe_reset_') for key in payload)):
               raise SystemExit('Unexpected baseline payload probe settings')
-          # The panic renderer and stage 3 cannot share the available kernel padding.
-          payload.update(timeout=-1, title='M5 V0 RAM XNU post-MMU probe',
-                         entry_probe_reset_delay=17, panic_screen=False)
+          # Keep the panic renderer out of the timed diagnostic images.
+          platform_init = os.environ.get('PLATFORM_INIT_PROBE') == 'true'
+          title = 'M5 V0 RAM XNU platform-init probe' if platform_init else 'M5 V0 RAM XNU post-MMU probe'
+          delay = 23 if platform_init else 17
+          payload.update(timeout=-1, title=title, entry_probe_reset_delay=delay, panic_screen=False)
+          options = f'-1\nentry_probe_reset_delay = {delay}'
+          if platform_init:
+              payload.update(entry_probe_reset_after='_PE_init_platform', entry_probe_reset_in='_arm_init')
+              options += '\nentry_probe_reset_after = "_PE_init_platform"\nentry_probe_reset_in = "_arm_init"'
           updated, count = re.subn(r'(?ms)(^\[payload\]\s*\n.*?^timeout = )0$',
-                                   r'\g<1>-1\nentry_probe_reset_delay = 17', original, count=1)
+                                   lambda match: match[1] + options, original, count=1)
           updated, title_count = re.subn(r'(?m)^title = "muyu first boot: source 4K XNU to console"$',
-                                         'title = "M5 V0 RAM XNU post-MMU probe"', updated, count=1)
+                                         f'title = "{title}"', updated, count=1)
           updated, screen_count = re.subn(r'(?m)^panic_screen = true$', 'panic_screen = false', updated)
           if (count, title_count, screen_count) != (1, 1, 1) or tomllib.loads(updated) != expected:
-              raise SystemExit('Could not apply the post-MMU payload settings')
+              raise SystemExit('Could not apply the diagnostic payload settings')
           path.write_text(updated, encoding='utf-8')
           PY
             probe_args=(--kernel-arg muyu-source-storage=0 --kernel-arg native-ufs-root=0
@@ -388,6 +403,8 @@ jobs:
             --data-ramdisk "$RUNNER_TEMP/data.dbr" "${probe_args[@]}"
           if [ "$POST_MMU_PROBE" = true ]; then
             grep -F 'stage 3 reset 17 s after the MMU is on' "$WORK/logs/payload-patch.log"
+          elif [ "$PLATFORM_INIT_PROBE" = true ]; then
+            grep -F 'stage 4 reset after call #1 to _PE_init_platform in _arm_init' "$WORK/logs/payload-patch.log"
           fi
 
       - name: Export the Apple-derived outputs
