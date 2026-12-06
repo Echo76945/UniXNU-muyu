@@ -164,7 +164,9 @@ void native_legacy_frame_colors_observed(const uint32_t *colors,const uint64_t *
 struct SwapEvent {uint64_t submitted,offered,done;uint32_t number;};
 static SwapEvent swapEvents[64];static uint32_t swapEventCount;
 extern "C" void native_legacy_swap_stage(unsigned stage) {
-    const uint64_t now=probeNowUs();
+    uint64_t nanoseconds;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &nanoseconds);
+    const uint64_t now = nanoseconds / 1000;
     uint32_t total=swapEventCount;
     if(stage==0) {
         SwapEvent &e=swapEvents[total%64];e={now,0,0,total+1};swapEventCount=total+1;return;
