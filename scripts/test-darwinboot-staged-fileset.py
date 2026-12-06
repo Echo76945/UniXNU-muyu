@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Exercise the firmware's staged-fileset checks with reordered segments."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+PREAMBLE = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint64_t UINT64;
+typedef uint32_t UINT32;
+typedef uint8_t UINT8;
+typedef size_t UINTN;
+typedef int EFI_STATUS;
+#define STATIC static
+#define CONST const
+#define EFI_SUCCESS 0
+#define EFI_LOAD_ERROR 1
+#define EFI_CRC_ERROR 2
+#define MAX_SEGMENTS 64
+#define CompareMem memcmp
+static UINT32 U32(const void *p) { UINT32 v; memcpy(&v, p, 4); return v; }
+static void put32(void *p, UINT32 v) { memcpy(p, &v, 4); }
+'''
+
+TEST = r'''
+static void check(const UINT8 *file, UINT8 *ram, const KERNEL *k, EFI_STATUS want, UINT32 count) {
+    UINT32 observed = UINT32_MAX;
+    assert(VerifyStagedFileset(file, k, (UINT64)(UINTN)ram, &observed) == want);
+    assert(observed == count);
+}
+
+int main(void) {
+    enum { PAGE = 4096 };
+    UINT8 file[3 * PAGE] = {0};
+    UINT8 ram[sizeof(file)] = {0};
+    KERNEL k = {0};
+    k.Base = UINT64_C(0xfffffff007004000);
+    k.Count = 3;
+    k.Segments[0] = (SEGMENT){k.Base, PAGE, 0, PAGE, 5};
+    k.Segments[1] = (SEGMENT){k.Base + 2 * PAGE, PAGE, PAGE, PAGE, 1};
+    k.Segments[2] = (SEGMENT){k.Base + PAGE, PAGE, 2 * PAGE, PAGE, 3};
+    // The fileset describes a chained-fixup blob in the second file segment,
+    // mapped as the third page. The second RAM page deliberately stays zero.
+    put32(file + 12, 12);
+    put32(file + 20, 16);
+    put32(file + 32, UINT32_C(0x80000034));
+    put32(file + 36, 16);
+    put32(file + 40, PAGE + 128);
+    put32(file + 44, 80);
+    put32(file + PAGE + 132, 28);
+    put32(file + PAGE + 156, 10);
+    memcpy(ram, file, PAGE);
+    memcpy(ram + 2 * PAGE, file + PAGE, PAGE);
+    check(file, ram, &k, EFI_SUCCESS, 10);
+
+    // Corruption can affect the count or any other file-backed segment.
+    ram[2 * PAGE + 156] ^= 0x0a;
+    check(file, ram, &k, EFI_CRC_ERROR, 0);
+    ram[2 * PAGE + 156] ^= 0x0a;
+    ram[PAGE + 100] = 1;
+    check(file, ram, &k, EFI_CRC_ERROR, 0);
+    ram[PAGE + 100] = 0;
+
+    // An identical staged copy is still rejected if the starts table is
+    // missing, truncated, or outside this segment.
+    put32(file + PAGE + 156, 0);
+    put32(ram + 2 * PAGE + 156, 0);
+    check(file, ram, &k, EFI_LOAD_ERROR, 0);
+    put32(file + PAGE + 156, 13);
+    put32(ram + 2 * PAGE + 156, 13);
+    check(file, ram, &k, EFI_LOAD_ERROR, 0);
+    put32(file + PAGE + 132, 77);
+    put32(ram + 2 * PAGE + 132, 77);
+    check(file, ram, &k, EFI_LOAD_ERROR, 0);
+    put32(file + 40, 2 * PAGE - 30);
+    put32(ram + 40, 2 * PAGE - 30);
+    check(file, ram, &k, EFI_LOAD_ERROR, 0);
+
+    put32(file + 12, 2);
+    check(file, ram, &k, EFI_SUCCESS, 0);
+    puts("PASS: staged bytes, reordered fixups, corruption, and bounded starts table");
+}
+'''
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('darwinboot', type=Path)
+    parser.add_argument('--cc', default='clang')
+    args = parser.parse_args()
+    source = (args.darwinboot / 'DarwinBootPkg/Driver/DarwinBoot.c').read_text(encoding='utf-8')
+    types = source[source.index('typedef struct {'):source.index('STATIC EFI_HANDLE')]
+    check = source[source.index('STATIC\nEFI_STATUS\nVerifyStagedFileset'):
+                   source.index('STATIC\nBOOLEAN\nAdtNode')]
+    with tempfile.TemporaryDirectory(prefix='muyu-staged-fileset-') as name:
+        root = Path(name)
+        test = root / 'staged-fileset.c'
+        exe = root / ('staged-fileset.exe' if os.name == 'nt' else 'staged-fileset')
+        test.write_text(PREAMBLE + types + check + TEST, encoding='utf-8')
+        subprocess.run([args.cc, '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        str(test), '-o', str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+
+
+if __name__ == '__main__':
+    main()

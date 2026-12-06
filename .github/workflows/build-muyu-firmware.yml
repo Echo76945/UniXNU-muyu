@@ -17,6 +17,7 @@ on:
       - scripts/verify-firmware-fd.py
       - scripts/test-verify-firmware-fd.py
       - scripts/verify-darwinboot-stage-probe.py
+      - scripts/test-darwinboot-staged-fileset.py
       - scripts/verify-unixnu-handoff-probe.py
       - firmware/unixnu-diagnostic.toml
       - scripts/verify-bds-direct-unixnu-start.py
@@ -157,7 +158,11 @@ jobs:
           test -z "$(git -C unixnu/drivers/DarwinBoot status --porcelain)"
           git -C unixnu/drivers/DarwinBoot apply --check "$patch"
           git -C unixnu/drivers/DarwinBoot apply "$patch"
+          staged_patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-darwinboot-staged-fileset.patch"
+          git -C unixnu/drivers/DarwinBoot apply --check "$staged_patch"
+          git -C unixnu/drivers/DarwinBoot apply "$staged_patch"
           git -C unixnu/drivers/DarwinBoot diff --check
+          python3 device/scripts/test-darwinboot-staged-fileset.py unixnu/drivers/DarwinBoot
           python3 device/scripts/verify-darwinboot-stage-probe.py \
             unixnu/drivers/DarwinBoot \
             --json "$RUNNER_TEMP/darwinboot-stage-probe-verification.json"
@@ -1042,6 +1047,7 @@ jobs:
             echo "fv_config_fdf_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-fv-config-fdf.patch | awk '{print $1}')"
             echo "fv_diagnostic_config_sha256=$(shasum -a 256 device/firmware/unixnu-diagnostic.toml | awk '{print $1}')"
             echo "stage_probe_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-darwinboot-stage-probe.patch | awk '{print $1}')"
+            echo "staged_fileset_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-darwinboot-staged-fileset.patch | awk '{print $1}')"
             echo "bds_direct_start_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-bds-direct-unixnu-start.patch | awk '{print $1}')"
             echo "sec_entry_arg_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-sec-entry-arg.patch | awk '{print $1}')"
             echo "abl_boot_memory_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-reserve-abl-boot-memory.patch | awk '{print $1}')"

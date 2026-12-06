@@ -1,0 +1,114 @@
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -353,6 +353,72 @@
+   return Found ? EFI_SUCCESS : EFI_LOAD_ERROR;
+ }
+ 
++// Compare the staged collection and decode the starts table from its loaded
++// address. The file offset alone is not an address: the fileset's segment
++// order in the file differs from its address order in RAM.
++STATIC
++EFI_STATUS
++VerifyStagedFileset (
++  CONST UINT8  *Image,
++  CONST KERNEL *Kernel,
++  UINT64        Address,
++  UINT32       *ChainCount
++  )
++{
++  CONST SEGMENT  *Segment;
++  CONST UINT8    *Staged;
++  CONST UINT8    *Fixups;
++  UINTN           Index;
++  UINTN           Offset;
++  UINTN           End;
++  UINT32          DataOffset;
++  UINT32          DataSize;
++  UINT32          StartsOffset;
++  UINT32          Count;
++
++  *ChainCount = 0;
++  if (U32 (Image + 12) != 12) { return EFI_SUCCESS; }
++  for (Index = 0; Index < Kernel->Count; Index++) {
++    Segment = &Kernel->Segments[Index];
++    Staged = (CONST UINT8 *)(UINTN)(Address + Segment->Address - Kernel->Base);
++    if ((Segment->FileSize != 0) &&
++        (CompareMem (Staged, Image + Segment->FileOffset, (UINTN)Segment->FileSize) != 0)) {
++      return EFI_CRC_ERROR;
++    }
++  }
++
++  // ParseKernel already checked the complete load-command and segment bounds.
++  Fixups = NULL;
++  DataSize = 0;
++  for (Offset = 32, End = 32 + U32 (Image + 20); Offset < End; Offset += U32 (Image + Offset + 4)) {
++    if (U32 (Image + Offset) != 0x80000034) { continue; }
++    if ((Fixups != NULL) || (U32 (Image + Offset + 4) != 16)) { return EFI_LOAD_ERROR; }
++    DataOffset = U32 (Image + Offset + 8);
++    DataSize = U32 (Image + Offset + 12);
++    if (DataSize < 28) { return EFI_LOAD_ERROR; }
++    for (Index = 0; Index < Kernel->Count; Index++) {
++      Segment = &Kernel->Segments[Index];
++      if ((DataOffset >= Segment->FileOffset) &&
++          (DataOffset - Segment->FileOffset <= Segment->FileSize) &&
++          (DataSize <= Segment->FileSize - (DataOffset - Segment->FileOffset))) {
++        if (Fixups != NULL) { return EFI_LOAD_ERROR; }
++        Fixups = (CONST UINT8 *)(UINTN)(Address + Segment->Address - Kernel->Base +
++                                        DataOffset - Segment->FileOffset);
++      }
++    }
++    if (Fixups == NULL) { return EFI_LOAD_ERROR; }
++  }
++  if (Fixups == NULL) { return EFI_SUCCESS; }
++  StartsOffset = U32 (Fixups + 4);
++  if ((StartsOffset < 28) || (StartsOffset > DataSize - sizeof (UINT32))) { return EFI_LOAD_ERROR; }
++  Count = U32 (Fixups + StartsOffset);
++  if ((Count == 0) || (Count > (DataSize - StartsOffset - sizeof (UINT32)) / sizeof (UINT32))) {
++    return EFI_LOAD_ERROR;
++  }
++  *ChainCount = Count;
++  return EFI_SUCCESS;
++}
++
+ STATIC
+ BOOLEAN
+ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset)
+@@ -871,6 +937,8 @@
+   UINTN                           PolicySize;
+   UINTN                           PolicyOffset;
+   UINT64                          PolicyAddress;
++  UINT32                          ChainCount;
++  CHAR16                          StageLine[96];
+   DARWIN_BOOT_ARGS                *Args;
+   EFI_MEMORY_DESCRIPTOR           *Map;
+   UINTN                           Capacity;
+@@ -1094,6 +1162,16 @@
+     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + PolicyOffset + 8), PolicySize);
+     FreePool (Policies); Policies = NULL;
+   }
++  // Check DRAM after cleaning and invalidating the occupied image. Leave
++  // DarwinEnter's final cache maintenance and exception state unchanged.
++  if (U32 (Image + 12) == 12) { DarwinFlush (Address, Used); }
++  Status = VerifyStagedFileset ((CONST UINT8 *)Image, &Kernel, Address, &ChainCount);
++  if (EFI_ERROR (Status)) {
++    UnicodeSPrint (StageLine, sizeof (StageLine), L"KC MEMORY CHECK FAILED: %r PA %lx", Status, Address);
++    DiagDraw (StageLine, 3);
++    DEBUG ((DEBUG_ERROR, "DARWINBOOT: staged collection verification failed: %r\n", Status));
++    goto Fail;
++  }
+   FreePool (Image); Image = NULL;
+   FreePool (Tree); Tree = NULL;
+   FreePool (TreePath); TreePath = NULL;
+@@ -1176,6 +1254,11 @@
+   DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
+   DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green bar across the top\nmarks the loader handoff before the kernel branch.\n"));
+   StageProbeMark (Video, 4);
++  // Keep the address and count visible below the firmware's top green bar.
++  if (ChainCount != 0) {
++    UnicodeSPrint (StageLine, sizeof (StageLine), L"KC MEMORY OK  PA %lx  CHAIN SEGMENTS %u", Address, ChainCount);
++    DiagDraw (StageLine, 3);
++  }
+   for (Attempt = 0; Attempt < 3; Attempt++) {
+     MapSize = Capacity;
+     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
