@@ -1,21 +1,31 @@
---- a/osfmk/kern/thread.c	2026-11-05 18:58:49
-+++ b/osfmk/kern/thread.c	2026-11-05 18:58:52
-@@ -4439,3 +4439,18 @@
- 	thread->t_dtrace_flags |= TH_DTRACE_EXECSUCCESS;
- }
- #endif /* CONFIG_DTRACE */
-+
+--- a/osfmk/kern/stack.c
++++ b/osfmk/kern/stack.c
+@@ -154,6 +154,13 @@ roundup_pow2(vm_offset_t size)
+ static vm_offset_t stack_alloc_internal(void);
+ static void stack_free_stack(vm_offset_t);
+ 
 +/*
-+ * The alignment shift of a kernel stack allocation: 32 KiB, so a stack region is always aligned to
-+ * 1 << 15 bytes. A 16 KiB-page Apple kernel derives this from the page shift; this port runs a 4 KiB
-+ * kernel on the same 32 KiB-aligned allocations, so the number is not PAGE_SHIFT.
-+ *
-+ * One original component reads it as a page shift for its own bounds check: AppleMobileFileIntegrity
-+ * keeps PAGE_SHIFT_CONST in a GOT slot, and its only reader is CoreEntitlements' DER iterator, which
-+ * tests sp & ((1 << *slot) - 1) < 0x80 and reports "out of stack" below that. On this kernel a stack
-+ * starts 8 KiB into a 32 KiB-aligned region, so the page shift (and 14) makes that test fail at fixed
-+ * call depths (OSEntitlements copyDictionary failed with 14 on the exec path). The prelink binds that
-+ * one GOT slot to this symbol instead, for which sp & mask stays at least 8 KiB inside any stack; the
-+ * other components keep PAGE_SHIFT_CONST for page arithmetic.
++ * AMFI measures stack room using the allocation's alignment shift. XnuPrelink
++ * binds its CoreEntitlements reader to this value so the page shift remains
++ * available to the other components for page arithmetic.
 + */
-+int unixnu_kernel_stack_shift = 15;
++__attribute__((used)) SECURITY_READ_ONLY_LATE(uint32_t) unixnu_kernel_stack_shift;
++
+ static void
+ stack_init(void)
+ {
+@@ -173,8 +180,13 @@ stack_init(void)
+ 		    (void *) kernel_stack_size, PAGE_SIZE);
+ 	}
+ 
+-	stack_addr_mask = roundup_pow2(kernel_stack_size) - 1;
++	/*
++	 * Fit both lower guard pages, the stack and the upper guard page in one
++	 * aligned region so the masked SP cannot wrap inside the usable stack.
++	 */
++	stack_addr_mask = roundup_pow2(kernel_stack_size + ptoa(3)) - 1;
+ 	kernel_stack_mask = ~stack_addr_mask;
++	unixnu_kernel_stack_shift = (uint32_t)__builtin_ctzl(stack_addr_mask + 1);
+ }
+ STARTUP(TUNABLES, STARTUP_RANK_MIDDLE, stack_init);
+ 

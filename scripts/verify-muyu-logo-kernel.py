@@ -11,6 +11,8 @@ CONSTRUCTOR = '__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass'
 HID = '__ZN11IOHIDDevice10handleOpenEP9IOServicejPv'
 GOP = 'e47c1b8de169cd2bd0b885c7d85e433010e3cdf2'
 ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
+# Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
+AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
 
 
 def sha(path):
@@ -24,7 +26,7 @@ def verify_userland(data):
     collection = Image(data)
     _, off = collection.entries['com.apple.kernel']
     native = Image(data, off)
-    symbols = {name for choices in native.symbols().values() for name in choices}
+    symbols = {name: address for address, choices in native.symbols().items() for name in choices}
     for symbol in ('_pmap_apply_user_tcr', '_pmap_pt_attr_4k_user', '_native_cryptex_os_stage'):
         if symbol not in symbols:
             raise ValueError(f'Linked kernel omits {symbol}')
@@ -32,6 +34,17 @@ def verify_userland(data):
                    b'lockdown_mode_state_public\0', b'Muyu PID 1 backtrace:'):
         if marker not in data:
             raise ValueError(f'Linked kernel omits {marker!r}')
+
+    stack_shift = symbols.get('_unixnu_kernel_stack_shift')
+    if stack_shift is None or native.section(stack_shift)['segment'] != '__DATA_CONST' or \
+            native.read(stack_shift, 4) != bytes(4):
+        raise ValueError('Stack shift must be initialized by stack_init in read-only-late data')
+    slide = int(json.loads(ABI.read_text())['collection_slide'], 16)
+    site = AMFI_STACK_SHIFT_SITE + slide
+    binding = collection.fixups().get(site)
+    if binding != (stack_shift, 0, None, None, None):
+        raise ValueError('CoreEntitlements stack shift site is not bound to the native stack allocator')
+    return {'amfi_stack_shift_site': hex(site), 'stack_shift_symbol': hex(stack_shift)}
 
 
 def verify(kernel, prelink, build):
@@ -96,7 +109,7 @@ def main():
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
     if args.userland:
-        verify_userland((output / 'kernel.macho').read_bytes())
+        report.update(verify_userland((output / 'kernel.macho').read_bytes()))
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')
