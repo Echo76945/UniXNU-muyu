@@ -1,0 +1,202 @@
+diff --git a/Silicon/Silicium/SiliciumPkg/Sec/Sec.c b/Silicon/Silicium/SiliciumPkg/Sec/Sec.c
+--- a/Silicon/Silicium/SiliciumPkg/Sec/Sec.c
++++ b/Silicon/Silicium/SiliciumPkg/Sec/Sec.c
+@@ -15,6 +15,7 @@
+ #include <Library/MemoryMapHelperLib.h>
+ #include <Library/TimerLib.h>
+ #include <Library/HobLib.h>
++#include <Library/FdtLib.h>
+ 
+ #include "Sec.h"
+ 
+@@ -56,13 +57,109 @@ PrintFirmwareVersion (VOID)
+ }
+ #endif
+ 
++typedef struct {
++  UINT64  Start;
++  UINT64  End;
++} BOOT_MEMORY_RANGE;
++
++STATIC
++UINT64
++ReadInitrdAddress (CONST VOID *Fdt, INT32 Chosen, CONST CHAR8 *Name)
++{
++  CONST UINT32  *Cells;
++  INT32         Length;
++
++  Cells = FdtGetProp (Fdt, Chosen, Name, &Length);
++  if (Cells == NULL) {
++    return 0;
++  }
++  if (Length == sizeof (UINT32)) {
++    return Fdt32ToCpu (Cells[0]);
++  }
++  if (Length == 2 * sizeof (UINT32)) {
++    return LShiftU64 (Fdt32ToCpu (Cells[0]), 32) | Fdt32ToCpu (Cells[1]);
++  }
++  return 0;
++}
++
++// The ABL inputs can share the DXE heap. Keep their pages out of both the
++// pre-DXE free span and the later DXE page allocator.
++STATIC
++VOID
++FindBootMemory (
++  IN  UINT64             HeapStart,
++  IN  UINT64             HeapEnd,
++  OUT BOOT_MEMORY_RANGE  Ranges[2]
++  )
++{
++  CONST VOID         *Fdt;
++  UINT32             Size;
++  INT32              Chosen;
++  UINT64             Start;
++  UINT64             End;
++  UINTN              Index;
++  BOOT_MEMORY_RANGE  Temp;
++
++  // The Muyu ABL supplies x0 in low DDR. Check the whole FDT fits there
++  // before using the structure and strings offsets from its header.
++  Ranges[0] = (BOOT_MEMORY_RANGE){ HeapEnd, HeapEnd };
++  Ranges[1] = Ranges[0];
++  if ((gSecEntryArg0 < FixedPcdGet64 (PcdSystemMemoryBase)) ||
++      (gSecEntryArg0 > SIZE_4GB - sizeof (FDT_HEADER)) || (gSecEntryArg0 & 7)) {
++    return;
++  }
++
++  Fdt = (CONST VOID *)(UINTN)gSecEntryArg0;
++  Size = FdtTotalSize (Fdt);
++  if ((Size < sizeof (FDT_HEADER)) || (Size > SIZE_2MB) ||
++      (Size > SIZE_4GB - gSecEntryArg0) || (FdtCheckHeader (Fdt) != 0)) {
++    return;
++  }
++
++  Ranges[0].Start = gSecEntryArg0;
++  Ranges[0].End = gSecEntryArg0 + Size;
++  Chosen = FdtPathOffset (Fdt, "/chosen");
++  if (Chosen >= 0) {
++    Start = ReadInitrdAddress (Fdt, Chosen, "linux,initrd-start");
++    End = ReadInitrdAddress (Fdt, Chosen, "linux,initrd-end");
++    if ((Start >= FixedPcdGet64 (PcdSystemMemoryBase)) && (Start < End) && (End <= SIZE_4GB)) {
++      Ranges[1].Start = Start;
++      Ranges[1].End = End;
++    }
++  }
++
++  for (Index = 0; Index < 2; Index++) {
++    Start = MAX (Ranges[Index].Start, HeapStart);
++    End = MIN (Ranges[Index].End, HeapEnd);
++    Ranges[Index].Start = (Start < End) ? (Start & ~(UINT64)EFI_PAGE_MASK) : HeapEnd;
++    Ranges[Index].End = (Start < End) ? ALIGN_VALUE (End, EFI_PAGE_SIZE) : HeapEnd;
++  }
++  if (Ranges[1].Start < Ranges[0].Start) {
++    Temp = Ranges[0];
++    Ranges[0] = Ranges[1];
++    Ranges[1] = Temp;
++  }
++  if (Ranges[1].Start <= Ranges[0].End) {
++    Ranges[0].End = MAX (Ranges[0].End, Ranges[1].End);
++    Ranges[1].Start = HeapEnd;
++    Ranges[1].End = HeapEnd;
++  }
++}
++
+ STATIC
+ EFI_STATUS
+ InitializeMemory (VOID)
+ {
+   EFI_STATUS                    Status;
+-  EFI_MEMORY_REGION_DESCRIPTOR  UefiMemoryRegion;
++  EFI_MEMORY_REGION_DESCRIPTOR  UefiMemoryRegion = {0};
+   EFI_HOB_HANDOFF_INFO_TABLE   *HobList;
++  BOOT_MEMORY_RANGE             Ranges[2];
++  UINT64                        HeapEnd;
++  UINT64                        FreeStart;
++  UINT64                        FreeSize;
++  UINT64                        Cursor;
++  UINT64                        Limit;
++  UINTN                         Index;
+ 
+   // Locate "DXE Heap" Memory Region
+   LocateMemoryRegionByName ("DXE Heap", &UefiMemoryRegion);
+@@ -73,14 +170,41 @@ InitializeMemory (VOID)
+   UINTN UefiMemorySize = UefiMemoryRegion.Length;
+ 
+   // Verify UEFI Memory Base
+-  if (UefiMemoryBase == 0 && UefiMemorySize == 0) {
++  if ((UefiMemoryBase == 0) || (UefiMemorySize == 0)) {
+     DEBUG ((EFI_D_ERROR, "Failed to Locate \"DXE Heap\" Memory Region!\n"));
+     return EFI_NOT_FOUND;
+   }
+ 
+-  // Initialize HOB List
+-  HobList = HobConstructor ((VOID *)UefiMemoryBase, UefiMemorySize, (VOID *)UefiMemoryBase, (VOID *)(UefiMemoryBase + UefiMemorySize));
++  HeapEnd = UefiMemoryBase + UefiMemorySize;
++  FindBootMemory (UefiMemoryBase, HeapEnd, Ranges);
++
++  // Start the HOB list and pre-DXE allocations in the largest free span.
++  FreeStart = UefiMemoryBase;
++  FreeSize = 0;
++  Cursor = UefiMemoryBase;
++  for (Index = 0; Index <= ARRAY_SIZE (Ranges); Index++) {
++    Limit = (Index < ARRAY_SIZE (Ranges)) ? Ranges[Index].Start : HeapEnd;
++    if (Limit - Cursor > FreeSize) {
++      FreeStart = Cursor;
++      FreeSize = Limit - Cursor;
++    }
++    if (Index < ARRAY_SIZE (Ranges)) {
++      Cursor = Ranges[Index].End;
++    }
++  }
++  if (FreeSize == 0) {
++    return EFI_OUT_OF_RESOURCES;
++  }
++  HobList = HobConstructor ((VOID *)UefiMemoryBase, UefiMemorySize,
++                            (VOID *)(UINTN)FreeStart, (VOID *)(UINTN)(FreeStart + FreeSize));
+   PrePeiSetHobList (HobList);
++  for (Index = 0; Index < ARRAY_SIZE (Ranges); Index++) {
++    if (Ranges[Index].Start < Ranges[Index].End) {
++      BuildMemoryAllocationHob (Ranges[Index].Start, Ranges[Index].End - Ranges[Index].Start,
++                                EfiBootServicesData);
++      DEBUG ((EFI_D_WARN, "SEC: preserved ABL pages 0x%llx-0x%llx\n", Ranges[Index].Start, Ranges[Index].End));
++    }
++  }
+ 
+   // Initialize MMU & Memory HOBs
+   Status = MemoryPeim (UefiMemoryBase, UefiMemorySize);
+diff --git a/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf b/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf
+--- a/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf
++++ b/Silicon/Silicium/SiliciumPkg/Sec/Sec.inf
+@@ -46,6 +46,7 @@
+   PrintLib
+   TimerLib
+   HobLib
++  FdtLib
+ 
+ [Ppis]
+   gArmMpCoreInfoPpiGuid
+@@ -63,6 +64,7 @@
+ 
+   gArmTokenSpaceGuid.PcdFdBaseAddress
+   gArmTokenSpaceGuid.PcdFdSize
++  gArmTokenSpaceGuid.PcdSystemMemoryBase
+ 
+   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemManufacturer
+   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemModel
+diff --git a/Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c b/Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c
+--- a/Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c
++++ b/Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c
+@@ -93,8 +93,10 @@ AddHob (IN EFI_MEMORY_REGION_DESCRIPTOR MemoryRegion)
+     BuildResourceDescriptorHob (MemoryRegion.ResourceType, MemoryRegion.ResourceAttribute, MemoryRegion.Address, MemoryRegion.Length);
+   }
+ 
+-  // Build Memory Allocation HOB
+-  if (MemoryRegion.ResourceType == EFI_RESOURCE_SYSTEM_MEMORY || MemoryRegion.MemoryType == EfiRuntimeServicesData) {
++  // Conventional memory is declared by its resource HOB. An allocation HOB
++  // for the whole range would cover the reserved ABL pages inside the heap.
++  if ((MemoryRegion.ResourceType == EFI_RESOURCE_SYSTEM_MEMORY && MemoryRegion.MemoryType != EfiConventionalMemory) ||
++      MemoryRegion.MemoryType == EfiRuntimeServicesData) {
+     BuildMemoryAllocationHob (MemoryRegion.Address, MemoryRegion.Length, MemoryRegion.MemoryType);
+   }
+ }

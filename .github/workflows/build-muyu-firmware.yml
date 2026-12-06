@@ -584,6 +584,13 @@ jobs:
             Mu-Silicium \
             --json "$RUNNER_TEMP/mu-sec-entry-arg-verification.json"
 
+      - name: Preserve the ABL boot inputs before SEC allocations
+        run: |
+          patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-reserve-abl-boot-memory.patch"
+          git -C Mu-Silicium apply --ignore-space-change --check "$patch"
+          git -C Mu-Silicium apply --ignore-space-change "$patch"
+          git -C Mu-Silicium -c core.whitespace=cr-at-eol diff --check
+
       - name: Configure muyu
         working-directory: unixnu
         run: |
@@ -1037,6 +1044,7 @@ jobs:
             echo "stage_probe_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-darwinboot-stage-probe.patch | awk '{print $1}')"
             echo "bds_direct_start_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-bds-direct-unixnu-start.patch | awk '{print $1}')"
             echo "sec_entry_arg_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-sec-entry-arg.patch | awk '{print $1}')"
+            echo "abl_boot_memory_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-reserve-abl-boot-memory.patch | awk '{print $1}')"
             echo "unixnu_diff_sha256=$(shasum -a 256 "$artifact/unixnu.diff" | awk '{print $1}')"
             echo "darwinboot_diff_sha256=$(shasum -a 256 "$artifact/darwinboot.diff" | awk '{print $1}')"
             echo "mu_silicium_diff_sha256=$(shasum -a 256 "$artifact/mu-silicium.diff" | awk '{print $1}')"
