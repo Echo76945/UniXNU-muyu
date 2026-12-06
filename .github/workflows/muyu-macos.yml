@@ -17,6 +17,7 @@ on:
           - kernel payload
           - kernel userdata
           - kernel userdata payload
+          - root-only
         default: kernel
       xcode:
         description: Xcode version of the macos-26 image (/Applications/Xcode_<version>.app)
@@ -94,7 +95,12 @@ defaults:
     shell: bash
 
 jobs:
+  root:
+    if: inputs.steps == 'root-only'
+    uses: ./.github/workflows/muyu-root.yml
+
   build:
+    if: inputs.steps != 'root-only'
     # Pinned to the macOS 26 image family: macos-latest moves between images (macos-15 had an Xcode
     # whose clang rejects the warning options the build passes with -Werror). The Intel image is the
     # same Xcode 26 line and avoids waiting indefinitely for an arm64 slot.

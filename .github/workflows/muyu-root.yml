@@ -1,0 +1,70 @@
+name: Verify the Muyu 24A446 root image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muyu-root-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  root:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: device
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Echo76945/UniXNU
+          ref: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
+          path: unixnu
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - name: Install the pinned AEA key tool
+        run: |
+          tools="$RUNNER_TEMP/ipsw"
+          mkdir -p "$tools"
+          curl -fsSL --retry 3 --output "$tools/ipsw.tar.gz" \
+            https://github.com/blacktop/ipsw/releases/download/v3.1.742/ipsw_3.1.742_macOS_x86_64.tar.gz
+          printf '%s  %s\n' a04adb1e2d619a461042251d04ea2fccb009206d248f64c7da5d56964d8704d0 \
+            "$tools/ipsw.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$tools/ipsw.tar.gz" -C "$tools" ipsw
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Build and read back both OS windows and policy tables
+        working-directory: unixnu
+        run: |
+          output="$RUNNER_TEMP/muyu-root"
+          python3 ../device/scripts/build-muyu-root.py --unixnu . --out "$output"
+          mkdir -p "$RUNNER_TEMP/muyu-root-report"
+          cp "$output"/muyu/ipados-27.0.1-24A446/*/userdata/muyu-root-verification.json \
+             "$RUNNER_TEMP/muyu-root-report/"
+      - name: Upload the root verification report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: muyu-root-24A446-verification
+          path: ${{ runner.temp }}/muyu-root-report/muyu-root-verification.json
+          if-no-files-found: error
+      - name: Retrieve the official Windows AEA tool for local reproduction
+        run: |
+          name=ipsw_3.1.758_windows_x86_64.zip
+          mkdir -p "$RUNNER_TEMP/ipsw-win"
+          curl -fsSL --retry 3 --output "$RUNNER_TEMP/ipsw-win/$name" \
+            "https://github.com/blacktop/ipsw/releases/download/v3.1.758/$name"
+          printf '%s  %s\n' a7a3bb7990e0fbafe1e6b51b7781235fcae6fe5dd52fa5df997cc960b77852e9 \
+            "$RUNNER_TEMP/ipsw-win/$name" | shasum -a 256 -c -
+      - name: Upload the verified public release ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ipsw-v3.1.758-windows-x86-64
+          path: ${{ runner.temp }}/ipsw-win/ipsw_3.1.758_windows_x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
