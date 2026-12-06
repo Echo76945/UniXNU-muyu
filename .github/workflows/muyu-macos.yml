@@ -110,6 +110,8 @@ jobs:
       SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 253fad5731d65b579b16cc82c4bff0c794a85e28
+      LOGO_DEVICE_REF: 421ed8ccc1fcf06f91841f6e31f1668e098fae12
+      GOP_REF: e47c1b8de169cd2bd0b885c7d85e433010e3cdf2
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out the pinned UniXNU source
@@ -119,11 +121,19 @@ jobs:
           ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
+      - name: Select the pinned device revision
+        id: device-ref
+        run: |
+          revision="$DEVICE_REF"
+          if [ "$DEFCONFIG" = muyu-logo_defconfig ]; then revision="$LOGO_DEVICE_REF"; fi
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+          printf 'SELECTED_DEVICE_REF=%s\n' "$revision" >> "$GITHUB_ENV"
+
       - name: Check out the pinned device repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo76945/UniXNU-muyu
-          ref: ${{ env.DEVICE_REF }}
+          ref: ${{ steps.device-ref.outputs.revision }}
           path: device
           token: ${{ secrets.UNIXNU_DEVICE_TOKEN || github.token }}
           persist-credentials: false
@@ -156,7 +166,8 @@ jobs:
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "source_ref must be a lowercase 40-character commit"
           [[ "$DEVICE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "device_ref must be a lowercase 40-character commit"
           [ "$(git rev-parse HEAD)" = "$SOURCE_REF" ] || fail "UniXNU checkout does not match source_ref"
-          [ "$(git -C device rev-parse HEAD)" = "$DEVICE_REF" ] || fail "device checkout does not match device_ref"
+          [[ "$SELECTED_DEVICE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "invalid selected device revision"
+          [ "$(git -C device rev-parse HEAD)" = "$SELECTED_DEVICE_REF" ] || fail "device checkout does not match device_ref"
           [ -f device/board.toml ] || fail "the device repository has no board.toml"
           [ -f "device/configs/$DEFCONFIG" ] || fail "device/configs/$DEFCONFIG not found: $(cd device/configs 2>/dev/null && printf '%s ' *_defconfig)"
           [ -d "$DEVELOPER_DIR" ] || fail "Xcode not found at $DEVELOPER_DIR; installed: $(printf '%s ' /Applications/Xcode_*.app)"
@@ -205,6 +216,12 @@ jobs:
           fi
           if [[ "$STEPS" != *payload* ]] && { [ -n "$DATA_SEED_RUN_ID" ] || [ -n "$DATA_SEED_SOURCE_SHA" ] || [ -n "$DATA_SEED_PACKED_SHA256" ]; }; then
             fail "Data seed inputs only apply to the payload step"
+          fi
+          if [ "$DEFCONFIG" = muyu-logo_defconfig ]; then
+            [ "$STEPS" = kernel ] || fail "The RAM boot display configuration builds a kernel only"
+            [ -z "$UNIXNU_IPSW" ] || fail "Use the pinned 24A446 IPSW for the display configuration"
+            [ "$HAS_PASSPHRASE" = true ] || fail "The display export needs the MUYU_DATA_SEED_PASSPHRASE secret"
+            python3 device/scripts/select-muyu-logo-board.py device/board.toml
           fi
           python3 - <<'PY'
           import os, sys
@@ -385,6 +402,37 @@ jobs:
             dc655bcb2ddfaea214f9ec83659b3fc8d8b658bafac2b5a004fb4179a25c89bf \
             "$RUNNER_TEMP/trustcache" | shasum -a 256 -c -
 
+      - name: Check out the Sheng-qualified GopFramebuffer
+        if: inputs.defconfig == 'muyu-logo_defconfig'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: UniXNU/GopFramebuffer
+          ref: ${{ env.GOP_REF }}
+          path: pinned-gop-framebuffer
+          persist-credentials: false
+
+      - name: Verify the original display ABI
+        if: inputs.defconfig == 'muyu-logo_defconfig'
+        run: |
+          [ "$(git -C pinned-gop-framebuffer rev-parse HEAD)" = "$GOP_REF" ]
+          kernelcache=$(python3 - <<'PY'
+          import sys
+          from contextlib import redirect_stdout
+          sys.path.insert(0, 'scripts')
+          from unixnu import ipsw
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          with redirect_stdout(sys.stderr):
+              ctx = Context(parser().parse_args(['build', 'kernel']))
+              raw = ipsw.kernelcache(ctx, ipsw.Ipsw(ctx))
+          print(raw)
+          PY
+          )
+          test -f "$kernelcache"
+          python3 device/scripts/check-ipados27-abi-fixtures.py \
+            --kernelcache "$kernelcache" --slide 0x1f000000000
+          printf 'UNIXNU_KERNELCACHE=%s\n' "$kernelcache" >> "$GITHUB_ENV"
+
       - name: Build kernel
         id: kernel
         env:
@@ -394,7 +442,19 @@ jobs:
           # The device repository ships only the signed 544-byte policy headers;
           # the full block tables are generated with the userdata image.
           XNU_SOURCE_STORAGE_TABLES: userdata
-        run: ./unixnu build kernel
+        run: |
+          if [ "$DEFCONFIG" = muyu-logo_defconfig ]; then
+            ./unixnu build --local-module "driver:GopFramebuffer=$GITHUB_WORKSPACE/pinned-gop-framebuffer" kernel
+          else
+            ./unixnu build kernel
+          fi
+
+      - name: Verify the linked Muyu display kernel
+        if: inputs.defconfig == 'muyu-logo_defconfig'
+        env:
+          WORK: ${{ steps.check.outputs.work }}
+        run: |
+          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report
 
       - name: Build userdata
         id: userdata
@@ -490,7 +550,7 @@ jobs:
 
       - name: Export the Apple-derived outputs
         id: export
-        if: success() && contains(inputs.steps, 'payload')
+        if: success() && (contains(inputs.steps, 'payload') || inputs.defconfig == 'muyu-logo_defconfig')
         env:
           WORK: ${{ steps.check.outputs.work }}
           EXPORT_PASSPHRASE: ${{ secrets.MUYU_DATA_SEED_PASSPHRASE }}
@@ -500,8 +560,12 @@ jobs:
           export_dir="$RUNNER_TEMP/m5-outputs"
           mkdir -p "$export_dir"
           # Keep the export to build outputs only. The source tree and IPSW stay on the runner.
-          tar -czf "$RUNNER_TEMP/m5-outputs.tar.gz" \
-            -C "$WORK" kernel payload
+          if [ "$DEFCONFIG" = muyu-logo_defconfig ]; then
+            tar -czf "$RUNNER_TEMP/m5-outputs.tar.gz" -C "$WORK" \
+              kernel/kernel.macho kernel/kernel.json kernel/muyu-logo-verification.json kernel/gop-build-report.json
+          else
+            tar -czf "$RUNNER_TEMP/m5-outputs.tar.gz" -C "$WORK" kernel payload
+          fi
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
             -pass env:EXPORT_PASSPHRASE \
             -in "$RUNNER_TEMP/m5-outputs.tar.gz" \
