@@ -26,3 +26,4 @@ zz-muyu-darwin26-spawnattr.patch
 zz-muyu-dyld-fixup-pages.patch
 zz-muyu-gop-cryptex.patch
 zz-muyu-panic-console.patch
+zz-muyu-launchd-compat.patch

@@ -1,0 +1,57 @@
+Port the read-only Lockdown Mode ABI from UniXNU-sheng 1dea4c6.
+Preserve a bounded PID 1 trace on the opt-in console before core dump I/O.
+
+--- a/bsd/kern/lockdown_mode.c
++++ b/bsd/kern/lockdown_mode.c
+@@ -83,6 +83,17 @@
+ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lockdown_mode_init);
+ #endif
+ 
++/* Darwin 26 libSystem queries this name for the initialized Lockdown Mode state. */
++static int
++sysctl_lockdown_mode_state_public SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	int state = get_lockdown_mode_state();
++	return SYSCTL_OUT(req, &state, sizeof(state));
++}
++SYSCTL_PROC(_security_mac, OID_AUTO, lockdown_mode_state_public, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_lockdown_mode_state_public, "I", "Lockdown Mode state");
++
+ int
+ get_lockdown_mode_state(void)
+ {
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2014,9 +2014,6 @@
+ 		prefix_str = prefix_str_buf;
+ 	}
+ 
+-	proc_crash_coredump(p);
+-
+-	sync(p, (void *)NULL, (int *)NULL);
+ #if __arm64__
+ 	uint32_t panic_console = 0;
+ 	if (p == initproc && current_proc() == p &&
+@@ -2025,9 +2022,21 @@
+ 		if (ss) {
+ 			printf("Muyu PID 1: pc=0x%llx lr=0x%llx far=0x%llx esr=0x%x\n",
+ 			    get_saved_state_pc(ss), get_saved_state_lr(ss), get_saved_state_far(ss), get_saved_state_esr(ss));
++			/* Use the native PAC-aware unwinder while the exiting task is still current. */
++			uintptr_t frames[12];
++			struct backtrace_user_info info = BTUINFO_INIT;
++			unsigned int count = backtrace_user(frames, sizeof(frames) / sizeof(frames[0]), NULL, &info);
++			printf("Muyu PID 1 backtrace: %u frames, error=%d flags=0x%x\n",
++			    count, info.btui_error, (unsigned int)info.btui_info);
++			for (unsigned int index = 0; index < count; index++) {
++				printf("Muyu PID 1 #%02u: 0x%lx\n", index, (unsigned long)frames[index]);
++			}
+ 		}
+ 	}
+ #endif
++	proc_crash_coredump(p);
++
++	sync(p, (void *)NULL, (int *)NULL);
+ 	const uint64_t panic_options_mask = DEBUGGER_OPTION_INITPROC_PANIC | DEBUGGER_OPTION_USERSPACE_INITIATED_PANIC;
+ 
+ 	if (p->p_exit_reason == OS_REASON_NULL) {

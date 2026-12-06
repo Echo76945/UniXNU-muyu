@@ -28,7 +28,8 @@ def verify_userland(data):
     for symbol in ('_pmap_apply_user_tcr', '_pmap_pt_attr_4k_user', '_native_cryptex_os_stage'):
         if symbol not in symbols:
             raise ValueError(f'Linked kernel omits {symbol}')
-    for marker in (b'muyu-cryptex-view\0', b'muyu-panic-console\0', b'Muyu first panic', b'Muyu PID 1:'):
+    for marker in (b'muyu-cryptex-view\0', b'muyu-panic-console\0', b'Muyu first panic', b'Muyu PID 1:',
+                   b'lockdown_mode_state_public\0', b'Muyu PID 1 backtrace:'):
         if marker not in data:
             raise ValueError(f'Linked kernel omits {marker!r}')
 
