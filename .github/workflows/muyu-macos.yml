@@ -113,7 +113,7 @@ jobs:
       DEFCONFIG: ${{ inputs.defconfig }}
       STEPS: ${{ inputs.steps }}
       SOURCE_REPOSITORY: Echo76945/UniXNU
-      SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
+      SOURCE_REF: c992b2c7c5d36254819d80a358a02db37b9f2cfe
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 253fad5731d65b579b16cc82c4bff0c794a85e28
       LOGO_DEVICE_REF: bbc4364071c70befabb867f0bfb428ee7ae9bb3f
