@@ -21,3 +21,8 @@ muyu-console-clear.patch
 muyu-source-storage-start.patch
 native-stack-shift.patch
 offline-no-iortc-wait.patch
+zz-muyu-arm64e-user-va.patch
+zz-muyu-darwin26-spawnattr.patch
+zz-muyu-dyld-fixup-pages.patch
+zz-muyu-gop-cryptex.patch
+zz-muyu-panic-console.patch

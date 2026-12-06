@@ -18,6 +18,21 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def verify_userland(data):
+    from kc_image import Image
+
+    collection = Image(data)
+    _, off = collection.entries['com.apple.kernel']
+    native = Image(data, off)
+    symbols = {name for choices in native.symbols().values() for name in choices}
+    for symbol in ('_pmap_apply_user_tcr', '_pmap_pt_attr_4k_user', '_native_cryptex_os_stage'):
+        if symbol not in symbols:
+            raise ValueError(f'Linked kernel omits {symbol}')
+    for marker in (b'muyu-cryptex-view\0', b'muyu-panic-console\0', b'Muyu first panic', b'Muyu PID 1:'):
+        if marker not in data:
+            raise ValueError(f'Linked kernel omits {marker!r}')
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -70,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path)
     parser.add_argument('--copy-report', action='store_true', help='Verify the exact CI archive and record export metadata')
+    parser.add_argument('--userland', action='store_true', help='Require the Muyu userland and panic console support')
     args = parser.parse_args()
     output = args.work / 'kernel'
     archive = args.work / 'tree/build/native-legacy-display/libNativeLegacyDisplay.late.a'
@@ -78,6 +94,8 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
+    if args.userland:
+        verify_userland((output / 'kernel.macho').read_bytes())
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

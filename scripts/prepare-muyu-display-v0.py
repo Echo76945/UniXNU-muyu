@@ -32,6 +32,8 @@ TITLE = 'Muyu 24A446 GOP display'
 SYSTEM_TITLE = 'Muyu 24A446 verified UFS boot'
 CONSOLE_TITLE = 'Muyu 24A446 UFS boot with XNU console'
 CONSOLE_ARGS = '-v -bravearktextconsole'
+USERLAND_ARGS = ('muyu-cryptex-view=1',)
+PANIC_CONSOLE_ARG = 'muyu-panic-console=1'
 UFS_ARGS = {
     'muyu-source-storage': '1',
     'native-ufs-root': '1',
@@ -51,7 +53,7 @@ def align(size, boundary):
     return (size + boundary - 1) // boundary * boundary
 
 
-def config_for_display(raw, ufs_root=False, console_entry=False):
+def config_for_display(raw, ufs_root=False, console_entry=False, userland=False):
     text = raw.decode('utf-8')
     parsed = tomllib.loads(text)
     entry, = [e for e in parsed['entry'] if e['id'] == 'xnu']
@@ -67,13 +69,17 @@ def config_for_display(raw, ufs_root=False, console_entry=False):
         title = SYSTEM_TITLE
         args = [a for a in args if a.split('=', 1)[0] not in UFS_ARGS and not a.startswith('muyu-data-')]
         args.extend(f'{key}={value}' for key, value in UFS_ARGS.items())
+    if userland:
+        if not ufs_root:
+            raise ValueError('The Cryptex view requires the verified UFS root')
+        args.extend(USERLAND_ARGS)
     flags = ' '.join([*args, *DISPLAY_ARGS])
     if len(flags.encode()) > 1000:
         raise ValueError('Display arguments exceed the DarwinBoot command line limit')
     updated = text.replace(entry['title'], title, 1).replace(entry['args'], flags, 1)
     entry.update(title=title, args=flags)
     if console_entry:
-        diagnostic_flags = f'{flags} {CONSOLE_ARGS}'
+        diagnostic_flags = console_flags(flags, userland)
         if len(diagnostic_flags.encode()) > 1000:
             raise ValueError('Console arguments exceed the DarwinBoot command line limit')
         diagnostic = dict(entry, id='xnu-console', title=CONSOLE_TITLE, args=diagnostic_flags)
@@ -83,6 +89,11 @@ def config_for_display(raw, ufs_root=False, console_entry=False):
     if tomllib.loads(updated) != parsed:
         raise ValueError('Unexpected change to boot configuration')
     return updated.encode('utf-8'), flags, title
+
+
+def console_flags(flags, userland):
+    args = f'{flags} {CONSOLE_ARGS}'
+    return f'{args} {PANIC_CONSOLE_ARG}' if userland else args
 
 
 def replace_data_seed(files, seed, provenance):
@@ -215,9 +226,13 @@ def main():
                         help='Use the dedicated unixnu partition with a verified 2 GiB Data seed in memory')
     parser.add_argument('--console-entry', action='store_true',
                         help='Add an XNU text console entry to the verified UFS boot menu')
+    parser.add_argument('--userland', action='store_true',
+                        help='Enable the linked Cryptex view and preserve the first panic in the console entry')
     args = parser.parse_args()
     if args.console_entry and not args.ufs_root:
         parser.error('--console-entry requires --ufs-root')
+    if args.userland and not (args.ufs_root and args.console_entry):
+        parser.error('--userland requires --ufs-root and --console-entry')
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     verifier = runpy.run_path(str(SCRIPTS / 'verify-muyu-logo-kernel.py'))
     kernel = args.work / 'kernel'
@@ -245,12 +260,15 @@ def main():
         replace_data_seed(files, *args.ufs_root)
     if args.console_entry and b'-bravearktextconsole\0' not in kernel_data:
         raise ValueError('The display kernel does not support the XNU text console')
-    files[CONFIG], flags, title = config_for_display(original.read_file(CONFIG), bool(args.ufs_root), args.console_entry)
+    if args.userland:
+        verifier['verify_userland'](kernel_data)
+    files[CONFIG], flags, title = config_for_display(original.read_file(CONFIG), bool(args.ufs_root),
+                                                    args.console_entry, args.userland)
 
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         # The console entry adds arguments, so the seal checks the superset of both entries.
-        checked_flags = f'{flags} {CONSOLE_ARGS}' if args.console_entry else flags
+        checked_flags = console_flags(flags, args.userland) if args.console_entry else flags
         files[KERNEL], files[HMAC_FILE] = seal(kernel_data, args.seal_script, checked_flags, Path(directory))
     payload = args.output / 'payload.img'
     if all(len(data) <= len(original.chain(original.find(name)['cluster'])) * original.cluster_bytes

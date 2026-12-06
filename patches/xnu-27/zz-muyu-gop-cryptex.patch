@@ -1,0 +1,26 @@
+Publish the existing read-only SystemOS view for the GOP-only boot.
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8574,6 +8574,21 @@
+ {
+ 	uint32_t enabled = 0;
+ 	if (!PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) {
++#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
++		/* GOP needs the mounted Cryptex, but not any GPU addon or cache cleanup. */
++		enabled = 0;
++		if (PE_parse_boot_argn("muyu-cryptex-view", &enabled, sizeof(enabled)) && enabled == 1) {
++			native_cryptex_os_view(p, scratch);
++			vnode_t cache = NULLVP;
++			int error = vnode_lookup("/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e",
++			    0, &cache, vfs_context_current());
++			if (!error) {
++				vnode_put(cache);
++			}
++			printf("Muyu: Cryptex stage=%d status=%d; dyld cache lookup=%d\n",
++			    native_cryptex_os_stage, native_cryptex_os_status, error);
++		}
++#endif
+ 		return;
+ 	}
+ 	native_gpu_addon_install(p, scratch);
