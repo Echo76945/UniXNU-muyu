@@ -22,10 +22,6 @@ extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPNub;
 static IOService *activeLegacyDisplay;
-// Keep one diagnostic mapping alive until reboot, even after backend stop.
-// The pulse is permanently closed before any system-frame copy.
-static IOMemoryMap *diagnosticAnchorMapping;
-extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,unsigned) __attribute__((weak_import));
 static IORegistryEntry *unitScaleChosen;
 static bool unitScaleAdded,unitRotationAdded;
 static void finishUnitScalePolicy(bool keep) {
@@ -77,36 +73,11 @@ volatile int native_legacy_client_pid,native_legacy_client_status=-1;
 volatile uint64_t native_legacy_client_task,native_legacy_client_object;
 char native_legacy_client_class[64];
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
-extern int boot_progress_prepare_scanout(void) __attribute__((weak_import));
-extern void boot_progress_cancel_scanout(void) __attribute__((weak_import));
-extern void boot_progress_stage(const char *) __attribute__((weak_import));
-volatile uint32_t native_legacy_prepare_calls,native_legacy_prepare_reason,native_legacy_prepare_attempts;
-volatile uint32_t native_legacy_prepare_failures,native_legacy_prepare_retried,native_legacy_prepare_max_attempts;
-volatile uint64_t native_legacy_prepare_wait_us;
-static uint64_t probeNowUs(void) {uint64_t ns;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000;}
+static volatile uint32_t native_legacy_prepare_calls;
 bool native_legacy_prepare_scanout(void) {
-    native_legacy_prepare_calls=native_legacy_prepare_calls+1;native_legacy_prepare_reason=0;native_legacy_prepare_attempts=0;
-    if (!boot_progress_prepare_scanout) return true;
-    if (ml_at_interrupt_context()) {native_legacy_prepare_reason=1;return false;}
-    if (!ml_get_interrupts_enabled()) {native_legacy_prepare_reason=2;return false;}
-    // Yield to any in-flight diagnostic writer; never spin on a preempted
-    // holder or claim a frame that the console can still overwrite.
-    const uint64_t began=probeNowUs();
-    for (unsigned attempt=0;attempt<100;++attempt) {
-        native_legacy_prepare_attempts=attempt+1;
-        if (boot_progress_prepare_scanout()) {
-            if(attempt) {
-                native_legacy_prepare_retried=native_legacy_prepare_retried+1;native_legacy_prepare_wait_us=native_legacy_prepare_wait_us+(probeNowUs()-began);
-                if(attempt+1>native_legacy_prepare_max_attempts)native_legacy_prepare_max_attempts=attempt+1;
-            }
-            return true;
-        }
-        IOSleep(1);
-    }
-    native_legacy_prepare_failures=native_legacy_prepare_failures+1;native_legacy_prepare_wait_us=native_legacy_prepare_wait_us+(probeNowUs()-began);
-    native_legacy_prepare_reason=3;
-    if(boot_progress_cancel_scanout)boot_progress_cancel_scanout();
-    return false;
+    native_legacy_prepare_calls=native_legacy_prepare_calls+1;
+    // This defconfig has no boot progress renderer sharing the scanout buffer.
+    return true;
 }
 // Every exit of the display probes passes here. A probe that did not publish the display (stage 10) says where it stopped, once
 // per exit: without the display the OS finds no framebuffer, and the stage is otherwise visible only in memory.
@@ -233,9 +204,8 @@ void native_legacy_vsync_observed(unsigned event,unsigned hz) {
     }
 }
 extern "C" unsigned native_legacy_prepare_report(char *out,unsigned cap) {
-    return (unsigned)snprintf(out,cap,"prepare calls=%u failures=%u retried=%u max_attempts=%u waited_ms=%llu vsync hz=%u sent=%llu arms=%llu idle=%llu late=%llu start=%llu refresh=%llu",
-        native_legacy_prepare_calls,native_legacy_prepare_failures,native_legacy_prepare_retried,native_legacy_prepare_max_attempts,
-        (unsigned long long)(native_legacy_prepare_wait_us/1000),vsyncHz,(unsigned long long)vsyncEvents[1],(unsigned long long)vsyncEvents[0],
+    return (unsigned)snprintf(out,cap,"prepare calls=%u vsync hz=%u sent=%llu arms=%llu idle=%llu late=%llu start=%llu refresh=%llu",
+        native_legacy_prepare_calls,vsyncHz,(unsigned long long)vsyncEvents[1],(unsigned long long)vsyncEvents[0],
         (unsigned long long)vsyncEvents[2],(unsigned long long)vsyncEvents[3],(unsigned long long)vsyncEvents[4],(unsigned long long)vsyncEvents[5]);
 }
 
@@ -250,6 +220,9 @@ bool native_adreno_fences_detail(uint32_t *submitted, uint32_t *retired, uint32_
     *submitted = 0;
     *retired = 0;
     return true;
+}
+bool native_adreno_fences(uint32_t *submitted, uint32_t *retired) {
+    return native_adreno_fences_detail(submitted, retired, nullptr);
 }
 }
 void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const void *request,const void *surface) {
@@ -276,11 +249,6 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
     native_legacy_transfer_calls=native_legacy_transfer_calls+1;
     if(status==kIOReturnSuccess)native_legacy_swap_stage(2);
     native_legacy_transfer_status=status;native_legacy_transfer_request=(uintptr_t)request;native_legacy_transfer_bytes=bytes;
-    if(status!=kIOReturnSuccess && boot_progress_stage) {
-        char message[120];snprintf(message,sizeof(message),"DISPLAY COPY FAILED status=%08x prepare=%u tries=%u",
-          (unsigned)status,native_legacy_prepare_reason,native_legacy_prepare_attempts);
-        boot_progress_stage(message);
-    }
 }
 bool native_legacy_gpu_offer(void *,IOMemoryDescriptor *,uint64_t,uint32_t,uint32_t,uint32_t) {return false;}
 void native_legacy_gpu_fallback_observed(int) {}
@@ -330,18 +298,6 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     native_legacy_gop_map=(uintptr_t)mapping;native_legacy_gop_virtual=mapping->getVirtualAddress();
     native_legacy_gop_physical=mapping->getPhysicalAddress();native_legacy_gop_bytes=mapping->getLength();
     native_legacy_gop_width=width;native_legacy_gop_height=height;
-    if(boot_progress_pulse_anchor && !diagnosticAnchorMapping) {
-        PE_Video anchorVideo={};
-        if(!PE_current_console(&anchorVideo) && anchorVideo.v_depth==32 &&
-           anchorVideo.v_rowBytes<=65536 &&
-           anchorVideo.v_width==width && anchorVideo.v_height==height &&
-           anchorVideo.v_baseAddr==mapping->getPhysicalAddress() && !anchorVideo.v_rotate) {
-            mapping->retain();
-            if(boot_progress_pulse_anchor(mapping->getVirtualAddress(),mapping->getLength(),width,height,
-                (unsigned)anchorVideo.v_rowBytes))diagnosticAnchorMapping=mapping;
-            else mapping->release();
-        }
-    }
     native_legacy_gop_mapping_checkpoint();
     unsigned enabled=0;PE_parse_boot_argn("offline-legacy-unit-scale",&enabled,sizeof(enabled));
     if(!enabled)return true;
@@ -375,11 +331,10 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
 }
 __attribute__((noreturn,noinline)) void native_legacy_backend_guard(unsigned slot,void *object,void *caller) {
     native_legacy_guard_slot=slot;native_legacy_guard_object=(uintptr_t)object;native_legacy_guard_caller=(uintptr_t)caller;
-    panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u handoff=%u/%u",
+    panic("NativeLegacyDisplay: leaf=%u caller=%llx stage=%u PM=%u swap=%u/%u copy=%08x bytes=%llu retire=%u",
       slot,(uint64_t)(uintptr_t)caller,native_legacy_stage,native_legacy_pm_stage,
       native_legacy_swap_validation_result,native_legacy_swap_validation_reason,
-      (unsigned)native_legacy_transfer_status,native_legacy_transfer_bytes,native_legacy_retirement_calls,
-      native_legacy_prepare_reason,native_legacy_prepare_attempts);
+      (unsigned)native_legacy_transfer_status,native_legacy_transfer_bytes,native_legacy_retirement_calls);
 }
 void native_legacy_display_probe(void);
 void native_legacy_display_probe(void) {
