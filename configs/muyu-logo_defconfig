@@ -1,0 +1,84 @@
+# Userland bring-up: the stage-6 full kernel plus the SystemOS owner-cache
+# mount, so launchd can find the dyld shared cache. The UFS driver supplies the
+# two authorization helpers in unverified bring-up mode; the owner policy path
+# stays the default for shipping builds.
+#
+# The iPadOS 27 source-storage archive owns the RAM/UFS path. It supplies the
+# bring-up authorization helpers and is built without a verified-root policy
+# bundle. CONFIG_XNU_BUILD_ARCHIVES makes the unixnu driver run the board
+# archive list before the final link; the bootstrap pass and the first-console
+# configurations leave it unset.
+#
+# CONFIG_XNU_<NAME> becomes XNU_<NAME> for the kernel build.
+
+CONFIG_XNU_BUILD_ARCHIVES=y
+# XnuPrelink consumes the linker-authored split-segment records in the native
+# fileset executable. The legacy kernel build defaults this switch to off.
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
+CONFIG_XNU_BRINGUP_OWNER_CACHE=y
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_SOURCE_STORAGE=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_UFS=y
+# The iPadOS 27 source-storage archive owns the RAM/UFS path. The older
+# standalone NativeAES and MockFS archives are not part of this baseline and
+# have no producer in the board archive list.
+# CONFIG_XNU_NATIVE_AES is not set
+CONFIG_XNU_TRUST_CACHE_RUNTIME=y
+# CONFIG_XNU_SOURCE_MOCKFS is not set
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
+# The board publishes vmm-present=1, so it does not need the ApplePMGRNub
+# stand-in.
+# CONFIG_XNU_SHENG_PMGR is not set
+CONFIG_XNU_DT_PANIC_REGION=y
+CONFIG_XNU_ZONE_PGZ_ALIGNMENT_PROBE=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_PAN=y
+# Sheng arm64e Legacy display ABI, backed by the Muyu firmware GOP.
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+
+#
+# Hardware-qualification gates, kept for configs/uke-full-plus_defconfig.
+# Each one needs inputs that only a device run or the target-volume DMGs can
+# produce, so they are deliberately not part of the reproducible full build:
+#
+#   NATIVE_VIRTIO_BLOCK / NATIVE_RAM_BLOCK
+#       build/storage-abi/interface-audit.json needs a live guest snapshot
+#       (gdb-stop.json) of the original IOBlockStorageDevice metadata.
+#   VERIFIED_ROOT_PROBE / OWNER_ROOT_AUDIT / OWNER_ROOT_TRUST
+#       need a signed policy bundle generated from the real OS/SystemOS DMGs.
+#   OWNER_CACHE_* / OWNER_BOOT_MANIFEST / OWNER_DATA_MOUNT /
+#   OWNER_UNION_SYSTEMOS
+#       follow from the owner-root trust path.
+#   BOOT_PROGRESS
+#       the base build refuses it without the audited UFS/owner-root, VirtIO
+#       and source-crypto set.
+#   NATIVE_ADRENO
+#       the driver currently knows the Adreno 740; the uke GPU is an
+#       Adreno 732 and its firmware/power values are not collected yet.
+#
+# CONFIG_XNU_NATIVE_VIRTIO_BLOCK is not set
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+# CONFIG_XNU_VERIFIED_ROOT_PROBE is not set
+# CONFIG_XNU_OWNER_ROOT_AUDIT is not set
+# CONFIG_XNU_OWNER_ROOT_TRUST is not set
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+# CONFIG_XNU_BOOT_PROGRESS is not set
+CONFIG_XNU_BOOT_LOG=y
+CONFIG_XNU_WATCHDOG_POLICY=y
+# CONFIG_XNU_NATIVE_ADRENO is not set
+
+# The source-storage closure takes the source crypto bootstrap path. Prelinked
+# leaves OSKext.cpp referring to source_corecrypto14_original/start_once, but
+# omits their definitions from prng_random.o and the first kernel link.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="58B481F8-4243-4430-BF60-DDD1638D4C6E"
+CONFIG_XNU_EXTRA_LD_ARCHIVES=""
+CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n
+CONFIG_XNU_ARMVIRT_PLATFORM=n

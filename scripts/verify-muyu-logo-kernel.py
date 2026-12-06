@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Verify the display archive against the staged kernel collection and its bytes."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+
+CONSTRUCTOR = '__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass'
+HID = '__ZN11IOHIDDevice10handleOpenEP9IOServicejPv'
+GOP = 'e47c1b8de169cd2bd0b885c7d85e433010e3cdf2'
+ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
+
+
+def sha(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify(kernel, prelink, build):
+    abi = json.loads(ABI.read_text())
+    digest = sha(kernel)
+    if build['gop_revision'] != GOP or build['kernelcache_sha256'] != abi['kernelcache_sha256']:
+        raise ValueError('Display source or original kernelcache revision differs')
+    if build['virtual_entries'] != len(abi['slots']) or build['original_instructions_modified'] is not False:
+        raise ValueError('Missing complete arm64e display vtable validation')
+    if prelink['candidate_sha256'] != digest or prelink['format'] != 'MH_FILESET':
+        raise ValueError('Prelink record does not describe this kernel')
+    if prelink['collection_slide'] != abi['collection_slide']:
+        raise ValueError('Display archive and kernel use different collection slides')
+    if not {'com.apple.iokit.IOSurface', 'com.apple.iokit.IOMobileGraphicsFamily'} <= set(prelink['closure']):
+        raise ValueError('Linked collection omits graphics service dependencies')
+    if [x['symbol'] for x in prelink['prelink_regression']['deferred_original_branches']] != [HID]:
+        raise ValueError('The display constructor must not be deferred')
+    branches = {x['symbol']: x for x in prelink['native_original_branches']}
+    slide = int(abi['collection_slide'], 16)
+    functions = {name: int(target, 16) for name, target in build['bindings'].items()
+                 if not name.startswith('__ZTV') and not name.endswith('10gMetaClassE')}
+    if CONSTRUCTOR not in functions or HID in branches:
+        raise ValueError('Unexpected constructor/HID adapter closure')
+    for name, addr in abi['bindings'].items():
+        if int(build['bindings'][name], 16) != int(addr, 16) + slide:
+            raise ValueError(f'Original binding differs from fixture: {name}')
+    # XnuPrelink keeps file-backed addresses affine to the collection base.
+    base = int(prelink['collection_base'], 16)
+    with kernel.open('rb') as stream:
+        header = struct.unpack('<5I', stream.read(20))
+        if header[0:2] != (0xfeedfacf, 0x100000c) or header[2] & 0xff != 2 or header[3] != 0xc:
+            raise ValueError('Kernel is not a thin arm64e MH_FILESET')
+        for name, target in functions.items():
+            branch = branches.get(name)
+            if not branch or int(branch['target'], 16) != target:
+                raise ValueError(f'Missing final adapter branch: {name}')
+            site = int(branch['source'], 16)
+            stream.seek(site - base - 4)
+            bti, instruction = struct.unpack('<2I', stream.read(8))
+            immediate = instruction & 0x3ffffff
+            if immediate & 0x2000000:
+                immediate -= 0x4000000
+            if (bti != 0xd503245f or instruction & 0xfc000000 != 0x14000000
+                    or site + immediate * 4 != target):
+                raise ValueError(f'Encoded branch disagrees with prelink report: {name}')
+    return {'kernel_sha256': digest, 'kernel_bytes': kernel.stat().st_size, 'archive_sha256': build['archive_sha256'],
+            'gop_revision': GOP, 'virtual_entries': build['virtual_entries'], 'original_branches_verified': len(functions),
+            'constructor': branches[CONSTRUCTOR], 'hid_deferred': True, 'device_tested': False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('work', type=Path)
+    parser.add_argument('--copy-report', action='store_true', help='Verify the exact CI archive and record export metadata')
+    args = parser.parse_args()
+    output = args.work / 'kernel'
+    archive = args.work / 'tree/build/native-legacy-display/libNativeLegacyDisplay.late.a'
+    build_path = archive.with_name('build-report.json') if args.copy_report else output / 'gop-build-report.json'
+    build = json.loads(build_path.read_text())
+    if args.copy_report and build['archive_sha256'] != sha(archive):
+        raise SystemExit('Compiled display archive differs from the build report')
+    report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
+    text = json.dumps(report, indent=2) + '\n'
+    if args.copy_report:
+        shutil.copyfile(build_path, output / 'gop-build-report.json')
+        (output / 'muyu-logo-verification.json').write_text(text)
+    print(text, end='')
+
+
+if __name__ == '__main__':
+    main()
