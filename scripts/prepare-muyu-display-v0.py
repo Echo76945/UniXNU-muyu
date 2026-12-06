@@ -239,6 +239,9 @@ def main():
     report = verifier['verify'](kernel / 'kernel.macho', json.loads((kernel / 'kernel.json').read_text()),
                                 json.loads((kernel / 'gop-build-report.json').read_text()))
     ci = json.loads((kernel / 'muyu-logo-verification.json').read_text())
+    kernel_data = (kernel / 'kernel.macho').read_bytes()
+    if args.userland or 'amfi_stack_shift_site' in ci:
+        report.update(verifier['verify_userland'](kernel_data))
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 
@@ -252,7 +255,6 @@ def main():
     sidecars = {name: sha(data) for name, data in files.items()}
     if sidecars != baseline['sidecars_sha256']:
         raise ValueError('Baseline sidecars differ from their verified hashes')
-    kernel_data = (kernel / 'kernel.macho').read_bytes()
     if args.ufs_root:
         if b'muyu-root-partition\0' not in kernel_data:
             raise ValueError('The display kernel does not support a dedicated Muyu root partition')
@@ -260,8 +262,6 @@ def main():
         replace_data_seed(files, *args.ufs_root)
     if args.console_entry and b'-bravearktextconsole\0' not in kernel_data:
         raise ValueError('The display kernel does not support the XNU text console')
-    if args.userland:
-        verifier['verify_userland'](kernel_data)
     files[CONFIG], flags, title = config_for_display(original.read_file(CONFIG), bool(args.ufs_root),
                                                     args.console_entry, args.userland)
 
