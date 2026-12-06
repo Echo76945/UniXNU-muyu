@@ -1,0 +1,41 @@
+name: Build the Muyu recovery helper
+
+on:
+  push:
+    branches: [muyu-ipados27]
+    paths:
+      - .github/workflows/muyu-recovery-helper.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the reviewed UniXNU partition tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: UniXNU/UniXNU
+          ref: f383c9fad229bee0e9b2161fd05c6eaf78bc858e
+          persist-credentials: false
+      - name: Test the host partition tool
+        run: python3 -m unittest discover -s scripts/dual_sys -p test_dual_sys.py -v
+      - name: Build and test the static AArch64 helper
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          mkdir "$RUNNER_TEMP/recovery-helper"
+          cd "$RUNNER_TEMP/recovery-helper"
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror \
+            "$GITHUB_WORKSPACE/scripts/dual_sys/f2fs-shrink.c" -o f2fs-shrink
+          aarch64-linux-gnu-readelf -h f2fs-shrink | grep 'Machine:.*AArch64'
+          qemu-aarch64 ./f2fs-shrink self-test
+          sha256sum f2fs-shrink > SHA256SUMS
+      - name: Upload the checked helper
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: muyu-recovery-helper-aarch64
+          path: ${{ runner.temp }}/recovery-helper/
+          if-no-files-found: error
