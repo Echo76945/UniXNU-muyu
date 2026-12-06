@@ -48,7 +48,7 @@ env:
   OS_PROFILE: ipados-27.0.1-24A446
   EXPECTED_IPSW_SHA256: fa93b653cc03c80ee5009302545479cb3b0f7bbaaa43f43a25e70cc328575b7a
   EXPECTED_VOLUME_UUID: 58B481F8-4243-4430-BF60-DDD1638D4C6E
-  OUTPUT_NAME: muyu-data-200g.generated.dbr
+  OUTPUT_NAME: ${{ inputs.grow_gib == '2' && 'muyu-data-2g.generated.dbr' || 'muyu-data-200g.generated.dbr' }}
   UNIXNU_REPOSITORY: rootstockos/UniXNU
   UNIXNU_REF: bd4766ae2cc27035a4c0f96360a5dd74a2e5b858
 
@@ -232,8 +232,8 @@ jobs:
           OS_PROFILE: ${{ env.OS_PROFILE }}
           EXPECTED_IPSW_SHA256: ${{ env.EXPECTED_IPSW_SHA256 }}
         run: |
-          if ! [[ "$GROW_GIB" =~ ^[0-9]+$ ]] || [ "$GROW_GIB" -lt 3 ] || [ "$GROW_GIB" -gt 1024 ]; then
-            echo "::error::grow_gib must be an integer in 3..1024"
+          if ! [[ "$GROW_GIB" =~ ^[1-9][0-9]*$ ]] || [ "$GROW_GIB" -lt 2 ] || [ "$GROW_GIB" -gt 1024 ]; then
+            echo "::error::grow_gib must be an integer in 2..1024"
             exit 1
           fi
           mkdir -p build
@@ -283,7 +283,22 @@ jobs:
 
           out="$GITHUB_WORKSPACE/out-data-seed"
           mkdir -p "$out"
-          python3 scripts/seed-data-grow.py --gib "$GROW_GIB" \
+          grow_script=scripts/seed-data-grow.py
+          if [ "$GROW_GIB" -eq 2 ]; then
+            # NativeRamBlock supports volatile writes up to 2 GiB. Use the
+            # same APFS resize, container checks, and repack as larger seeds.
+            python3 - "$grow_script" <<'PY'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          guard = 'if not 3 <= gib <= MAX_GIB:'
+          if source.count(guard) != 1:
+              raise SystemExit('The pinned Data seed size check changed')
+          path.write_text(source.replace(guard, 'if not 2 <= gib <= MAX_GIB:'))
+          PY
+          fi
+          python3 "$grow_script" --gib "$GROW_GIB" \
             "$base" "$out/$OUTPUT_NAME"
           python3 "$GITHUB_WORKSPACE/driver/scripts/muyu-data-seed.py" inspect-packed \
             "$out/$OUTPUT_NAME" --uuid "$VOLUME_UUID" --json "$out/inspect.json"

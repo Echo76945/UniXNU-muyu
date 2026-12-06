@@ -71,6 +71,25 @@ int main(int argc,char **argv) {
   expect([]{memcpy(entries+128,entries,128);},false,0);
   expect([]{memcpy(entries+128,entries,128);put64(entries+40,100);put64(entries+128+32,101);},false,0);
   expect([]{failRead=true;},false,0);
+  // A dedicated root may coexist with Android userdata. Match the whole name
+  // and avoid reading a partition that has a prefix match or a duplicate name.
+  fixture();
+  memcpy(entries+128,entries,128);
+  put64(entries+40,99);
+  put64(entries+128+32,100);
+  memset(entries+128+56,0,72);
+  for (unsigned i=0;i<6;++i) entries[128+56+2*i]="unixnu"[i];
+  checksums();
+  RootLayout dedicated;
+  const char *why=nullptr;
+  userdata=100;
+  assert(findRootLayout(&dedicated,&why,"unixnu") && dedicated.userdataFirst==100 && dedicated.manifestStatus==0);
+  unsigned before=reads;
+  assert(!findRootLayout(&dedicated,&why,"unix") && reads==before+2);
+  memcpy(entries+56,entries+128+56,72);
+  checksums();
+  before=reads;
+  assert(!findRootLayout(&dedicated,&why,"unixnu") && reads==before+2);
   expect([]{manifest[0]^=1;},true,1);
   expect([]{put32(manifest+12,5);},true,2);
   expect([]{manifest[4064]^=1;},true,3,false);

@@ -2089,6 +2089,12 @@ bool NativeUfs::start (IOService *provider)
 bool NativeUfs::startRoot (IOService *provider)
 {
   const char *why = "";
+  char rootPartition[36] = {};
+  const bool dedicatedRoot = PE_parse_boot_arg_str ("muyu-root-partition", rootPartition, sizeof (rootPartition));
+  if (dedicatedRoot && strcmp (rootPartition, "unixnu")) {
+    rootDiagnosticFailure ("expected muyu-root-partition=unixnu");
+    return false;
+  }
   native_ufs_root_step = 1;
   if (!hostBringUp (&why)) {
     rootDiagnosticFailure (why);
@@ -2097,7 +2103,8 @@ bool NativeUfs::startRoot (IOService *provider)
   }
   native_ufs_root_step = 2;
   RootLayout *layout = static_cast<RootLayout *> (IOMalloc (sizeof (RootLayout)));
-  if (!layout || !findRootLayout (layout, &why)) {
+  const char *partition = dedicatedRoot ? rootPartition : "userdata";
+  if (!layout || !findRootLayout (layout, &why, partition)) {
     rootDiagnosticFailure (layout ? why : "root layout allocation failed");
     IOLog ("NativeUfs: root layout failed: %s\n", why);
     if (layout) IOFree (layout, sizeof (RootLayout));
@@ -2106,13 +2113,14 @@ bool NativeUfs::startRoot (IOService *provider)
   native_ufs_root_step = 3;
   if (layout->manifestStatus != 0) {
     rootDiagnosticFailure ("root manifest rejected");
-    IOLog ("NativeUfs: no valid root manifest in userdata (status %u, manifest version %u, magic %08x %08x)\n",
-           layout->manifestStatus, layout->manifestVersion, layout->magic0, layout->magic1);
+    IOLog ("NativeUfs: no valid root manifest in %s (status %u, manifest version %u, magic %08x %08x)\n",
+           partition, layout->manifestStatus, layout->manifestVersion, layout->magic0, layout->magic1);
     IOFree (layout, sizeof (RootLayout));
     return false;
   }
-  gStoreGeometry = { true, layout->userdataFirst, layout->userdataLast, layout->imageBytes, layout->gptEntriesLba,
-                     layout->gptHeaderCrc, layout->gptEntriesCrc, layout->gptEntryCount };
+  // Store and log writes use this geometry. Dedicated root boots use RAM for Data.
+  gStoreGeometry = { !dedicatedRoot, layout->userdataFirst, layout->userdataLast, layout->imageBytes,
+                     layout->gptEntriesLba, layout->gptHeaderCrc, layout->gptEntriesCrc, layout->gptEntryCount };
   // Version-2 data objects: the verified-root envelope of each window, read through the transport by the
   // block objects (never published). Absent on version 1, where the envelopes come from the boot handoff.
   gVrootObjectCount = 0;
