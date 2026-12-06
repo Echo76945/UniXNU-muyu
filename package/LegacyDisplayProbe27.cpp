@@ -137,19 +137,16 @@ void native_legacy_surface_rejected(uint64_t width,uint64_t height,uint32_t form
     native_legacy_rej_surface[0]=width;native_legacy_rej_surface[1]=height;native_legacy_rej_surface[2]=format;native_legacy_rej_surface[3]=planes;
     native_legacy_rej_surface[4]=stride;native_legacy_rej_surface[5]=allocation;native_legacy_rej_surface[6]=bytes;
 }
-// The display's request layout (rectangles, masks, options, dimensions, surfaces); the iPadOS 17 one when the display has none.
-extern "C" const unsigned native_legacy_request_layout[6];
 static void recordRejectedSwap(unsigned reason,const void *request,const void *surface) {
     const unsigned char *bytes=reinterpret_cast<const unsigned char *>(request);
     if(!bytes)return;
-    const unsigned *layout=native_legacy_request_layout;
     native_legacy_rej_reason=reason;
-    uint64_t surfaces[4]={};memcpy(surfaces,bytes+layout[5],sizeof(surfaces));
+    uint64_t surfaces[4]={};memcpy(surfaces,bytes+kRequestSurfaces,sizeof(surfaces));
     for(unsigned i=0;i<4;++i)native_legacy_rej_surfaces[i]=surfaces[i];
-    for(unsigned i=0;i<3;++i){uint32_t a=0,b=0;memcpy(&a,bytes+layout[2]+4*i,4);memcpy(&b,bytes+layout[3]+4*i,4);
+    for(unsigned i=0;i<3;++i){uint32_t a=0,b=0;memcpy(&a,bytes+kRequestMasks+4*i,4);memcpy(&b,bytes+kRequestOptions+4*i,4);
         native_legacy_rej_state[i]=a;native_legacy_rej_options[i]=b;}
-    uint32_t w=0,h=0;memcpy(&w,bytes+layout[4],4);memcpy(&h,bytes+layout[4]+4,4);native_legacy_rej_size[0]=w;native_legacy_rej_size[1]=h;
-    const unsigned rectOffsets[2]={layout[0],layout[1]};
+    uint32_t w=0,h=0;memcpy(&w,bytes+kRequestDims,4);memcpy(&h,bytes+kRequestDims+4,4);native_legacy_rej_size[0]=w;native_legacy_rej_size[1]=h;
+    const unsigned rectOffsets[2]={kRequestRect0,kRequestRect1};
     for(unsigned r=0;r<2;++r){uint32_t rect[4]={};memcpy(rect,bytes+rectOffsets[r],sizeof(rect));
         for(unsigned i=0;i<4;++i)native_legacy_rej_rects[r][i]=rect[i];}
     char name[32]={};
@@ -235,22 +232,25 @@ void native_legacy_vsync_observed(unsigned event,unsigned hz) {
         ring[n&65535]=(mach_absolute_time()<<3)|(event&7);
     }
 }
-// What the compositor presents and where each frame goes (NativeLegacyDisplay.cpp native_legacy_formats).
-extern "C" volatile uint32_t native_legacy_formats[10] __attribute__((weak_import));
-// The scanout report: the prepare counters, the refresh tick (sent stays 0 while no client asks for vsync messages: the macOS render server
-// paces itself with its own display timer at the published refresh interval), then the formats: swaps accepted as BGRA/compressed BGRA/half
-// float, refused for their format with the last such format, and the frames' paths: fetched by the display pipes, copied by the GPU client
-// (8-bit/half float), converted by the CPU (8-bit/half float).
 extern "C" unsigned native_legacy_prepare_report(char *out,unsigned cap) {
-    unsigned at=(unsigned)snprintf(out,cap,"prepare calls=%u failures=%u retried=%u max_attempts=%u waited_ms=%llu vsync hz=%u sent=%llu arms=%llu idle=%llu late=%llu start=%llu refresh=%llu",
+    return (unsigned)snprintf(out,cap,"prepare calls=%u failures=%u retried=%u max_attempts=%u waited_ms=%llu vsync hz=%u sent=%llu arms=%llu idle=%llu late=%llu start=%llu refresh=%llu",
         native_legacy_prepare_calls,native_legacy_prepare_failures,native_legacy_prepare_retried,native_legacy_prepare_max_attempts,
         (unsigned long long)(native_legacy_prepare_wait_us/1000),vsyncHz,(unsigned long long)vsyncEvents[1],(unsigned long long)vsyncEvents[0],
         (unsigned long long)vsyncEvents[2],(unsigned long long)vsyncEvents[3],(unsigned long long)vsyncEvents[4],(unsigned long long)vsyncEvents[5]);
-    if(&native_legacy_formats && at<cap) {
-        const volatile uint32_t *f=native_legacy_formats;
-        at+=(unsigned)snprintf(out+at,cap-at," fmt %u/%u/%u no %u:%08x direct %u gpu %u/%u cpu %u/%u",f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9]);
-    }
-    return at;
+}
+
+// The GOP configuration submits no GPU work and exposes no DPU mapping.
+// The kernel linker requires definitions even for the presenter's weak imports.
+extern "C" int native_gpu_trace_enabled(void) { return 0; }
+extern "C" void native_gpu_trace_record(uint32_t, uint32_t, const uint64_t *, uint32_t) {}
+extern "C" {
+volatile uint32_t native_ufs_dpu_state = 0;
+uint32_t native_ufs_dpu_map(unsigned, const uint64_t *, unsigned) { return 0; }
+bool native_adreno_fences_detail(uint32_t *submitted, uint32_t *retired, uint32_t *) {
+    *submitted = 0;
+    *retired = 0;
+    return true;
+}
 }
 void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const void *request,const void *surface) {
     if(accepted)native_legacy_swap_stage(0);
