@@ -116,7 +116,7 @@ jobs:
       SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 253fad5731d65b579b16cc82c4bff0c794a85e28
-      LOGO_DEVICE_REF: 6197940577c3cfcec7621f2b0d8be0fa539acaf5
+      LOGO_DEVICE_REF: 63d928cb4349513c9409efa20c9e821e3f6dc132
       GOP_REF: e47c1b8de169cd2bd0b885c7d85e433010e3cdf2
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
@@ -467,7 +467,7 @@ jobs:
         env:
           WORK: ${{ steps.check.outputs.work }}
         run: |
-          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report
+          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report --userland
           python3 device/scripts/gen-muyu-owner-identity.py --check --kernel "$WORK/kernel/kernel.macho"
 
       - name: Build userdata
