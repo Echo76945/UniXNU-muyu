@@ -116,7 +116,7 @@ jobs:
       SOURCE_REF: 010eedfe4e50ab0886ef6e05dfe7923de9240af0
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: 253fad5731d65b579b16cc82c4bff0c794a85e28
-      LOGO_DEVICE_REF: 63d928cb4349513c9409efa20c9e821e3f6dc132
+      LOGO_DEVICE_REF: bbc4364071c70befabb867f0bfb428ee7ae9bb3f
       GOP_REF: e47c1b8de169cd2bd0b885c7d85e433010e3cdf2
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
