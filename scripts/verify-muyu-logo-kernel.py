@@ -104,6 +104,13 @@ def verify_display_trace(data):
     return True
 
 
+def verify_gui_sigbus(data):
+    for marker in (b'Muyu SIGBUS %s[%d]: exc=', b'Muyu SIGBUS regs [%d]: pc='):
+        if marker not in data:
+            raise ValueError(f'Linked kernel omits GUI fault marker {marker!r}')
+    return True
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -160,6 +167,7 @@ def main():
     parser.add_argument('--prelink-data', action='store_true', help='Require the native Watchdog and IOHIDFamily data bindings')
     parser.add_argument('--launch-policy', action='store_true', help='Require the call to the Data launch policy')
     parser.add_argument('--display-trace', action='store_true', help='Require the opt-in display trace in the linked kernel')
+    parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
     archive = args.work / 'tree/build/native-legacy-display/libNativeLegacyDisplay.late.a'
@@ -168,7 +176,7 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
-    if args.userland or args.prelink_data or args.launch_policy or args.display_trace:
+    if args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus:
         data = (output / 'kernel.macho').read_bytes()
         if args.userland:
             report.update(verify_userland(data))
@@ -178,6 +186,8 @@ def main():
             report['launch_policy'] = verify_launch_policy(data)
         if args.display_trace:
             report['display_trace'] = verify_display_trace(data)
+        if args.gui_sigbus:
+            report['gui_sigbus'] = verify_gui_sigbus(data)
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

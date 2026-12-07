@@ -1,0 +1,60 @@
+Preserve the fatal userspace registers even when no crash corpse is available.
+
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -103,6 +103,11 @@
+ #include <kern/kalloc.h>
+ #include <kern/task.h>          /* extern void   *get_bsdtask_info(task_t); */
+ #include <kern/thread.h>
++#if __arm64__
++#include <arm/thread.h>
++#include <os/atomic_private.h>
++#include <pexpert/pexpert.h>
++#endif
+ #include <kern/sched_prim.h>
+ #include <kern/thread_call.h>
+ #include <kern/policy_internal.h>
+@@ -3190,6 +3195,29 @@
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_FRCEXIT) | DBG_FUNC_NONE,
+ 		    proc_getpid(p), W_EXITCODE(0, signum), 3, 0, 0);
+ 
++#if __arm64__
++		/* Capture the fatal thread before the corpse limit or exit teardown can discard it. */
++		if ((signum & ~WCOREFLAG) == SIGBUS &&
++		    (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "chronod"))) {
++			uint32_t trace = 0;
++			static uint32_t backboard_count, chronod_count;
++			if (PE_parse_boot_argn("muyu-display-trace", &trace, sizeof(trace)) && trace == 1) {
++				uint32_t *counter = !strcmp(p->p_name, "backboardd") ? &backboard_count : &chronod_count;
++				const uint32_t n = os_atomic_inc_orig(counter, relaxed);
++				arm_saved_state_t *ss = find_user_regs(current_thread());
++				if (ss && is_saved_state64(ss) && (n < 4 || !(n & 15))) {
++					printf("Muyu SIGBUS %s[%d]: exc=%d code=0x%llx addr=0x%llx esr=0x%x\n",
++					    p->p_name, proc_getpid(p), ut->uu_exception, (unsigned long long)ut->uu_code,
++					    (unsigned long long)ut->uu_subcode, get_saved_state_esr(ss));
++					printf("Muyu SIGBUS regs [%d]: pc=0x%llx lr=0x%llx sp=0x%llx slide=0x%x\n",
++					    proc_getpid(p), (unsigned long long)get_saved_state_pc(ss),
++					    (unsigned long long)get_saved_state_lr(ss), (unsigned long long)get_saved_state_sp(ss),
++					    current_task()->task_shared_region_slide);
++				}
++			}
++		}
++#endif
++
+ 		exit_with_reason(p, W_EXITCODE(0, signum), (int *)NULL, TRUE, TRUE, 0, ut_exit_reason);
+ 
+ 		proc_lock(p);
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -807,6 +807,11 @@
+ 	 */
+ 	{ extern void native_source_storage_start(void); native_source_storage_start(); }
+ #if DEVELOPMENT || DEBUG
++	uint32_t display_trace = 0;
++	if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++		extern int shared_region_unnest_logging;
++		shared_region_unnest_logging = 0;
++	}
+ 	native_apfs_load_probe();
+ 	native_mobile_graphics_load_probe();
+ 	native_iogpu_load_probe();

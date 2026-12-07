@@ -294,6 +294,8 @@ def main():
         report['launch_policy'] = verifier['verify_launch_policy'](kernel_data)
     if args.display_trace or 'display_trace' in ci:
         report['display_trace'] = verifier['verify_display_trace'](kernel_data)
+    if 'gui_sigbus' in ci:
+        report['gui_sigbus'] = verifier['verify_gui_sigbus'](kernel_data)
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 
