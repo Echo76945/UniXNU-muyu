@@ -1,0 +1,20 @@
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -1830,9 +1830,14 @@
+ #endif /* HAS_FEAT_XS */
+ 
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
++/*
++ * Match Sheng's Darwin 26 native kernel: real-time DRAM surfaces need Normal
++ * Non-cacheable memory for unaligned vImage vector accesses. The pmap keeps
++ * the separate Device-memory mapping for the non-DRAM case.
++ */
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837)
+ #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_WRITECOMB
+ #else
+ #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_POSTED_COMBINED_REORDERED
+-#endif /* HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM */
++#endif /* HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837) */
+ 
+ #if HAS_MTE
