@@ -35,7 +35,7 @@ Preserve the fatal userspace registers even when no crash corpse is available.
 +					printf("Muyu SIGBUS regs [%d]: pc=0x%llx lr=0x%llx sp=0x%llx slide=0x%x\n",
 +					    proc_getpid(p), (unsigned long long)get_saved_state_pc(ss),
 +					    (unsigned long long)get_saved_state_lr(ss), (unsigned long long)get_saved_state_sp(ss),
-+					    current_task()->task_shared_region_slide);
++					    muyu_task_shared_region_slide(current_task()));
 +				}
 +			}
 +		}
@@ -58,3 +58,28 @@ Preserve the fatal userspace registers even when no crash corpse is available.
  	native_apfs_load_probe();
  	native_mobile_graphics_load_probe();
  	native_iogpu_load_probe();
+--- a/osfmk/kern/task.h
++++ b/osfmk/kern/task.h
+@@ -1317,6 +1317,7 @@
+ #endif /* CONFIG_ARCADE */
+ 
+ extern int task_pid(task_t task);
++extern uint32_t muyu_task_shared_region_slide(task_t task);
+ 
+ #if __has_feature(ptrauth_calls)
+ char *task_get_vm_shared_region_id_and_jop_pid(task_t task, uint64_t *);
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -8078,6 +8078,12 @@
+ 	return get_threadtask(current_thread());
+ }
+ 
++uint32_t
++muyu_task_shared_region_slide(task_t task)
++{
++	return os_atomic_load(&task->task_shared_region_slide, relaxed);
++}
++
+ __mockable int
+ task_pid(task_t task)
+ {
