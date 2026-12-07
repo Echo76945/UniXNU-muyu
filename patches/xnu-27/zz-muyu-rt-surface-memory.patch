@@ -8,7 +8,7 @@ diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
 +/*
 + * Match Sheng's Darwin 26 native kernel: real-time DRAM surfaces need Normal
 + * Non-cacheable memory for unaligned vImage vector accesses. The pmap keeps
-+ * the separate Device-memory mapping for the non-DRAM case.
++ * the separate Device-memory mapping for addresses outside DRAM and managed RAM.
 + */
 +#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837)
  #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_WRITECOMB
@@ -18,3 +18,25 @@ diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
 +#endif /* HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837) */
  
  #if HAS_MTE
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -6046,7 +6046,8 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_RT:
+-		if (is_dram_addr(pa)) {
++		/* The boot-time DRAM window may be smaller than the VM-managed range. */
++		if (is_dram_addr(pa) || pa_valid(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_RT);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -6086,7 +6087,7 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_WCOMB:
+-		if (is_dram_addr(pa)) {
++		if (is_dram_addr(pa) || pa_valid(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ 		} else {
+ #if HAS_FEAT_XS
