@@ -111,6 +111,14 @@ def verify_gui_sigbus(data):
     return True
 
 
+def verify_logo_status(data):
+    for marker in (b'muyu-logo-status\0', b'MUYU LOGO STATUS  t=',
+                   b'frames=%u  retired=%u  rejected=', b'live=%d exec=%d exit=%d status='):
+        if marker not in data:
+            raise ValueError(f'Linked kernel omits Logo status marker {marker!r}')
+    return True
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -167,6 +175,7 @@ def main():
     parser.add_argument('--prelink-data', action='store_true', help='Require the native Watchdog and IOHIDFamily data bindings')
     parser.add_argument('--launch-policy', action='store_true', help='Require the call to the Data launch policy')
     parser.add_argument('--display-trace', action='store_true', help='Require the opt-in display trace in the linked kernel')
+    parser.add_argument('--logo-status', action='store_true', help='Require the opt-in stalled-frame status panel')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -188,6 +197,8 @@ def main():
             report['display_trace'] = verify_display_trace(data)
         if args.gui_sigbus:
             report['gui_sigbus'] = verify_gui_sigbus(data)
+    if args.logo_status:
+        verify_logo_status((output / 'kernel.macho').read_bytes())
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

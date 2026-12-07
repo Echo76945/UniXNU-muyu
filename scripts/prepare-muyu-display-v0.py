@@ -34,6 +34,7 @@ CONSOLE_TITLE = 'Muyu 24A446 UFS boot with XNU console'
 DISPLAY_TRACE_TITLE = 'Muyu 24A446 UFS boot with display trace'
 CONSOLE_ARGS = '-v -bravearktextconsole'
 DISPLAY_TRACE_ARG = 'muyu-display-trace=1'
+LOGO_STATUS_ARG = 'muyu-logo-status=1'
 USERLAND_ARGS = ('muyu-cryptex-view=1',)
 PANIC_CONSOLE_ARG = 'muyu-panic-console=1'
 CONSOLE_TIMEOUT_SECONDS = 5
@@ -57,7 +58,7 @@ def align(size, boundary):
 
 
 def config_for_display(raw, ufs_root=False, console_entry=False, userland=False, default_console=False,
-                       display_trace=False):
+                       display_trace=False, logo_status=False):
     text = raw.decode('utf-8')
     parsed = tomllib.loads(text)
     entry, = [e for e in parsed['entry'] if e['id'] == 'xnu']
@@ -83,7 +84,7 @@ def config_for_display(raw, ufs_root=False, console_entry=False, userland=False,
     updated = text.replace(entry['title'], title, 1).replace(entry['args'], flags, 1)
     entry.update(title=title, args=flags)
     if console_entry:
-        diagnostic_flags = console_flags(flags, userland, display_trace)
+        diagnostic_flags = console_flags(flags, userland, display_trace, logo_status)
         if len(diagnostic_flags.encode()) > 1000:
             raise ValueError('Console arguments exceed the DarwinBoot command line limit')
         diagnostic = dict(entry, id='xnu-console', title=DISPLAY_TRACE_TITLE if display_trace else CONSOLE_TITLE,
@@ -105,12 +106,14 @@ def config_for_display(raw, ufs_root=False, console_entry=False, userland=False,
     return updated.encode('utf-8'), flags, title
 
 
-def console_flags(flags, userland, display_trace=False):
+def console_flags(flags, userland, display_trace=False, logo_status=False):
     args = f'{flags} {CONSOLE_ARGS}'
     if userland:
         args += f' {PANIC_CONSOLE_ARG}'
     if display_trace:
         args += f' {DISPLAY_TRACE_ARG}'
+    if logo_status:
+        args += f' {LOGO_STATUS_ARG}'
     return args
 
 
@@ -268,6 +271,8 @@ def main():
                         help='Select the userland console automatically (immediate with --display-trace)')
     parser.add_argument('--display-trace', action='store_true',
                         help='Add the linked display trace only to the console entry')
+    parser.add_argument('--logo-status', action='store_true',
+                        help='Show a compact status panel after frame presentation stalls (console only)')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Apply the board vnode budget to a previously built ADT')
     args = parser.parse_args()
@@ -279,6 +284,8 @@ def main():
         parser.error('--default-console requires --userland')
     if args.display_trace and not args.userland:
         parser.error('--display-trace requires --userland')
+    if args.logo_status and not args.display_trace:
+        parser.error('--logo-status requires --display-trace')
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     verifier = runpy.run_path(str(SCRIPTS / 'verify-muyu-logo-kernel.py'))
     kernel = args.work / 'kernel'
@@ -296,6 +303,8 @@ def main():
         report['display_trace'] = verifier['verify_display_trace'](kernel_data)
     if 'gui_sigbus' in ci:
         report['gui_sigbus'] = verifier['verify_gui_sigbus'](kernel_data)
+    if args.logo_status:
+        verifier['verify_logo_status'](kernel_data)
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 
@@ -320,12 +329,12 @@ def main():
         raise ValueError('The display kernel does not support the XNU text console')
     files[CONFIG], flags, title = config_for_display(original.read_file(CONFIG), bool(args.ufs_root),
                                                     args.console_entry, args.userland, args.default_console,
-                                                    args.display_trace)
+                                                    args.display_trace, args.logo_status)
 
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         # The console entry adds arguments, so the seal checks the superset of both entries.
-        checked_flags = console_flags(flags, args.userland, args.display_trace) if args.console_entry else flags
+        checked_flags = console_flags(flags, args.userland, args.display_trace, args.logo_status) if args.console_entry else flags
         files[KERNEL], files[HMAC_FILE] = seal(kernel_data, args.seal_script, checked_flags, Path(directory))
     payload = args.output / 'payload.img'
     if all(len(data) <= len(original.chain(original.find(name)['cluster'])) * original.cluster_bytes
@@ -348,6 +357,8 @@ def main():
         check_adt.append('--default-console')
     if args.display_trace:
         check_adt.append('--display-trace')
+    if args.logo_status:
+        check_adt.append('--logo-status')
     if args.vnode_budget:
         check_adt.append('--vnode-budget')
     adt = subprocess.check_output(check_adt)

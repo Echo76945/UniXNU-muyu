@@ -297,7 +297,8 @@ def compile_cpp(src, dst):
             cmd.append(value)
         i += 1
     cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
-            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(OUT)]
+            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'),
+            '-I', str(OUT), '-iquote', str(ROOT / 'scripts')]
     subprocess.run(cmd, cwd=r['directory'], check=True, timeout=300)
 
 
@@ -364,6 +365,7 @@ for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
 sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
+sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
 revision = run(['git', '-C', ROOT / 'drivers/GopFramebuffer', 'rev-parse', 'HEAD'], text=True).strip()
 require(revision == 'e47c1b8de169cd2bd0b885c7d85e433010e3cdf2', 'Use the Sheng-qualified GopFramebuffer revision')
 (OUT / 'build-report.json').write_text(json.dumps(dict(

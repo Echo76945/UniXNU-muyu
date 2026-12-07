@@ -13,13 +13,18 @@ Report display bring-up and the two GUI processes on an opt-in console.
  	    PE_parse_boot_argn("offline-legacy-register", &legacy_register, sizeof(legacy_register)) && legacy_register) {
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -2741,6 +2741,12 @@
+@@ -2741,6 +2741,17 @@
  	p->p_acflag &= ~AFORK;
  
  	set_proc_name(imgp, p);
 +	if (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
 +		uint32_t display_trace = 0;
 +		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++#if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++			extern void muyu_logo_process_event(unsigned, int, bool, unsigned);
++			muyu_logo_process_event(strcmp(p->p_name, "SpringBoard") == 0,
++			    proc_getpid(p), false, 0);
++#endif
 +			printf("Muyu display: exec %s[%d] image loaded\n", p->p_name, proc_getpid(p));
 +		}
 +	}
@@ -28,13 +33,18 @@ Report display bring-up and the two GUI processes on an opt-in console.
  	if (secluded_for_apps &&
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -2060,6 +2060,15 @@
+@@ -2060,6 +2060,20 @@
  	boot_progress_exit(proc_getpid(p),p->p_name,rv,
  	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
  	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
 +	if (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
 +		uint32_t display_trace = 0;
 +		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++#if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++			extern void muyu_logo_process_event(unsigned, int, bool, unsigned);
++			muyu_logo_process_event(strcmp(p->p_name, "SpringBoard") == 0,
++			    proc_getpid(p), true, (unsigned)rv);
++#endif
 +			printf("Muyu display: exit %s[%d] status=0x%x namespace=%u code=0x%llx\n",
 +			    p->p_name, proc_getpid(p), (unsigned)rv,
 +			    p->p_exit_reason ? (unsigned)p->p_exit_reason->osr_namespace : 0,

@@ -15,6 +15,11 @@
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#include "BootProgressCore.h"
+#include "BootProgressDisplay.h"
+#pragma clang diagnostic pop
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -77,6 +82,94 @@ static volatile uint32_t native_legacy_prepare_calls;
 static bool displayTrace;
 static bool displayConsoleReleased;
 static bool displayTransferSucceeded;
+static unsigned logoStatusFrames;
+struct LogoProcess {
+    int lastExec;
+    int lastExit;
+    unsigned exitStatus;
+};
+static LogoProcess logoProcesses[2];
+
+void muyu_logo_process_event(unsigned index, int pid, bool exiting, unsigned status) {
+    if (index >= 2) return;
+    LogoProcess &p = logoProcesses[index];
+    if (exiting) {
+        __atomic_store_n(&p.exitStatus, status, __ATOMIC_RELAXED);
+        __atomic_store_n(&p.lastExit, pid, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&p.lastExec, pid, __ATOMIC_RELEASE);
+    }
+}
+
+static int liveLogoProcess(int pid) {
+    if (pid <= 0) return 0;
+    proc_t p = proc_find(pid);
+    if (!p) return 0;
+    const bool live = !proc_exiting(p);
+    proc_rele(p);
+    return live ? pid : 0;
+}
+
+static void logoStatusWorker(void *, wait_result_t) {
+    static bp_display panel;
+    PE_Video video = {};
+    if (PE_current_console(&video) || !video.v_width || !video.v_height || video.v_depth != 32 || video.v_rotate ||
+        video.v_width != native_legacy_gop_width || video.v_height != native_legacy_gop_height ||
+        video.v_baseAddr != native_legacy_gop_physical || video.v_rowBytes < video.v_width * 4 ||
+        !native_legacy_gop_virtual || (native_legacy_gop_virtual & 3) || (video.v_rowBytes & 3) ||
+        video.v_rowBytes > UINT32_MAX || native_legacy_gop_bytes / video.v_height != video.v_rowBytes) {
+        thread_terminate_self();
+        return;
+    }
+    panel.frame = native_legacy_gop_virtual;
+    panel.width = (unsigned)video.v_width;
+    panel.height = (unsigned)video.v_height;
+    panel.stride = (unsigned)video.v_rowBytes;
+    panel.scale = panel.width >= 2160 && panel.height >= 1400 ? 3 : 1;
+    panel.bound = 1;
+    unsigned previous = 0;
+    unsigned quiet = 0;
+    constexpr unsigned period = 5;
+    for (unsigned seconds = period; seconds <= 180; seconds += period) {
+        IOSleep(period * 1000);
+        const unsigned frames = __atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE);
+        if (frames != previous) {
+            previous = frames;
+            quiet = 0;
+            // A new frame overwrote the overlay; discard the renderer's row cache.
+            memset(panel.colors, 0, sizeof(panel.colors));
+            continue;
+        }
+        quiet += period;
+        if (!frames || quiet < 20) continue;
+        char rows[4][BP_COLS];
+        snprintf(rows[0], sizeof(rows[0]), "MUYU LOGO STATUS  t=%us  no new frame for >=%us", seconds, quiet);
+        snprintf(rows[1], sizeof(rows[1]), "GOP %ux%u row=%u  frames=%u  retired=%u  rejected=%u last=%u",
+            panel.width, panel.height, panel.stride, frames, native_legacy_retirement_calls,
+            native_legacy_swap_rejected_count, native_legacy_rej_reason);
+        const char *names[] = {"backboardd", "SpringBoard"};
+        for (unsigned i = 0; i < 2; ++i) {
+            const LogoProcess &p = logoProcesses[i];
+            const int last = __atomic_load_n(&p.lastExec, __ATOMIC_ACQUIRE);
+            const int exited = __atomic_load_n(&p.lastExit, __ATOMIC_ACQUIRE);
+            snprintf(rows[i + 2], sizeof(rows[i + 2]), "%s live=%d exec=%d exit=%d status=%x",
+                names[i], liveLogoProcess(last), last, exited, __atomic_load_n(&p.exitStatus, __ATOMIC_RELAXED));
+        }
+        // Avoid drawing over active presentation. This is diagnostic only and never blocks a swap.
+        if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;
+        for (unsigned i = 0; i < 4; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    thread_terminate_self();
+}
+
+static void startLogoStatus() {
+    unsigned enabled = 0;
+    if (!displayTrace || !PE_parse_boot_argn("muyu-logo-status", &enabled, sizeof(enabled)) || enabled != 1) return;
+    thread_t worker = nullptr;
+    if (kernel_thread_start(logoStatusWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
+    else IOLog("Muyu display: Logo status worker failed to start\n");
+}
 
 void muyu_display_trace_family(int status) {
     unsigned enabled = 0;
@@ -273,6 +366,7 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
     if (displayTrace) {
         if (status == kIOReturnSuccess) {
             displayTransferSucceeded = true;
+            __atomic_add_fetch(&logoStatusFrames, 1, __ATOMIC_RELEASE);
         } else if (displayConsoleReleased && !displayTransferSucceeded) {
             // Preserve the diagnostic panel on failed transfers until the first successful swap.
             PE_initialize_console(nullptr, kPEEnableScreen);
@@ -456,6 +550,7 @@ void native_legacy_display_late_probe(void) {
                     IOLog("Muyu: iPadOS GOP framebuffer published (%llu x %llu, stride %llu)\n",
                           (unsigned long long)video.v_width,(unsigned long long)video.v_height,
                           (unsigned long long)video.v_rowBytes);
+                    startLogoStatus();
                     return;
                 }
             }
