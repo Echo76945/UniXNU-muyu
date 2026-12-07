@@ -74,6 +74,23 @@ def verify_prelink_data(data):
     return report
 
 
+def verify_launch_policy(data):
+    from kc_image import Image, scan
+
+    collection = Image(data)
+    _, offset = collection.entries['com.apple.kernel']
+    native = Image(data, offset)
+    symbols = native.symbols()
+    addresses = {name: address for address, names in symbols.items() for name in names}
+    start = addresses['_load_init_program']
+    policy = addresses['_sheng_boot_watchdog_policy']
+    end = min(address for address in symbols if address > start and native.section(address) == native.section(start))
+    calls, _, _ = scan(native.read(start, end - start), start)
+    if not any(target == policy and link for _, target, link in calls):
+        raise ValueError('load_init_program does not call the Data launch policy without BootProgress')
+    return {'startup': hex(start), 'policy': hex(policy)}
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -128,6 +145,7 @@ def main():
     parser.add_argument('--copy-report', action='store_true', help='Verify the exact CI archive and record export metadata')
     parser.add_argument('--userland', action='store_true', help='Require the Muyu userland and panic console support')
     parser.add_argument('--prelink-data', action='store_true', help='Require the native Watchdog and IOHIDFamily data bindings')
+    parser.add_argument('--launch-policy', action='store_true', help='Require the call to the Data launch policy')
     args = parser.parse_args()
     output = args.work / 'kernel'
     archive = args.work / 'tree/build/native-legacy-display/libNativeLegacyDisplay.late.a'
@@ -136,10 +154,14 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
-    if args.userland:
-        report.update(verify_userland((output / 'kernel.macho').read_bytes()))
-    if args.prelink_data:
-        report['prelink_data_bindings'] = verify_prelink_data((output / 'kernel.macho').read_bytes())
+    if args.userland or args.prelink_data or args.launch_policy:
+        data = (output / 'kernel.macho').read_bytes()
+        if args.userland:
+            report.update(verify_userland(data))
+        if args.prelink_data:
+            report['prelink_data_bindings'] = verify_prelink_data(data)
+        if args.launch_policy:
+            report['launch_policy'] = verify_launch_policy(data)
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

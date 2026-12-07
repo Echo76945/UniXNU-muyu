@@ -277,6 +277,8 @@ def main():
         report.update(verifier['verify_userland'](kernel_data))
     if 'prelink_data_bindings' in ci:
         report['prelink_data_bindings'] = verifier['verify_prelink_data'](kernel_data)
+    if 'launch_policy' in ci:
+        report['launch_policy'] = verifier['verify_launch_policy'](kernel_data)
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 
