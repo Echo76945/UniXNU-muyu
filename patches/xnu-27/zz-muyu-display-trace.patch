@@ -1,0 +1,46 @@
+Report display bring-up and the two GUI processes on an opt-in console.
+
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -551,6 +551,8 @@
+ 	native_mobile_graphics_load_status = OSKextLoadKextWithIdentifier("com.apple.iokit.IOMobileGraphicsFamily");
+ 	native_mobile_graphics_probe_checkpoint();
+ #if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++	extern void muyu_display_trace_family(int);
++	muyu_display_trace_family(native_mobile_graphics_load_status);
+ 	int legacy_register = 0;
+ 	if (native_mobile_graphics_load_status == 0 &&
+ 	    PE_parse_boot_argn("offline-legacy-register", &legacy_register, sizeof(legacy_register)) && legacy_register) {
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2741,6 +2741,12 @@
+ 	p->p_acflag &= ~AFORK;
+ 
+ 	set_proc_name(imgp, p);
++	if (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
++		uint32_t display_trace = 0;
++		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++			printf("Muyu display: exec %s[%d] image loaded\n", p->p_name, proc_getpid(p));
++		}
++	}
+ 
+ #if CONFIG_SECLUDED_MEMORY
+ 	if (secluded_for_apps &&
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2060,6 +2060,15 @@
+ 	boot_progress_exit(proc_getpid(p),p->p_name,rv,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
++	if (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
++		uint32_t display_trace = 0;
++		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++			printf("Muyu display: exit %s[%d] status=0x%x namespace=%u code=0x%llx\n",
++			    p->p_name, proc_getpid(p), (unsigned)rv,
++			    p->p_exit_reason ? (unsigned)p->p_exit_reason->osr_namespace : 0,
++			    p->p_exit_reason ? (unsigned long long)p->p_exit_reason->osr_code : 0);
++		}
++	}
+ 
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);

@@ -91,6 +91,19 @@ def verify_launch_policy(data):
     return {'startup': hex(start), 'policy': hex(policy)}
 
 
+def verify_display_trace(data):
+    markers = (
+        b'muyu-display-trace\0', b'Muyu display: IOMobileGraphicsFamily load=',
+        b'Muyu display: exec ', b'Muyu display: exit ', b'Muyu display: client ',
+        b'Muyu display: swap ', b'Muyu display: releasing text console',
+        b'Muyu display: transfer ',
+    )
+    for marker in markers:
+        if marker not in data:
+            raise ValueError(f'Linked kernel omits display trace marker {marker!r}')
+    return True
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -146,6 +159,7 @@ def main():
     parser.add_argument('--userland', action='store_true', help='Require the Muyu userland and panic console support')
     parser.add_argument('--prelink-data', action='store_true', help='Require the native Watchdog and IOHIDFamily data bindings')
     parser.add_argument('--launch-policy', action='store_true', help='Require the call to the Data launch policy')
+    parser.add_argument('--display-trace', action='store_true', help='Require the opt-in display trace in the linked kernel')
     args = parser.parse_args()
     output = args.work / 'kernel'
     archive = args.work / 'tree/build/native-legacy-display/libNativeLegacyDisplay.late.a'
@@ -154,7 +168,7 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
-    if args.userland or args.prelink_data or args.launch_policy:
+    if args.userland or args.prelink_data or args.launch_policy or args.display_trace:
         data = (output / 'kernel.macho').read_bytes()
         if args.userland:
             report.update(verify_userland(data))
@@ -162,6 +176,8 @@ def main():
             report['prelink_data_bindings'] = verify_prelink_data(data)
         if args.launch_policy:
             report['launch_policy'] = verify_launch_policy(data)
+        if args.display_trace:
+            report['display_trace'] = verify_display_trace(data)
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

@@ -235,6 +235,8 @@ def main():
     parser.add_argument('--payload', required=True, type=Path)
     parser.add_argument('--default-console', action='store_true',
                         help='Require the opt-in userland console as the default boot entry')
+    parser.add_argument('--display-trace', action='store_true',
+                        help='Require display tracing only in the console entry')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Require the vnode budget declared in board.toml')
     args = parser.parse_args()
@@ -315,10 +317,16 @@ def main():
     expected_default = 'xnu-console' if args.default_console else 'xnu'
     if boot.get('default') != expected_default:
         raise SystemExit(f'unixnu.toml does not default to {expected_default}')
-    if args.default_console:
-        consoles = [entry for entry in entries if entry.get('id') == expected_default]
+    if args.default_console or args.display_trace:
+        consoles = [entry for entry in entries if entry.get('id') == 'xnu-console']
         console_args = ['-v', '-bravearktextconsole', 'muyu-panic-console=1']
-        if (boot.get('timeout') != 5 or len(consoles) != 1
+        timeout = 5 if args.default_console else -1
+        if args.display_trace:
+            console_args.append('muyu-display-trace=1')
+            timeout = 0 if args.default_console else -1
+            if any(arg in xnu.get('args', '').split() for arg in console_args):
+                raise SystemExit('Diagnostic arguments leaked into the graphics entry')
+        if (boot.get('timeout') != timeout or len(consoles) != 1
                 or any(consoles[0].get(key) != xnu[key] for key in ('type', 'path', 'initrd'))
                 or consoles[0].get('args', '').split() != xnu.get('args', '').split() + console_args):
             raise SystemExit('Unexpected default console configuration')

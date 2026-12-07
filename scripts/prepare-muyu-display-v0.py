@@ -31,7 +31,9 @@ DISPLAY_ARGS = (
 TITLE = 'Muyu 24A446 GOP display'
 SYSTEM_TITLE = 'Muyu 24A446 verified UFS boot'
 CONSOLE_TITLE = 'Muyu 24A446 UFS boot with XNU console'
+DISPLAY_TRACE_TITLE = 'Muyu 24A446 UFS boot with display trace'
 CONSOLE_ARGS = '-v -bravearktextconsole'
+DISPLAY_TRACE_ARG = 'muyu-display-trace=1'
 USERLAND_ARGS = ('muyu-cryptex-view=1',)
 PANIC_CONSOLE_ARG = 'muyu-panic-console=1'
 CONSOLE_TIMEOUT_SECONDS = 5
@@ -54,7 +56,8 @@ def align(size, boundary):
     return (size + boundary - 1) // boundary * boundary
 
 
-def config_for_display(raw, ufs_root=False, console_entry=False, userland=False, default_console=False):
+def config_for_display(raw, ufs_root=False, console_entry=False, userland=False, default_console=False,
+                       display_trace=False):
     text = raw.decode('utf-8')
     parsed = tomllib.loads(text)
     entry, = [e for e in parsed['entry'] if e['id'] == 'xnu']
@@ -80,10 +83,11 @@ def config_for_display(raw, ufs_root=False, console_entry=False, userland=False,
     updated = text.replace(entry['title'], title, 1).replace(entry['args'], flags, 1)
     entry.update(title=title, args=flags)
     if console_entry:
-        diagnostic_flags = console_flags(flags, userland)
+        diagnostic_flags = console_flags(flags, userland, display_trace)
         if len(diagnostic_flags.encode()) > 1000:
             raise ValueError('Console arguments exceed the DarwinBoot command line limit')
-        diagnostic = dict(entry, id='xnu-console', title=CONSOLE_TITLE, args=diagnostic_flags)
+        diagnostic = dict(entry, id='xnu-console', title=DISPLAY_TRACE_TITLE if display_trace else CONSOLE_TITLE,
+                          args=diagnostic_flags)
         parsed['entry'].append(diagnostic)
         updated = updated.rstrip() + '\n\n[[entry]]\n' + ''.join(
             f'{key} = {json.dumps(diagnostic[key])}\n' for key in ('id', 'title', 'type', 'path', 'initrd', 'args'))
@@ -92,17 +96,22 @@ def config_for_display(raw, ufs_root=False, console_entry=False, userland=False,
             raise ValueError('The default console requires the userland panic console')
         if parsed['boot']['default'] != 'xnu' or parsed['boot']['timeout'] != -1:
             raise ValueError('Unexpected baseline boot default or timeout')
-        parsed['boot'].update(default='xnu-console', timeout=CONSOLE_TIMEOUT_SECONDS)
+        timeout = 0 if display_trace else CONSOLE_TIMEOUT_SECONDS
+        parsed['boot'].update(default='xnu-console', timeout=timeout)
         updated = updated.replace('default = "xnu"', 'default = "xnu-console"', 1).replace(
-            'timeout = -1', f'timeout = {CONSOLE_TIMEOUT_SECONDS}', 1)
+            'timeout = -1', f'timeout = {timeout}', 1)
     if tomllib.loads(updated) != parsed:
         raise ValueError('Unexpected change to boot configuration')
     return updated.encode('utf-8'), flags, title
 
 
-def console_flags(flags, userland):
+def console_flags(flags, userland, display_trace=False):
     args = f'{flags} {CONSOLE_ARGS}'
-    return f'{args} {PANIC_CONSOLE_ARG}' if userland else args
+    if userland:
+        args += f' {PANIC_CONSOLE_ARG}'
+    if display_trace:
+        args += f' {DISPLAY_TRACE_ARG}'
+    return args
 
 
 def replace_data_seed(files, seed, provenance):
@@ -256,7 +265,9 @@ def main():
     parser.add_argument('--userland', action='store_true',
                         help='Enable the linked Cryptex view and preserve the first panic in the console entry')
     parser.add_argument('--default-console', action='store_true',
-                        help='Select the verified userland console after a five-second menu timeout')
+                        help='Select the userland console automatically (immediate with --display-trace)')
+    parser.add_argument('--display-trace', action='store_true',
+                        help='Add the linked display trace only to the console entry')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Apply the board vnode budget to a previously built ADT')
     args = parser.parse_args()
@@ -266,6 +277,8 @@ def main():
         parser.error('--userland requires --ufs-root and --console-entry')
     if args.default_console and not args.userland:
         parser.error('--default-console requires --userland')
+    if args.display_trace and not args.userland:
+        parser.error('--display-trace requires --userland')
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     verifier = runpy.run_path(str(SCRIPTS / 'verify-muyu-logo-kernel.py'))
     kernel = args.work / 'kernel'
@@ -279,6 +292,8 @@ def main():
         report['prelink_data_bindings'] = verifier['verify_prelink_data'](kernel_data)
     if 'launch_policy' in ci:
         report['launch_policy'] = verifier['verify_launch_policy'](kernel_data)
+    if args.display_trace or 'display_trace' in ci:
+        report['display_trace'] = verifier['verify_display_trace'](kernel_data)
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 
@@ -302,12 +317,13 @@ def main():
     if args.console_entry and b'-bravearktextconsole\0' not in kernel_data:
         raise ValueError('The display kernel does not support the XNU text console')
     files[CONFIG], flags, title = config_for_display(original.read_file(CONFIG), bool(args.ufs_root),
-                                                    args.console_entry, args.userland, args.default_console)
+                                                    args.console_entry, args.userland, args.default_console,
+                                                    args.display_trace)
 
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         # The console entry adds arguments, so the seal checks the superset of both entries.
-        checked_flags = console_flags(flags, args.userland) if args.console_entry else flags
+        checked_flags = console_flags(flags, args.userland, args.display_trace) if args.console_entry else flags
         files[KERNEL], files[HMAC_FILE] = seal(kernel_data, args.seal_script, checked_flags, Path(directory))
     payload = args.output / 'payload.img'
     if all(len(data) <= len(original.chain(original.find(name)['cluster'])) * original.cluster_bytes
@@ -328,6 +344,8 @@ def main():
     check_adt = [sys.executable, str(SCRIPTS / 'verify-m5-adt.py'), '--payload', str(payload)]
     if args.default_console:
         check_adt.append('--default-console')
+    if args.display_trace:
+        check_adt.append('--display-trace')
     if args.vnode_budget:
         check_adt.append('--vnode-budget')
     adt = subprocess.check_output(check_adt)
@@ -340,9 +358,11 @@ def main():
                   sealed_kernel_sha256=sha(files[KERNEL]), payload_bytes=len(readback.data),
                   payload_sha256=sha(readback.data), sidecars_sha256={name: sha(files[name]) for name in SIDECARS})
     if args.console_entry:
-        report.update(console_menu_title=CONSOLE_TITLE, console_kernel_args_bytes=len(checked_flags.encode()))
+        report.update(console_menu_title=DISPLAY_TRACE_TITLE if args.display_trace else CONSOLE_TITLE,
+                      console_kernel_args_bytes=len(checked_flags.encode()))
     if args.default_console:
-        report.update(default_entry='xnu-console', menu_timeout_seconds=CONSOLE_TIMEOUT_SECONDS)
+        report.update(default_entry='xnu-console',
+                      menu_timeout_seconds=0 if args.display_trace else CONSOLE_TIMEOUT_SECONDS)
     text = json.dumps(report, indent=2) + '\n'
     (args.output / 'compose-report.json').write_text(text)
     print(text, end='')

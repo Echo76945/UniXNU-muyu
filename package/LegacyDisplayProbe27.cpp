@@ -74,9 +74,24 @@ volatile uint64_t native_legacy_client_task,native_legacy_client_object;
 char native_legacy_client_class[64];
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
 static volatile uint32_t native_legacy_prepare_calls;
+static bool displayTrace;
+static bool displayConsoleReleased;
+static bool displayTransferSucceeded;
+
+void muyu_display_trace_family(int status) {
+    unsigned enabled = 0;
+    displayTrace = PE_parse_boot_argn("muyu-display-trace", &enabled, sizeof(enabled)) && enabled == 1;
+    if (displayTrace) printf("Muyu display: IOMobileGraphicsFamily load=%d\n", status);
+}
+
 bool native_legacy_prepare_scanout(void) {
     native_legacy_prepare_calls=native_legacy_prepare_calls+1;
     // This defconfig has no boot progress renderer sharing the scanout buffer.
+    if (displayTrace && !displayConsoleReleased && !displayTransferSucceeded) {
+        printf("Muyu display: releasing text console for GOP transfer\n");
+        PE_initialize_console(nullptr, kPEDisableScreen);
+        displayConsoleReleased = true;
+    }
     return true;
 }
 // Every exit of the display probes passes here. A probe that did not publish the display (stage 10) says where it stopped, once
@@ -234,6 +249,10 @@ void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const 
     native_legacy_swap_validation_calls=native_legacy_swap_validation_calls+1;
     native_legacy_swap_validation_result=accepted;native_legacy_swap_validation_reason=reason;
     native_legacy_swap_request=(uintptr_t)request;native_legacy_swap_surface=(uintptr_t)surface;
+    if (displayTrace && native_legacy_swap_validation_calls <= 4) {
+        printf("Muyu display: swap %u accepted=%u reason=%u\n",
+            native_legacy_swap_validation_calls, unsigned(accepted), reason);
+    }
     native_legacy_swap_validation_checkpoint(accepted,reason,request,surface);
 }
 // Time of the pixel copy into the scanout buffer (counter ticks): swaps completed, last/maximum/sum, for the banner.
@@ -251,6 +270,19 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
     native_legacy_transfer_calls=native_legacy_transfer_calls+1;
     if(status==kIOReturnSuccess)native_legacy_swap_stage(2);
     native_legacy_transfer_status=status;native_legacy_transfer_request=(uintptr_t)request;native_legacy_transfer_bytes=bytes;
+    if (displayTrace) {
+        if (status == kIOReturnSuccess) {
+            displayTransferSucceeded = true;
+        } else if (displayConsoleReleased && !displayTransferSucceeded) {
+            // Preserve the diagnostic panel on failed transfers until the first successful swap.
+            PE_initialize_console(nullptr, kPEEnableScreen);
+            displayConsoleReleased = false;
+        }
+    }
+    if (displayTrace && native_legacy_transfer_calls <= 4) {
+        printf("Muyu display: transfer %u status=0x%x bytes=%llu\n",
+            native_legacy_transfer_calls, unsigned(status), static_cast<unsigned long long>(bytes));
+    }
 }
 bool native_legacy_gpu_offer(void *,IOMemoryDescriptor *,uint64_t,uint32_t,uint32_t,uint32_t) {return false;}
 void native_legacy_gpu_fallback_observed(int) {}
@@ -293,6 +325,10 @@ void native_legacy_client_enter(task_t task,uint32_t type) {
 void native_legacy_client_observed(IOReturn status,IOUserClient *client) {
     native_legacy_client_status=status;native_legacy_client_object=(uintptr_t)client;
     if(client)strlcpy(native_legacy_client_class,client->getMetaClass()->getClassName(),sizeof(native_legacy_client_class));
+    if (displayTrace && native_legacy_client_calls <= 8) {
+        printf("Muyu display: client pid=%d type=%u status=0x%x class=%s\n",
+            native_legacy_client_pid, native_legacy_client_type, unsigned(status), client ? native_legacy_client_class : "-");
+    }
     native_legacy_client_checkpoint();
 }
 __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *object,IOMemoryMap *mapping,uint32_t width,uint32_t height) {

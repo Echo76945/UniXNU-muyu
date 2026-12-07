@@ -23,6 +23,7 @@ native-stack-shift.patch
 offline-no-iortc-wait.patch
 zz-muyu-arm64e-user-va.patch
 zz-muyu-darwin26-spawnattr.patch
+zz-muyu-display-trace.patch
 zz-muyu-dyld-fixup-pages.patch
 zz-muyu-gop-cryptex.patch
 zz-muyu-launch-policy.patch
