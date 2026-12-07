@@ -34,6 +34,7 @@ CONSOLE_TITLE = 'Muyu 24A446 UFS boot with XNU console'
 CONSOLE_ARGS = '-v -bravearktextconsole'
 USERLAND_ARGS = ('muyu-cryptex-view=1',)
 PANIC_CONSOLE_ARG = 'muyu-panic-console=1'
+CONSOLE_TIMEOUT_SECONDS = 5
 UFS_ARGS = {
     'muyu-source-storage': '1',
     'native-ufs-root': '1',
@@ -53,7 +54,7 @@ def align(size, boundary):
     return (size + boundary - 1) // boundary * boundary
 
 
-def config_for_display(raw, ufs_root=False, console_entry=False, userland=False):
+def config_for_display(raw, ufs_root=False, console_entry=False, userland=False, default_console=False):
     text = raw.decode('utf-8')
     parsed = tomllib.loads(text)
     entry, = [e for e in parsed['entry'] if e['id'] == 'xnu']
@@ -86,6 +87,14 @@ def config_for_display(raw, ufs_root=False, console_entry=False, userland=False)
         parsed['entry'].append(diagnostic)
         updated = updated.rstrip() + '\n\n[[entry]]\n' + ''.join(
             f'{key} = {json.dumps(diagnostic[key])}\n' for key in ('id', 'title', 'type', 'path', 'initrd', 'args'))
+    if default_console:
+        if not (console_entry and userland):
+            raise ValueError('The default console requires the userland panic console')
+        if parsed['boot']['default'] != 'xnu' or parsed['boot']['timeout'] != -1:
+            raise ValueError('Unexpected baseline boot default or timeout')
+        parsed['boot'].update(default='xnu-console', timeout=CONSOLE_TIMEOUT_SECONDS)
+        updated = updated.replace('default = "xnu"', 'default = "xnu-console"', 1).replace(
+            'timeout = -1', f'timeout = {CONSOLE_TIMEOUT_SECONDS}', 1)
     if tomllib.loads(updated) != parsed:
         raise ValueError('Unexpected change to boot configuration')
     return updated.encode('utf-8'), flags, title
@@ -106,6 +115,24 @@ def replace_data_seed(files, seed, provenance):
             verified['sha256'], 2 << 30) or verified['logical_bytes'] != 2 << 30:
         raise ValueError('The alternate Data seed does not match the verified 2 GiB Muyu seed')
     files[DATA_SEED] = data
+
+
+def with_vnode_budget(data):
+    adt = runpy.run_path(str(SCRIPTS / 'verify-m5-adt.py'))
+    root, end = adt['parse_node'](data, 0, 0, '')
+    if end != len(data):
+        raise ValueError('Unexpected trailing ADT data')
+    defaults, = [node for node in root.children if node.name == 'defaults']
+    board = tomllib.loads((SCRIPTS.parent / 'board.toml').read_text(encoding='utf-8'))
+    budget = struct.pack('<I', board['adt']['defaults']['u32']['kern.maxvnodes'])
+    for prop in defaults.properties:
+        if prop.name == 'kern.maxvnodes':
+            if prop.value != budget:
+                raise ValueError('ADT vnode budget differs from board.toml')
+            return data
+    start = defaults.offset
+    add_property = runpy.run_path(str(SCRIPTS / 'make-adt-fstab.py'))['add_property']
+    return data[:start] + add_property(data[start:], 'kern.maxvnodes', budget)
 
 
 def verify_root_policy_pair(files, kernel):
@@ -228,11 +255,17 @@ def main():
                         help='Add an XNU text console entry to the verified UFS boot menu')
     parser.add_argument('--userland', action='store_true',
                         help='Enable the linked Cryptex view and preserve the first panic in the console entry')
+    parser.add_argument('--default-console', action='store_true',
+                        help='Select the verified userland console after a five-second menu timeout')
+    parser.add_argument('--vnode-budget', action='store_true',
+                        help='Apply the board vnode budget to a previously built ADT')
     args = parser.parse_args()
     if args.console_entry and not args.ufs_root:
         parser.error('--console-entry requires --ufs-root')
     if args.userland and not (args.ufs_root and args.console_entry):
         parser.error('--userland requires --ufs-root and --console-entry')
+    if args.default_console and not args.userland:
+        parser.error('--default-console requires --userland')
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     verifier = runpy.run_path(str(SCRIPTS / 'verify-muyu-logo-kernel.py'))
     kernel = args.work / 'kernel'
@@ -242,6 +275,8 @@ def main():
     kernel_data = (kernel / 'kernel.macho').read_bytes()
     if args.userland or 'amfi_stack_shift_site' in ci:
         report.update(verifier['verify_userland'](kernel_data))
+    if 'prelink_data_bindings' in ci:
+        report['prelink_data_bindings'] = verifier['verify_prelink_data'](kernel_data)
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 
@@ -255,6 +290,8 @@ def main():
     sidecars = {name: sha(data) for name, data in files.items()}
     if sidecars != baseline['sidecars_sha256']:
         raise ValueError('Baseline sidecars differ from their verified hashes')
+    if args.vnode_budget:
+        files[KERNEL + '.adt'] = with_vnode_budget(files[KERNEL + '.adt'])
     if args.ufs_root:
         if b'muyu-root-partition\0' not in kernel_data:
             raise ValueError('The display kernel does not support a dedicated Muyu root partition')
@@ -263,7 +300,7 @@ def main():
     if args.console_entry and b'-bravearktextconsole\0' not in kernel_data:
         raise ValueError('The display kernel does not support the XNU text console')
     files[CONFIG], flags, title = config_for_display(original.read_file(CONFIG), bool(args.ufs_root),
-                                                    args.console_entry, args.userland)
+                                                    args.console_entry, args.userland, args.default_console)
 
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
@@ -273,7 +310,11 @@ def main():
     payload = args.output / 'payload.img'
     if all(len(data) <= len(original.chain(original.find(name)['cluster'])) * original.cluster_bytes
            for name, data in files.items()):
-        changed = (KERNEL, HMAC_FILE, CONFIG, DATA_SEED) if args.ufs_root else (KERNEL, HMAC_FILE, CONFIG)
+        changed = [KERNEL, HMAC_FILE, CONFIG]
+        if args.ufs_root:
+            changed.append(DATA_SEED)
+        if args.vnode_budget:
+            changed.append(KERNEL + '.adt')
         for name in changed:
             original.write_file(name, files[name])
         payload.write_bytes(original.data)
@@ -282,7 +323,12 @@ def main():
     readback = fat_type(payload)
     if any(readback.read_file(name) != data for name, data in files.items()):
         raise ValueError('The display payload has a FAT readback mismatch')
-    adt = subprocess.check_output([sys.executable, str(SCRIPTS / 'verify-m5-adt.py'), '--payload', str(payload)])
+    check_adt = [sys.executable, str(SCRIPTS / 'verify-m5-adt.py'), '--payload', str(payload)]
+    if args.default_console:
+        check_adt.append('--default-console')
+    if args.vnode_budget:
+        check_adt.append('--vnode-budget')
+    adt = subprocess.check_output(check_adt)
     (args.output / 'verify-adt.json').write_bytes(adt)
     # Reopen the original because the in-place FAT replacement is only in memory.
     report.update(compose(template, (args.baseline / 'payload.img').read_bytes(), readback.data,
@@ -293,6 +339,8 @@ def main():
                   payload_sha256=sha(readback.data), sidecars_sha256={name: sha(files[name]) for name in SIDECARS})
     if args.console_entry:
         report.update(console_menu_title=CONSOLE_TITLE, console_kernel_args_bytes=len(checked_flags.encode()))
+    if args.default_console:
+        report.update(default_entry='xnu-console', menu_timeout_seconds=CONSOLE_TIMEOUT_SECONDS)
     text = json.dumps(report, indent=2) + '\n'
     (args.output / 'compose-report.json').write_text(text)
     print(text, end='')

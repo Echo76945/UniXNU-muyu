@@ -47,6 +47,33 @@ def verify_userland(data):
     return {'amfi_stack_shift_site': hex(site), 'stack_shift_symbol': hex(stack_shift)}
 
 
+def verify_prelink_data(data):
+    from kc_image import Image
+
+    collection = Image(data)
+    _, offset = collection.entries['com.apple.kernel']
+    native = Image(data, offset)
+    symbols = {name: address for address, choices in native.symbols().items() for name in choices}
+    fixups = collection.fixups()
+    slide = int(json.loads(ABI.read_text())['collection_slide'], 16)
+    report = {}
+    for original, symbol in ((0xfffffe0007f873f0, '_PE_arm_debug_panic_hook'),
+                             (0xfffffe00083586a8, '_kext_assertions_enable')):
+        site = original + slide
+        target = symbols.get(symbol)
+        section = native.section(target) if target is not None else None
+        if section is None or section['segment'] != '__DATA' or \
+                fixups.get(site) != (target, 0, None, None, None):
+            raise ValueError(f'{site:#x} is not bound to native {symbol}')
+        report[hex(site)] = {'symbol': symbol, 'target': hex(target)}
+    hook = symbols['_PE_arm_debug_panic_hook']
+    hook_fixup = fixups.get(hook)
+    if hook_fixup is None or hook_fixup[1:] != (1, 0, 0x2abe, 0) or \
+            hook_fixup[0] != symbols.get('_PE_arm_panic_hook'):
+        raise ValueError('Native panic hook callback disagrees with the retained driver ABI')
+    return report
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -100,6 +127,7 @@ def main():
     parser.add_argument('work', type=Path)
     parser.add_argument('--copy-report', action='store_true', help='Verify the exact CI archive and record export metadata')
     parser.add_argument('--userland', action='store_true', help='Require the Muyu userland and panic console support')
+    parser.add_argument('--prelink-data', action='store_true', help='Require the native Watchdog and IOHIDFamily data bindings')
     args = parser.parse_args()
     output = args.work / 'kernel'
     archive = args.work / 'tree/build/native-legacy-display/libNativeLegacyDisplay.late.a'
@@ -110,6 +138,8 @@ def main():
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
     if args.userland:
         report.update(verify_userland((output / 'kernel.macho').read_bytes()))
+    if args.prelink_data:
+        report['prelink_data_bindings'] = verify_prelink_data((output / 'kernel.macho').read_bytes())
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

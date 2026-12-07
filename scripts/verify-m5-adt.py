@@ -49,6 +49,7 @@ class Node:
     path: str
     properties: list[Property]
     children: list['Node']
+    offset: int
 
 
 def read_property_name(raw):
@@ -64,6 +65,7 @@ def read_property_name(raw):
 def parse_node(data, offset, depth, parent_path):
     if depth > 64 or len(data) - offset < 8:
         raise SystemExit(f'ADT node header is invalid at {offset:#x}')
+    node_offset = offset
     property_count, child_count = struct.unpack_from('<II', data, offset)
     offset += 8
     if property_count > (len(data) - offset) // 36:
@@ -104,7 +106,7 @@ def parse_node(data, offset, depth, parent_path):
     for _ in range(child_count):
         child, offset = parse_node(data, offset, depth + 1, path)
         children.append(child)
-    return Node(name, path, properties, children), offset
+    return Node(name, path, properties, children, node_offset), offset
 
 
 def walk_nodes(root):
@@ -231,6 +233,10 @@ def optional_zero_table(node, name, minimum=16):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--payload', required=True, type=Path)
+    parser.add_argument('--default-console', action='store_true',
+                        help='Require the opt-in userland console as the default boot entry')
+    parser.add_argument('--vnode-budget', action='store_true',
+                        help='Require the vnode budget declared in board.toml')
     args = parser.parse_args()
 
     prepare = load_script('prepare-m5-entry-probe.py')
@@ -250,6 +256,16 @@ def main():
         raise SystemExit(f'ADT root is {root.path!r}, expected /device-tree')
 
     nodes = {node.path: node for node in walk_nodes(root)}
+    vnode_budget = None
+    if args.vnode_budget:
+        board = tomllib.loads((ROOT / 'board.toml').read_text(encoding='utf-8'))
+        expected = board['adt']['defaults']['u32']['kern.maxvnodes']
+        defaults = nodes.get('/device-tree/defaults')
+        if defaults is None:
+            raise SystemExit('ADT lacks /defaults')
+        vnode_budget, = struct.unpack('<I', require_property(defaults, 'kern.maxvnodes', 4))
+        if vnode_budget != expected:
+            raise SystemExit(f'ADT vnode budget is {vnode_budget}, expected {expected}')
     chosen_path = '/device-tree/chosen'
     memory_map_path = chosen_path + '/memory-map'
     if chosen_path not in nodes or memory_map_path not in nodes:
@@ -295,8 +311,17 @@ def main():
         raise SystemExit(f'unixnu.toml kernel path is {xnu.get("path")!r}')
     if xnu.get('initrd') != 'Payloads/scratch-data.img':
         raise SystemExit(f'unixnu.toml initrd is {xnu.get("initrd")!r}')
-    if config.get('boot', {}).get('default') != 'xnu':
-        raise SystemExit('unixnu.toml does not default to the xnu entry')
+    boot = config.get('boot', {})
+    expected_default = 'xnu-console' if args.default_console else 'xnu'
+    if boot.get('default') != expected_default:
+        raise SystemExit(f'unixnu.toml does not default to {expected_default}')
+    if args.default_console:
+        consoles = [entry for entry in entries if entry.get('id') == expected_default]
+        console_args = ['-v', '-bravearktextconsole', 'muyu-panic-console=1']
+        if (boot.get('timeout') != 5 or len(consoles) != 1
+                or any(consoles[0].get(key) != xnu[key] for key in ('type', 'path', 'initrd'))
+                or consoles[0].get('args', '').split() != xnu.get('args', '').split() + console_args):
+            raise SystemExit('Unexpected default console configuration')
 
     span = kernel_span(kernel)
     if span['span'] > window_size or span['base'] & (PAGE_SIZE - 1):
@@ -355,6 +380,8 @@ def main():
             'initrd': xnu['initrd'],
         },
     }
+    if vnode_budget is not None:
+        report['adt']['kern.maxvnodes'] = vnode_budget
     print(json.dumps(report, indent=2))
 
 

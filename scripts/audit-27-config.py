@@ -38,6 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = ROOT / "board.toml"
+FRAMEWORK = ROOT.parent / "UniXNU"
 
 # Boot arguments that XNU itself parses. Verified by reading the upstream names,
 # not by guessing: these live in osfmk/pexpert and bsd/, which this repo does not
@@ -239,11 +240,8 @@ def _resolve_layer(entry: str, board: dict) -> tuple[Path | None, str]:
 def check_series(board: dict) -> None:
     """The series is the only source of truth for what gets applied.
 
-    Structure being enforced (identical to the 17 line, and to UniXNU-uke): each layer owns
-    a directory, the device layer's series is nothing but the listing of patches/xnu-27/, and
-    the order is the filename order. patches.py does not glob and does not fall back — a
-    declared series that is missing stops the build — so existence and resolution matter
-    more than any opinion about ordering.
+    Each layer owns a directory. For the device layer, every patch in patches/xnu-27/
+    must be listed in its series. The format 2 resolver applies the explicit series order.
     """
     series_refs = board.get("kernel", {}).get("patch_series", [])
     if not series_refs:
@@ -267,7 +265,7 @@ def check_series(board: dict) -> None:
         if path.parent == ROOT / "patches/xnu-27":
             ok(f"patch_series {ref}", f"{len(resolved)} device patches, all present")
         else:
-            external(f"patch_series {ref}", f"{len(resolved)} patches from {path.parent.relative_to(ROOT.parent)}")
+            external(f"patch_series {ref}", f"{len(resolved)} patches from {path.parent}")
         total += resolved
 
     dupes = sorted({p.name for p in total if total.count(p) > 1})
@@ -276,9 +274,7 @@ def check_series(board: dict) -> None:
     else:
         ok("applied patch set", f"{len(total)} patches, no duplicates")
 
-    # The device layer: series == directory, in filename order. Anything sitting next to the
-    # series but unlisted is the silent failure this check exists to stop — present, looks
-    # live, never applied.
+    # Anything sitting next to the series but unlisted is never applied.
     dev = ROOT / "patches/xnu-27"
     if not dev.is_dir():
         fail("patches/xnu-27/", "missing: the 27 line's device patch directory")
@@ -287,7 +283,7 @@ def check_series(board: dict) -> None:
     on_disk = sorted(p.name for p in dev.glob("*.patch"))
     if not (dev / "series").is_file():
         fail("patches/xnu-27/series", "missing")
-    elif listed != on_disk:
+    elif set(listed) != set(on_disk):
         extra = [x for x in on_disk if x not in listed]
         gone = [x for x in listed if x not in on_disk]
         detail = []
@@ -295,11 +291,9 @@ def check_series(board: dict) -> None:
             detail.append("on disk but not listed: " + ", ".join(extra))
         if gone:
             detail.append("listed but absent: " + ", ".join(gone))
-        if not detail:
-            detail.append("same set, different order (the 17 line applies in filename order)")
         fail("patches/xnu-27/series vs directory", "; ".join(detail))
     else:
-        ok("patches/xnu-27/series vs directory", f"{len(on_disk)} patches, name order")
+        ok("patches/xnu-27/series vs directory", f"{len(on_disk)} patches covered by the explicit series")
     return len(total)
 
 
@@ -381,7 +375,7 @@ def framework_roots() -> list[Path]:
     only way to notice was to diff the two trees by hand. That clone is frozen now;
     everything it carried lives in ../UniXNU.
     """
-    return [p for p in (ROOT.parent / "UniXNU",) if p.is_dir()]
+    return [FRAMEWORK] if FRAMEWORK.is_dir() else []
 
 
 def check_tool_paths(board: dict) -> None:
@@ -517,9 +511,13 @@ def check_framework_resolution(board: dict, total: int | None) -> None:
 
 
 def main() -> int:
+    global FRAMEWORK
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="only FAIL lines and the summary")
+    ap.add_argument("--framework", type=Path, default=FRAMEWORK,
+                    help="UniXNU checkout when it is outside the device checkout's parent directory")
     ns = ap.parse_args()
+    FRAMEWORK = ns.framework.resolve()
 
     board = tomllib.loads(BOARD.read_text(encoding="utf-8"))
     texts = source_texts()

@@ -743,6 +743,9 @@ props = [
 # what makes build-sheng-platform-power.py unnecessary here.
 [adt.defaults.u32]
 "vmm-present" = 1
+# Match Sheng 24A446's vnode budget for the same 4.75 GiB owned memory.
+# XNU otherwise caps the BSD startup default at CONFIG_VNODES=1024.
+"kern.maxvnodes" = 78848
 
 # The hardware tree the ADT generator compiles (schema 2): memory, CPUs, PSCI, GIC and the UFS anchor.
 # Values are the ones the working iPadOS 17 image already declares (scripts/make-muyu-adt.py).
