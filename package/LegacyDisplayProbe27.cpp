@@ -24,6 +24,8 @@ extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
+// The board archive uses IOKit flags, which hide this kernel-private declaration.
+extern "C" void thread_terminate_self(void);
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPNub;
 static IOService *activeLegacyDisplay;
@@ -66,6 +68,7 @@ volatile uint32_t native_legacy_unit_scale_calls,native_legacy_chosen_scale,nati
 volatile uint32_t native_legacy_pm_stage,native_legacy_pm_calls,native_legacy_pm_callbacks,native_legacy_pm_ordinal;
 volatile int native_legacy_pm_status=-1;
 volatile uint32_t native_legacy_swap_validation_calls,native_legacy_swap_validation_result,native_legacy_swap_validation_reason;
+volatile uint32_t native_legacy_swap_accepted_count,native_legacy_swap_rejected_count,native_legacy_rej_reason;
 volatile uint64_t native_legacy_swap_request,native_legacy_swap_surface;
 volatile uint32_t native_legacy_transfer_calls;
 volatile int native_legacy_transfer_status=-1;
@@ -145,8 +148,8 @@ static void logoStatusWorker(void *, wait_result_t) {
         char rows[4][BP_COLS];
         snprintf(rows[0], sizeof(rows[0]), "MUYU LOGO STATUS  t=%us  no new frame for >=%us", seconds, quiet);
         snprintf(rows[1], sizeof(rows[1]), "GOP %ux%u row=%u  frames=%u  retired=%u  rejected=%u last=%u",
-            panel.width, panel.height, panel.stride, frames, native_legacy_retirement_calls,
-            native_legacy_swap_rejected_count, native_legacy_rej_reason);
+            panel.width, panel.height, panel.stride, frames, unsigned(native_legacy_retirement_calls),
+            unsigned(native_legacy_swap_rejected_count), unsigned(native_legacy_rej_reason));
         const char *names[] = {"backboardd", "SpringBoard"};
         for (unsigned i = 0; i < 2; ++i) {
             const LogoProcess &p = logoProcesses[i];
@@ -207,7 +210,6 @@ void native_legacy_pm_observed(unsigned stage,IOReturn status,unsigned long ordi
 __attribute__((noinline)) void native_legacy_swap_validation_checkpoint(bool,unsigned,const void *,const void *) {__asm__ volatile("" ::: "memory");}
 // Last rejected swap request, copied from the original request layout the validator reads (offsets
 // qualified in NativeLegacyDisplay::validateSwap). Observation only; nothing here changes the verdict.
-volatile uint32_t native_legacy_swap_accepted_count,native_legacy_swap_rejected_count,native_legacy_rej_reason;
 volatile uint64_t native_legacy_rej_surfaces[4];
 volatile uint32_t native_legacy_rej_state[3],native_legacy_rej_options[3],native_legacy_rej_size[2],native_legacy_rej_rects[2][4];
 char native_legacy_rej_class[32];
