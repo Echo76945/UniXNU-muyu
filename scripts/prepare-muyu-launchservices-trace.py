@@ -21,11 +21,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--expected-boot-sha256', default=EXPECTED,
+                        help='Pin the boot SHA-256 of an independently verified diagnostic baseline')
     parser.add_argument('--check', action='store_true', help='Verify an existing candidate without modifying it')
     args = parser.parse_args()
     baseline, output = args.baseline, args.output
     boot = (baseline / BOOT).read_bytes()
-    if hashlib.sha256(boot).hexdigest() != EXPECTED:
+    if hashlib.sha256(boot).hexdigest() != args.expected_boot_sha256:
         raise SystemExit('The baseline does not match the observed diagnostic boot')
     display = runpy.run_path(str(SCRIPTS / 'prepare-muyu-display-v0.py'))
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
@@ -68,7 +70,7 @@ def main():
     verified = json.loads(check.stdout)
     if verified['status'] != 'pass' or verified['payload']['sha256'] != display['sha'](fat.data):
         raise SystemExit('Payload verification failed')
-    report.update(status='offline-pass', baseline_boot_sha256=EXPECTED, payload_sha256=verified['payload']['sha256'],
+    report.update(status='offline-pass', baseline_boot_sha256=args.expected_boot_sha256, payload_sha256=verified['payload']['sha256'],
                   console_arg=FOCUS, default_entry='xnu-console', console_kernel_args_bytes=len(entry['args'].encode()))
     if args.check:
         if (json.loads((output / 'comparison.json').read_bytes()) != report or
