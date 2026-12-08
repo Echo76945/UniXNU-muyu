@@ -126,20 +126,26 @@ def verify_logo_process_hooks(data):
     native = Image(data, collection.entries['com.apple.kernel'][1])
     symbols = native.symbols()
     addresses = {name: address for address, names in symbols.items() for name in names}
-    event = addresses.get('_muyu_logo_process_event')
-    if event is None:
-        raise ValueError('Linked kernel omits the Logo process event handler')
+    def required(name):
+        if name not in addresses:
+            raise ValueError(f'Linked kernel omits Logo diagnostic symbol {name}')
+        return addresses[name]
+
+    event = required('_muyu_logo_process_event')
+    snapshot = required('_muyu_logo_process_snapshot')
     sites = {}
-    for role, name in (('exec', '_exec_mach_imgact'), ('exit', '_proc_prepareexit')):
-        start = addresses[name]
+    for role, name, destination in (('exec', '_exec_mach_imgact', event),
+                                    ('exit', '_proc_prepareexit', event),
+                                    ('panel', '__ZL16logoStatusWorkerPvi', snapshot)):
+        start = required(name)
         section = native.section(start)
         end = min(address for address in symbols if start < address < section['va'] + section['size'])
         calls, _, _ = scan(native.read(start, end - start), start)
-        matching = [hex(site) for site, target, linked in calls if target == event and linked]
+        matching = [hex(site) for site, target, linked in calls if target == destination and linked]
         if not matching:
-            raise ValueError(f'{name} does not call the Logo process event handler')
+            raise ValueError(f'{name} omits its Logo process diagnostic call')
         sites[role] = matching
-    return {'handler': hex(event), **sites}
+    return {'handler': hex(event), 'snapshot': hex(snapshot), **sites}
 
 
 def verify(kernel, prelink, build):

@@ -86,27 +86,7 @@ static bool displayTrace;
 static bool displayConsoleReleased;
 static bool displayTransferSucceeded;
 static unsigned logoStatusFrames;
-struct LogoProcess {
-    int lastExec;
-    int lastExit;
-    unsigned exitStatus;
-    unsigned exitNamespace;
-    uint64_t exitCode;
-};
-static LogoProcess logoProcesses[2];
-
-void muyu_logo_process_event(unsigned index, int pid, bool exiting, unsigned status, unsigned reason, uint64_t code) {
-    if (index >= 2) return;
-    LogoProcess &p = logoProcesses[index];
-    if (exiting) {
-        __atomic_store_n(&p.exitStatus, status, __ATOMIC_RELAXED);
-        __atomic_store_n(&p.exitNamespace, reason, __ATOMIC_RELAXED);
-        __atomic_store_n(&p.exitCode, code, __ATOMIC_RELAXED);
-        __atomic_store_n(&p.lastExit, pid, __ATOMIC_RELEASE);
-    } else {
-        __atomic_store_n(&p.lastExec, pid, __ATOMIC_RELEASE);
-    }
-}
+void muyu_logo_process_snapshot(unsigned, int *, int *, unsigned *, unsigned *, uint64_t *);
 
 static int liveLogoProcess(int pid) {
     if (pid <= 0) return 0;
@@ -159,13 +139,12 @@ static void logoStatusWorker(void *, wait_result_t) {
         snprintf(rows[3], sizeof(rows[3]), "PID1 in process table=%s", liveLogoProcess(1) ? "yes" : "no");
         const char *names[] = {"backboardd", "SpringBoard"};
         for (unsigned i = 0; i < 2; ++i) {
-            const LogoProcess &p = logoProcesses[i];
-            const int last = __atomic_load_n(&p.lastExec, __ATOMIC_ACQUIRE);
-            const int exited = __atomic_load_n(&p.lastExit, __ATOMIC_ACQUIRE);
+            int last, exited;
+            unsigned status, reason;
+            uint64_t code;
+            muyu_logo_process_snapshot(i, &last, &exited, &status, &reason, &code);
             snprintf(rows[i + 4], sizeof(rows[i + 4]), "%s exec=%d last-exec-pid-live=%d exit=%d status=%x reason=%u/%llx",
-                names[i], last, liveLogoProcess(last), exited, __atomic_load_n(&p.exitStatus, __ATOMIC_RELAXED),
-                __atomic_load_n(&p.exitNamespace, __ATOMIC_RELAXED),
-                static_cast<unsigned long long>(__atomic_load_n(&p.exitCode, __ATOMIC_RELAXED)));
+                names[i], last, liveLogoProcess(last), exited, status, reason, static_cast<unsigned long long>(code));
         }
         // Avoid drawing over active presentation. This is diagnostic only and never blocks a swap.
         if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;

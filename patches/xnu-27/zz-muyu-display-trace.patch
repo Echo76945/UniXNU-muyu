@@ -13,19 +13,16 @@ Report display bring-up and the two GUI processes on an opt-in console.
  	    PE_parse_boot_argn("offline-legacy-register", &legacy_register, sizeof(legacy_register)) && legacy_register) {
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -2741,6 +2741,18 @@
+@@ -2741,6 +2741,15 @@
  	p->p_acflag &= ~AFORK;
  
  	set_proc_name(imgp, p);
 +	if (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
 +		uint32_t display_trace = 0;
 +		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
-+			/* This translation unit does not receive the display archive's build flag. */
-+			extern void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t) __attribute__((weak_import));
-+			if (muyu_logo_process_event) {
-+				muyu_logo_process_event(strcmp(p->p_name, "SpringBoard") == 0,
-+				    proc_getpid(p), false, 0, 0, 0);
-+			}
++			extern void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t);
++			muyu_logo_process_event(strcmp(p->p_name, "SpringBoard") == 0,
++			    proc_getpid(p), false, 0, 0, 0);
 +			printf("Muyu display: exec %s[%d] image loaded\n", p->p_name, proc_getpid(p));
 +		}
 +	}
@@ -34,20 +31,18 @@ Report display bring-up and the two GUI processes on an opt-in console.
  	if (secluded_for_apps &&
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -2060,6 +2060,22 @@
+@@ -2060,6 +2060,20 @@
  	boot_progress_exit(proc_getpid(p),p->p_name,rv,
  	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
  	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
 +	if (!strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
 +		uint32_t display_trace = 0;
 +		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
-+			extern void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t) __attribute__((weak_import));
-+			if (muyu_logo_process_event) {
-+				muyu_logo_process_event(strcmp(p->p_name, "SpringBoard") == 0,
-+				    proc_getpid(p), true, (unsigned)rv,
-+				    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
-+				    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
-+			}
++			extern void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t);
++			muyu_logo_process_event(strcmp(p->p_name, "SpringBoard") == 0,
++			    proc_getpid(p), true, (unsigned)rv,
++			    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
++			    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
 +			printf("Muyu display: exit %s[%d] status=0x%x namespace=%u code=0x%llx\n",
 +			    p->p_name, proc_getpid(p), (unsigned)rv,
 +			    p->p_exit_reason ? (unsigned)p->p_exit_reason->osr_namespace : 0,
@@ -57,3 +52,52 @@ Report display bring-up and the two GUI processes on an opt-in console.
  
  	if (p->p_crash_behavior != 0 || p == initproc) {
  		proc_handle_critical_exit(p, rv);
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -1811,6 +1811,46 @@
+ 	}
+ 	return &p->p_comm[0];
+ }
++
++/* The bootstrap and RELEASE reference links also build BSD without GopFramebuffer. */
++static struct {
++	int exec_pid;
++	int exit_pid;
++	unsigned status;
++	unsigned reason;
++	uint64_t code;
++} muyu_logo_processes[2];
++
++void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t);
++void muyu_logo_process_snapshot(unsigned, int *, int *, unsigned *, unsigned *, uint64_t *);
++
++void
++muyu_logo_process_event(unsigned index, int pid, bool exiting, unsigned status, unsigned reason, uint64_t code)
++{
++	if (index >= 2) {
++		return;
++	}
++	if (exiting) {
++		os_atomic_store(&muyu_logo_processes[index].status, status, relaxed);
++		os_atomic_store(&muyu_logo_processes[index].reason, reason, relaxed);
++		os_atomic_store(&muyu_logo_processes[index].code, code, relaxed);
++		os_atomic_store(&muyu_logo_processes[index].exit_pid, pid, release);
++	} else {
++		os_atomic_store(&muyu_logo_processes[index].exec_pid, pid, release);
++	}
++}
++
++void
++muyu_logo_process_snapshot(unsigned index, int *exec_pid, int *exit_pid,
++    unsigned *status, unsigned *reason, uint64_t *code)
++{
++	assert(index < 2);
++	*exec_pid = os_atomic_load(&muyu_logo_processes[index].exec_pid, acquire);
++	*exit_pid = os_atomic_load(&muyu_logo_processes[index].exit_pid, acquire);
++	*status = os_atomic_load(&muyu_logo_processes[index].status, relaxed);
++	*reason = os_atomic_load(&muyu_logo_processes[index].reason, relaxed);
++	*code = os_atomic_load(&muyu_logo_processes[index].code, relaxed);
++}
+ 
+ void
+ proc_best_name_for_pid(int pid, char * buf, int size)
