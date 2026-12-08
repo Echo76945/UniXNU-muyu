@@ -92,7 +92,7 @@ void boot_process_snapshot(void);
 void boot_ui_trace_main_snapshot(void);
 extern char boot_process_rows[10][120];
 extern char boot_ui_trace_rows[14][120], boot_ui_trace_label[120];
-extern char boot_ui_workloop_rows[11][120];
+extern char boot_ui_workloop_rows[15][120];
 extern volatile unsigned boot_process_passes, boot_process_busy;
 
 // Uke's 24A446 trace observes these selectors on either side of the client lock.

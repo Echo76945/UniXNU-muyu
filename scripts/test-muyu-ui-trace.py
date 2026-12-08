@@ -59,11 +59,20 @@ int main(void) {
  passes[1].pid=101;passes[1].count=1;
  passes[1].waits[0]=(struct bt_workloop){.id=0x16fdff188,.waiter=0x111,.error=3};
  passes[2].pid=101;passes[2].count=1;
- passes[2].waits[0]=(struct bt_workloop){.id=0x16fdff188,.waiter=0x111,.owner=0x222,.servicer=0x333,.request=6,.owner_thread=e};
+ passes[2].waits[0]=(struct bt_workloop){.id=0x16fdff188,.waiter=0x111,.owner=0x222,.servicer=0x333,.request=5,.owner_thread=e,
+  .dependency={.kind=BT_DEP_WORKLOOP,.queue=0x10443c000,.servicer=0x1af,.request=5}};
+ passes[2].count=2;
+ passes[2].waits[1]=(struct bt_workloop){.servicer=0x1af,.servicer_thread=e,
+  .dependency={.kind=BT_DEP_REPLY,.reply=0x803,.link_valid=1,.link=1,.peer=42,.name="example"}};
  char wl[BT_WL_ROWS][120];bt_workloop_rows(passes,BT_WL_PASSES,wl);
  assert(strstr(wl[1],"no kevent_id sync waiter") && strstr(wl[3],"err=3"));
- assert(strstr(wl[5],"O=222 S=333 req=6 err=0"));
- assert(strstr(wl[7],"own T222") && strstr(wl[8],"srv T333 outside thread sample") && !wl[10][0]);
+ assert(strstr(wl[5],"O=222 S=333 req=5 err=0"));
+ assert(strstr(wl[7],"own T222") && strstr(wl[8],"srv T333 outside thread sample"));
+ assert(strstr(wl[11],"T222 waits Q=10443c000 O=0 S=1af req=5"));
+ assert(strstr(wl[13],"T1af Mach reply=803 link=1 linked-pid=42 example arg-pid=1/e0"));
+ passes[2].waits[1].dependency.link_valid=0;
+ bt_workloop_rows(passes,BT_WL_PASSES,wl);
+ assert(strstr(wl[13],"link=?1"));
  char encoded[9];bt_address(encoded,max);assert(!strcmp(encoded,"V_______"));
  e.index=64;e.count=64;e.pc=e.lr=max-3;for(unsigned i=0;i<BT_FRAMES;++i)e.frames[i]=max-3;
  char half[BT_HALF];bt_format(&e,0,half);assert(strstr(half," !3"));

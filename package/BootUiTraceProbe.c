@@ -38,23 +38,57 @@ volatile unsigned boot_ui_trace_phase,boot_ui_trace_index;
 struct proc;
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
 extern int muyu_workloop_snapshot(struct proc *,uint64_t,uint64_t *,uint64_t *,unsigned *);
+extern void proc_name(int,char *,int);
 static uint64_t sampled_tid[BT_MAX_THREADS];
 static struct bt_workloop_pass draft_workloops,published_workloops[BT_WL_PASSES];
 static unsigned published_workloop_passes;
 char boot_ui_workloop_rows[BT_WL_ROWS][120];
 
-static __attribute__((noinline)) void capture_workloops(struct proc *proc,unsigned count,int pid) {
+static bool waiting_on_workloop(const struct bt_entry *e) {
+ return (e->state & TH_WAIT) && !(e->state & TH_RUN) && e->hint==kThreadWaitWorkloopSyncWait && e->trap==375;
+}
+
+// Translate a sampled receive right. Hold a reference to the linked port
+// before dropping the reply lock, then look up the peer without nested locks.
+// A port link identifies the receiver at capture time, not the reply's sender.
+static __attribute__((noinline)) void muyu_trace_reply_link(ipc_space_t space,mach_port_name_t name,struct bt_dependency *d) {
+ ipc_port_t reply=IP_NULL,dest=IP_NULL;
+ if(!space || !MACH_PORT_VALID(name) || ipc_port_translate_receive(space,name,&reply)!=KERN_SUCCESS)return;
+ if(ip_active(reply) && ip_is_special_reply_port(reply)) {
+  d->link_valid=1;d->link=reply->ip_sync_link_state;
+  if(d->link==PORT_SYNC_LINK_PORT && (dest=reply->ip_sync_inheritor_port)!=IP_NULL)ip_reference(dest);
+ }
+ ip_mq_unlock(reply);
+ if(dest!=IP_NULL) {
+  d->peer=ipc_port_get_receiver_task(dest,NULL);
+  ip_release(dest);
+  if(d->peer>0)proc_name(d->peer,d->name,sizeof(d->name));
+ }
+}
+
+static __attribute__((noinline)) void capture_workloops(struct proc *proc,ipc_space_t space,unsigned count,int pid) {
  draft_workloops.pid=pid;
  for(unsigned i=0;i<count && draft_workloops.count<BT_WL_WAITS;++i) {
   const struct bt_entry *e=&samples[i];
   // Darwin 26 kevent_id (375) takes the workloop ID in x0.
-  if(!(e->state & TH_WAIT) || (e->state & TH_RUN) || e->hint!=kThreadWaitWorkloopSyncWait || e->trap!=375)continue;
+  if(!waiting_on_workloop(e))continue;
   struct bt_workloop *w=&draft_workloops.waits[draft_workloops.count++];
   w->id=e->regs[0];w->waiter=sampled_tid[i];
   w->error=muyu_workloop_snapshot(proc,w->id,&w->owner,&w->servicer,&w->request);
   for(unsigned j=0;j<count;++j) {
    if(sampled_tid[j]==w->owner)w->owner_thread=samples[j];
    if(sampled_tid[j]==w->servicer)w->servicer_thread=samples[j];
+  }
+  const struct bt_entry *blocker=w->owner?&w->owner_thread:&w->servicer_thread;
+  struct bt_dependency *d=&w->dependency;
+  if(waiting_on_workloop(blocker)) {
+   d->kind=BT_DEP_WORKLOOP;d->queue=blocker->regs[0];
+   d->error=muyu_workloop_snapshot(proc,d->queue,&d->owner,&d->servicer,&d->request);
+  } else if((blocker->state & TH_WAIT) && !(blocker->state & TH_RUN) &&
+     blocker->hint==kThreadWaitPortReceive && blocker->trap==UINT64_MAX-46 &&
+     (blocker->regs[1] & MACH64_RCV_MSG)) {
+   d->kind=BT_DEP_REPLY;d->peer=-1;d->reply=(unsigned)(blocker->regs[5]>>32);
+   muyu_trace_reply_link(space,d->reply,d);
   }
  }
 }
@@ -143,7 +177,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
  // thread state was copied, queue ownership and stacks can differ in time.
  if(proc && !strcmp(name,"lsd")) {
   boot_ui_trace_phase=6;
-  capture_workloops(proc,count,pid);
+  capture_workloops(proc,space,count,pid);
  }
 #endif
  if(space)is_release(space);

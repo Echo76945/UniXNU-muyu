@@ -39,12 +39,20 @@ static void bt_main_rows(const struct bt_main *main,unsigned first_role,char row
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
 #define BT_WL_PASSES 3
 #define BT_WL_WAITS 2
-#define BT_WL_ROWS (1 + BT_WL_PASSES * BT_WL_WAITS + BT_WL_WAITS * 2)
+#define BT_WL_ROWS (1 + BT_WL_PASSES * BT_WL_WAITS + BT_WL_WAITS * 4)
+enum {BT_DEP_WORKLOOP=1,BT_DEP_REPLY};
+struct bt_dependency {
+ uint64_t queue,owner,servicer;
+ unsigned kind,request,reply,link_valid,link;
+ int error,peer;
+ char name[24];
+};
 struct bt_workloop {
  uint64_t id,waiter,owner,servicer;
  unsigned request;
  int error;
  struct bt_entry owner_thread,servicer_thread;
+ struct bt_dependency dependency;
 };
 struct bt_workloop_pass {
  int pid;
@@ -59,6 +67,23 @@ static void bt_workloop_thread_row(char row[120],unsigned n,const char *label,ui
  for(unsigned i=0;i<4;++i)bt_address(a[i+2],e->frames[i]);
  snprintf(row,120,"WL%u %s T%llx s=%x h=%x trap=%x pc/lr/f1-4 %s %s %s %s %s %s !%u",
   n,label,tid,e->state,e->hint,(unsigned)e->trap,a[0],a[1],a[2],a[3],a[4],a[5],e->error);
+}
+static void bt_workloop_dependency_rows(const struct bt_workloop *w,unsigned n,char rows[2][120]) {
+ const struct bt_dependency *d=&w->dependency;
+ const struct bt_entry *e=w->owner?&w->owner_thread:&w->servicer_thread;
+ const uint64_t tid=w->owner?w->owner:w->servicer;
+ if(d->kind==BT_DEP_WORKLOOP) {
+  snprintf(rows[0],120,"DEP%u T%llx waits Q=%llx O=%llx S=%llx req=%u err=%d",
+   n,tid,d->queue,d->owner,d->servicer,d->request,d->error);
+ } else if(d->kind==BT_DEP_REPLY) {
+  snprintf(rows[0],120,"DEP%u T%llx Mach reply=%x link=%s%u linked-pid=%d %.23s arg-pid=%d/e%u",
+   n,tid,d->reply,d->link_valid?"":"?",d->link,d->peer,d->name,e->peer,e->peer_code);
+ }
+ if(d->kind) {
+  char a[4][9];for(unsigned i=0;i<4;++i)bt_address(a[i],e->frames[i+4]);
+  snprintf(rows[1],120,"DEP%u F5-8 %s %s %s %s remote=%x opt=%llx msgid=%x",
+   n,a[0],a[1],a[2],a[3],(unsigned)e->regs[3],e->regs[1],(unsigned)(e->regs[4]>>32));
+ }
 }
 static void bt_workloop_rows(const struct bt_workloop_pass *passes,unsigned count,char rows[BT_WL_ROWS][120]) {
  memset(rows,0,BT_WL_ROWS*120);
@@ -83,6 +108,7 @@ static void bt_workloop_rows(const struct bt_workloop_pass *passes,unsigned coun
   unsigned row=1+BT_WL_PASSES*BT_WL_WAITS+2*i;
   bt_workloop_thread_row(rows[row],i+1,"own",w->owner,&w->owner_thread);
   bt_workloop_thread_row(rows[row+1],i+1,"srv",w->servicer,&w->servicer_thread);
+  bt_workloop_dependency_rows(w,i+1,&rows[1+BT_WL_PASSES*BT_WL_WAITS+BT_WL_WAITS*2+2*i]);
  }
 }
 #endif
