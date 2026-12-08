@@ -373,7 +373,9 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 hid_fixture = ABI_PATH.with_name('hid-device.json')
 hid_abi = json.loads(hid_fixture.read_text())
 require(all(hid_abi[k] == abi[k] for k in ('kernelcache_sha256', 'collection_slide')), 'HID fixture must match display collection')
-profile = tomllib.loads((ROOT / 'profiles/os/ipados-27.0.1-24A446/profile.toml').read_text())
+profile_path = os.environ.get('UNIXNU_OS_PROFILE')
+require(profile_path, 'The resolved kernel build must provide UNIXNU_OS_PROFILE')
+profile = tomllib.loads(Path(profile_path).read_text(encoding='utf-8'))
 hid_pin, = (s['commit'] for s in profile['source'] if s['name'] == 'IOHIDFamily')
 hid_repo = ROOT / 'refer/IOHIDFamily'
 require(run(['git', '-C', hid_repo, 'rev-parse', 'HEAD'], text=True).strip() == hid_pin and
