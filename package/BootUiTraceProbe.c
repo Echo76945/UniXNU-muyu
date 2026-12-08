@@ -14,6 +14,13 @@
 #include <ipc/ipc_space.h>
 #include <ipc/ipc_port.h>
 #include <string.h>
+// Match Sheng's arm64e diagnostic path. XPAC only applies to code pointers;
+// a frame pointer is data and must pass the range/alignment checks as copied.
+#if defined(__arm64e__)
+#include <ptrauth.h>
+#define BT_USER_ADDRESS_BITS 47
+#define BT_STRIP_USER_PC(value) ((uint64_t)ptrauth_strip((void *)(uintptr_t)(value), ptrauth_key_return_address))
+#endif
 #include "BootUiTraceCore.h"
 #include "BootUiTraceDetails.h"
 static struct bt_entry samples[BT_MAX_THREADS];
@@ -67,11 +74,11 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
   if(state && is_saved_state64(state)) {
    struct bt_entry *e=&samples[count++];memset(e,0,sizeof(*e));
    e->index=visited;e->role=role?"BSTU"[role&3]:(!strcmp(name,"chronod")?'C':(!strcmp(name,"liveactivitiesd")?'L':'B'));
-   e->pc=(uint64_t)get_saved_state_pc(state);e->lr=(uint64_t)get_saved_state_lr(state);
+   bt_registers(e,(uint64_t)get_saved_state_pc(state),(uint64_t)get_saved_state_lr(state));
    e->fp=(uint64_t)get_saved_state_fp(state);
+   e->state=(unsigned)thread->state;e->hint=(unsigned)thread->block_hint;
    e->trap=(uint64_t)get_saved_state_reg(state,16);
    for(unsigned reg=0;reg<8;++reg)e->regs[reg]=(uint64_t)get_saved_state_reg(state,reg);
-   if((e->pc && !bt_user(e->pc,4)) || (e->lr && !bt_user(e->lr,4)))e->error=2;
   }
   thread_unlock(thread);ml_set_interrupts_enabled(irq);
  }
@@ -94,6 +101,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
    }
   }
   if(!samples[i].error)bt_walk(&samples[i],read_user,map);
+  bt_note_worker(&draft_main[role],&samples[i],(samples[i].state & TH_WAIT) && !(samples[i].state & TH_RUN));
   bt_add(&draft,&samples[i]);
  }
  if(space)is_release(space);

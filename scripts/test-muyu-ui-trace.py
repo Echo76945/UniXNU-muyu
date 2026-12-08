@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Exercise the diagnostic stack walker and screen rows with synthetic stack data."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+SOURCE = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+/* Model the stripped result for synthetic signed code pointers only. The
+ * device build uses ptrauth_strip, whose execution is not tested on the host. */
+#define BT_USER_ADDRESS_BITS 47
+#define BT_STRIP_USER_PC(v) ((v) & ~(UINT64_C(0xe5) << 56))
+#include "BootUiTraceCore.h"
+#include "BootUiTraceDetails.h"
+
+static const uint64_t base = UINT64_C(0x701234567800);
+static const uint64_t signed_bits = UINT64_C(0xe5) << 56;
+struct fake {uint64_t chain[2][2];unsigned reads,fail;};
+static int reader(void *ctx,uint64_t addr,void *dst,unsigned size) {
+ struct fake *f=ctx;
+ assert(size==16 && addr==base+16*f->reads);
+ if(f->fail)return 1;
+ assert(f->reads<2);
+ memcpy(dst,f->chain[f->reads++],size);
+ return 0;
+}
+int main(void) {
+ const uint64_t max=(UINT64_C(1)<<47)-1;
+ assert(bt_user(max-15,16) && !bt_user(max-14,16) && !bt_user(max+1,1));
+ assert(!bt_user(0,4) && !bt_user(UINT64_MAX,4));
+ struct bt_entry e={.fp=base,.index=2,.role='S'};
+ bt_registers(&e,signed_bits|base,signed_bits|(base+4));
+ assert(!e.error && e.pc==base && e.lr==base+4);
+ struct fake f={.chain={{base+16,signed_bits|(base+8)},{0,signed_bits|(base+12)}}};
+ bt_walk(&e,reader,&f);
+ assert(!e.error && f.reads==2 && e.frames[0]==base+8 && e.frames[1]==base+12 && !e.frames[2]);
+ e.error=0;bt_registers(&e,base+1,base);assert(e.error==BT_BAD_PC);
+ e.error=0;bt_registers(&e,base,base+2);assert(e.error==BT_BAD_LR);
+ e.fp=base+1;e.error=0;f.reads=0;bt_walk(&e,reader,&f);assert(e.error==BT_BAD_FP && !f.reads);
+ e.fp=signed_bits|base;e.error=0;bt_walk(&e,reader,&f);assert(e.error==BT_BAD_FP && !f.reads);
+ e.fp=base;e.error=0;f.fail=1;bt_walk(&e,reader,&f);assert(e.error==BT_READ_FAILED && !f.reads);
+ f.fail=0;f.chain[0][1]=signed_bits|(base+1);bt_walk(&e,reader,&f);assert(e.error==BT_BAD_RETURN && f.reads==1);
+ f.reads=0;f.chain[0][1]=signed_bits|base;f.chain[0][0]=base;bt_walk(&e,reader,&f);assert(e.error==BT_BAD_LINK && f.reads==1);
+ struct bt_main main[2]={0};main[1].pid=29;
+ e.index=1;bt_note_worker(&main[1],&e,1);assert(!main[1].worker.index);
+ e.index=2;e.peer=101;e.peer_code=5;bt_note_worker(&main[1],&e,1);
+ e.index=3;e.peer=-1;e.peer_code=1;bt_note_worker(&main[1],&e,1);assert(main[1].worker.index==3);
+ e.index=4;e.peer=1;e.peer_code=0;bt_note_worker(&main[1],&e,0);assert(main[1].worker.index==3);
+ bt_note_worker(&main[1],&e,1);assert(main[1].worker.index==4);
+ char rows[BT_ROWS][120];bt_main_rows(main,0,rows);assert(strstr(rows[13],"WORK S04") && strstr(rows[13],"p1/e0"));
+ char encoded[9];bt_address(encoded,max);assert(!strcmp(encoded,"V_______"));
+ e.index=64;e.count=64;e.pc=e.lr=max-3;for(unsigned i=0;i<BT_FRAMES;++i)e.frames[i]=max-3;
+ char half[BT_HALF];bt_format(&e,0,half);assert(strstr(half," !3"));
+ bt_format(&e,1,half);assert(strlen(half)==54 && !strcmp(half+46,"V______y"));
+ puts("Muyu UI trace: high VA, signed returns, unwind errors, worker rows and screen width passed");
+}
+'''
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('compiler', nargs='*', help='Compiler and arguments (default: clang)')
+    compiler = parser.parse_args().compiler or ['clang']
+    package = Path(__file__).resolve().parents[1] / 'package'
+    with tempfile.TemporaryDirectory(prefix='muyu-ui-trace-') as temp:
+        source = Path(temp) / 'test.c'
+        target = Path(temp) / 'test.exe'
+        source.write_text(SOURCE, encoding='utf-8')
+        subprocess.run([*compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                        '-I', str(package), str(source), '-o', str(target)], check=True, timeout=120)
+        subprocess.run([str(target)], check=True, timeout=10)
+
+
+if __name__ == '__main__':
+    main()

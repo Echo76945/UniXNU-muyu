@@ -154,8 +154,9 @@ def verify_logo_process_hooks(data):
 def verify_logo_ui_trace(data):
     from kc_image import Image, scan
 
-    if b'24A446 UI trace: requested=' not in data or b'STACK64 %u/%u' not in data:
-        raise ValueError('Linked kernel omits the Logo UI diagnostic panel')
+    for marker in (b'24A446 UI trace: requested=', b'STACK64 %u/%u', b'WORK %c%02u s=%x h=%x'):
+        if marker not in data:
+            raise ValueError(f'Linked kernel omits Logo UI diagnostic panel marker {marker!r}')
     collection = Image(data)
     native = Image(data, collection.entries['com.apple.kernel'][1])
     symbols = native.symbols()
