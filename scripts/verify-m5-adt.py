@@ -245,6 +245,7 @@ def main():
                        help='Require the startup graphics history in the diagnostic entry')
     parser.add_argument('--isolate-liveactivities', action='store_true',
                         help='Require the single liveactivitiesd override in the UI history entry')
+    parser.add_argument('--buttons', action='store_true', help='Require the physical-button diagnostic entry')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Require the vnode budget declared in board.toml')
     args = parser.parse_args()
@@ -256,6 +257,8 @@ def main():
         parser.error('--logo-ui-history requires --logo-status and --default-console')
     if args.isolate_liveactivities and not args.logo_ui_history:
         parser.error('--isolate-liveactivities requires --logo-ui-history')
+    if args.buttons and not args.isolate_liveactivities:
+        parser.error('--buttons requires --isolate-liveactivities')
 
     prepare = load_script('prepare-m5-entry-probe.py')
     fat = prepare.Fat32(args.payload)
@@ -350,6 +353,10 @@ def main():
                 if any(arg.startswith('sheng-disable-jobs=') for arg in xnu.get('args', '').split()):
                     raise SystemExit('Unexpected custom job override in the graphics entry')
                 console_args.append(liveactivities_override)
+            if args.buttons:
+                if b'muyu-buttons\0' not in kernel:
+                    raise SystemExit('Payload lacks the physical-button driver')
+                console_args.append('muyu-buttons=1')
             timeout = 0 if args.default_console else -1
             diagnostic_only = (*console_args, 'muyu-logo-status=1', 'boot-ui-focus=lsd',
                                'muyu-logo-ui-history=1', liveactivities_override)
@@ -419,6 +426,8 @@ def main():
     }
     if vnode_budget is not None:
         report['adt']['kern.maxvnodes'] = vnode_budget
+    if args.buttons:
+        report['config']['buttons'] = True
     print(json.dumps(report, indent=2))
 
 

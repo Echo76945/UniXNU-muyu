@@ -29,7 +29,8 @@ def select(text):
                        f'  "{ARCHIVE}",\n' + r'\1', text)
     text = replace_one(r'^\[kernel\.prelink\]$',
                        f'[kernel.embedded_components]\nGopFramebuffer = "{ARCHIVE}"\n\n[kernel.prelink]', text)
-    text = replace_one(re.escape(SECTION) + rf'\nsymbol = "{CONSTRUCTOR}"\n(?:[^\n]+\n){{3}}\n', '', text)
+    for symbol in (CONSTRUCTOR, HID):
+        text = replace_one(re.escape(SECTION) + rf'\nsymbol = "{symbol}"\n(?:[^\n]+\n){{3}}\n', '', text)
     variant = tomllib.loads(text)
     expected = original
     expected['components']['include'].append('GopFramebuffer')
@@ -37,10 +38,8 @@ def select(text):
     kernel['archives'].insert(kernel['archives'].index('build-fileset-release-reference.py --tree . --lto'), ARCHIVE)
     kernel['embedded_components'] = {'GopFramebuffer': ARCHIVE}
     prelink = kernel['prelink']
-    prelink['deferred_original_branches'] = [x for x in prelink['deferred_original_branches']
-                                             if x['symbol'] != CONSTRUCTOR]
-    if variant != expected or [x['symbol'] for x in prelink['deferred_original_branches']] != [HID]:
-        raise ValueError('The display plan must require the display binding and defer only the HID binding')
+    if {x['symbol'] for x in prelink.pop('deferred_original_branches')} != {CONSTRUCTOR, HID} or variant != expected:
+        raise ValueError('The display plan must require the display and button HID bindings')
     return text
 
 

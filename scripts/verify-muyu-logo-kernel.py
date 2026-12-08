@@ -14,6 +14,8 @@ GOP_REVISIONS = {
     'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa',
 }
 ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
+HID_ABI = ABI.with_name('hid-device.json')
+HID_SOURCE_PIN = 'e31e90a24c27ad6cbe981650d12a1a4124065b03'
 # Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
 AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
 
@@ -213,13 +215,30 @@ def verify(kernel, prelink, build):
         raise ValueError('Display archive and kernel use different collection slides')
     if not {'com.apple.iokit.IOSurface', 'com.apple.iokit.IOMobileGraphicsFamily'} <= set(prelink['closure']):
         raise ValueError('Linked collection omits graphics service dependencies')
-    if [x['symbol'] for x in prelink['prelink_regression']['deferred_original_branches']] != [HID]:
-        raise ValueError('The display constructor must not be deferred')
+    buttons = build.get('muyu_buttons27')
+    if [x['symbol'] for x in prelink['prelink_regression']['deferred_original_branches']] != ([] if buttons else [HID]):
+        raise ValueError('Unexpected deferred display or HID branches')
     branches = {x['symbol']: x for x in prelink['native_original_branches']}
     slide = int(abi['collection_slide'], 16)
     functions = {name: int(target, 16) for name, target in build['bindings'].items()
                  if not name.startswith('__ZTV') and not name.endswith('10gMetaClassE')}
-    if CONSTRUCTOR not in functions or HID in branches:
+    if buttons:
+        hid_abi = json.loads(HID_ABI.read_text())
+        slots = hid_abi['slots']
+        if (buttons['fixture_sha256'] != sha(HID_ABI) or buttons['source_pin'] != HID_SOURCE_PIN
+                or buttons['virtual_entries'] != len(slots) or HID not in buttons['slot_imports']
+                or not {'com.apple.iokit.IOHIDFamily', 'com.apple.iokit.IOHIDEventDriver'} <= set(prelink['closure'])):
+            raise ValueError('Missing pinned 24A446 button HID ABI or dependencies')
+        expected = {name: int(addr, 16) + slide for name, addr in hid_abi['bindings'].items()}
+        for name, slot in buttons['slot_imports'].items():
+            if '11IOHIDDevice' not in name or not isinstance(slot, int) or not 0 <= slot < len(slots) or name in expected:
+                raise ValueError(f'Invalid original HID slot: {name}')
+            expected[name] = int(slots[slot][0], 16) + slide
+        if {name: int(addr, 16) for name, addr in buttons['bindings'].items()} != expected:
+            raise ValueError('HID bindings differ from the original fixture')
+        functions.update({name: addr for name, addr in expected.items()
+                          if not name.startswith('__ZTV') and not name.endswith('10gMetaClassE')})
+    if CONSTRUCTOR not in functions or (HID in branches) != bool(buttons):
         raise ValueError('Unexpected constructor/HID adapter closure')
     for name, addr in abi['bindings'].items():
         if int(build['bindings'][name], 16) != int(addr, 16) + slide:
@@ -243,9 +262,22 @@ def verify(kernel, prelink, build):
             if (bti != 0xd503245f or instruction & 0xfc000000 != 0x14000000
                     or site + immediate * 4 != target):
                 raise ValueError(f'Encoded branch disagrees with prelink report: {name}')
-    return {'kernel_sha256': digest, 'kernel_bytes': kernel.stat().st_size, 'archive_sha256': build['archive_sha256'],
+    record = {'kernel_sha256': digest, 'kernel_bytes': kernel.stat().st_size, 'archive_sha256': build['archive_sha256'],
             'gop_revision': build['gop_revision'], 'virtual_entries': build['virtual_entries'], 'original_branches_verified': len(functions),
-            'constructor': branches[CONSTRUCTOR], 'hid_deferred': True, 'device_tested': False}
+            'constructor': branches[CONSTRUCTOR], 'hid_deferred': not buttons, 'device_tested': False}
+    if buttons:
+        from kc_image import Image
+
+        data = kernel.read_bytes()
+        _, offset = Image(data).entries['com.apple.kernel']
+        native = Image(data, offset)
+        symbols = {name for choices in native.symbols().values() for name in choices}
+        for symbol in ('_muyu_buttons27_start', '_muyu_buttons27_status', '__ZTV14MuyuButtonsHID',
+                       '__GLOBAL__sub_I_Buttons27.cpp'):
+            if symbol not in symbols:
+                raise ValueError(f'Linked kernel omits {symbol}')
+        record['muyu_buttons27'] = True
+    return record
 
 
 def main():
@@ -262,6 +294,7 @@ def main():
     parser.add_argument('--logo-wait-dependencies', action='store_true', help='Require workloop and Mach reply dependencies')
     parser.add_argument('--logo-receiver-workloop', action='store_true', help='Require Mach reply receiver workloop and container diagnostics')
     parser.add_argument('--logo-ui-history', action='store_true', help='Require multiple startup UI snapshots')
+    parser.add_argument('--buttons', action='store_true', help='Require the linked 24A446 physical button service')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -271,6 +304,8 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
+    if args.buttons and report.get('muyu_buttons27') is not True:
+        raise SystemExit('The kernel has no verified 24A446 button service')
     dependencies = args.logo_wait_dependencies or args.logo_receiver_workloop
     if (args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus
             or args.logo_status or args.logo_ui_trace or args.logo_workloops or dependencies or args.logo_ui_history):

@@ -24,6 +24,8 @@ extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
+extern "C" void muyu_buttons27_start();
+extern "C" bool muyu_buttons27_status(char *, size_t, unsigned);
 // The board archive uses IOKit flags, which hide this kernel-private declaration.
 extern "C" void thread_terminate_self(void);
 static IOService *pendingLegacyDisplay;
@@ -268,7 +270,16 @@ static void logoStatusWorker(void *, wait_result_t) {
         // Avoid drawing over active presentation. This is diagnostic only and never blocks a swap.
         if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;
         for (unsigned i = 0; i < 6; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
-        drawLogoDetails(panel);
+        char input[BP_COLS];
+        if (muyu_buttons27_status(input, sizeof(input), 0)) {
+            bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
+            for (unsigned i = 1; i < 3; ++i) {
+                if (muyu_buttons27_status(input, sizeof(input), i))
+                    bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
+            }
+        } else {
+            drawLogoDetails(panel);
+        }
         __asm__ volatile("dsb sy" ::: "memory");
     }
     thread_terminate_self();
@@ -668,6 +679,7 @@ void native_legacy_display_late_probe(void) {
                     IOLog("Muyu: iPadOS GOP framebuffer published (%llu x %llu, stride %llu)\n",
                           (unsigned long long)video.v_width,(unsigned long long)video.v_height,
                           (unsigned long long)video.v_rowBytes);
+                    muyu_buttons27_start();
                     startLogoStatus();
                     return;
                 }

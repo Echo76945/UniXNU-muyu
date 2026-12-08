@@ -12,8 +12,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
+import tomllib
 from kernel_target import ARCH, IOS_VERSION, TRIPLE, check_object
 BUILD = '24A446'
 if (ARCH, IOS_VERSION, os.environ.get('UNIXNU_IPSW_BUILD'), os.environ.get('UNIXNU_XNU_TARGET')) != (
@@ -303,9 +305,9 @@ def compile_probe(record, src, dst, flags):
     subprocess.run(cmd, cwd=record['directory'], check=True, timeout=300)
 
 
-def compile_cpp(src, dst):
+def compile_cpp(src, dst, *flags):
     compile_probe(r, src, dst, ['-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
-                                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion'])
+                                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', *flags])
 
 compile_cpp(source, OUT / 'LegacyDisplayProbe.o')
 support = OUT / 'LegacyDisplaySupport27.cpp'
@@ -366,16 +368,102 @@ gop_late = gop / 'NativeGOPPresenter.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
      gop / 'NativeGOPPresenter.o', gop_late])
 
+# Bind only the Muyu button service, without the old touch or synthetic-key device.
+# Adapted from the 24A446 HID binding in UniXNU-sheng c8f92b2.
+hid_fixture = ABI_PATH.with_name('hid-device.json')
+hid_abi = json.loads(hid_fixture.read_text())
+require(all(hid_abi[k] == abi[k] for k in ('kernelcache_sha256', 'collection_slide')), 'HID fixture must match display collection')
+profile = tomllib.loads((ROOT / 'profiles/os/ipados-27.0.1-24A446/profile.toml').read_text())
+hid_pin, = (s['commit'] for s in profile['source'] if s['name'] == 'IOHIDFamily')
+hid_repo = ROOT / 'refer/IOHIDFamily'
+require(run(['git', '-C', hid_repo, 'rev-parse', 'HEAD'], text=True).strip() == hid_pin and
+        not run(['git', '-C', hid_repo, 'status', '--porcelain', '--untracked-files=all'], text=True).strip(),
+        'Expected the clean IOHIDFamily source pinned by the OS profile')
+hid_include = OUT / 'hid-include'
+for subdir, target in (('IOHIDFamily', 'hid'), ('IOHIDSystem/IOKit/hidsystem', 'hidsystem')):
+    headers = list((hid_repo / subdir).glob('*.h'))
+    require(headers, f'Missing {subdir} headers')
+    dest = hid_include / 'IOKit' / target
+    dest.mkdir(parents=True, exist_ok=True)
+    for header_file in headers:
+        shutil.copyfile(header_file, dest / header_file.name)
+mac_sdk = Path(run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
+buttons_source = source.with_name('Buttons27.cpp')
+buttons_obj = OUT / 'Buttons27.o'
+compile_cpp(buttons_source, buttons_obj, '-Wno-deprecated-declarations', '-I', str(hid_include),
+            '-idirafter', str(mac_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'))
+hid_raw = buttons_obj.read_bytes()
+hid_image = macho(hid_raw)
+symtab = next(p for c, p, _ in hid_image['commands'] if c == 2)
+sy, count, strings, _ = struct.unpack_from('<4I', hid_raw, symtab + 8)
+hid_symbols = []
+for i in range(count):
+    ix, kind, _, _, va = struct.unpack_from('<IBBHQ', hid_raw, sy + i * 16)
+    hid_symbols.append((hid_raw[strings + ix:hid_raw.index(b'\0', strings + ix)].decode(), va, kind))
+hid_vtable = next(va for name, va, kind in hid_symbols if name == '__ZTV14MuyuButtonsHID' and kind != 1)
+hid_entries = {}
+for segment in hid_image['segments']:
+    for sec in segment['sections']:
+        if sec['va'] <= hid_vtable < sec['va'] + sec['size']:
+            ro, rc = struct.unpack_from('<2I', hid_raw, sec['command_offset'] + 56)
+            for i in range(rc):
+                off, bits = struct.unpack_from('<2I', hid_raw, ro + i * 8)
+                if bits >> 27 & 1 and bits >> 25 & 3 == 3 and bits >> 28 == 11:
+                    hid_entries[sec['va'] + off] = (hid_symbols[bits & 0xffffff][0],
+                                                   struct.unpack_from('<Q', hid_raw, sec['fileoff'] + off)[0])
+hid_slots = [(int(t, 16), int(d, 16)) for t, d in hid_abi['slots']]
+require(len(hid_slots) == 207 and int(hid_abi['instance_size'], 16) == 0xd0, 'Expected reviewed IOHIDDevice layout')
+hid_bindings = {name: int(va, 16) + slide for name, va in hid_abi['bindings'].items()}
+hid_slot_imports = {}
+for i, (target, diversity) in enumerate(hid_slots):
+    entry = hid_entries.get(hid_vtable + 16 + 8 * i)
+    require(entry, f'MuyuButtonsHID: missing signed slot {i}')
+    name, word = entry
+    require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == diversity,
+            f'MuyuButtonsHID: slot {i} ({name}) must have original IA diversity {diversity:#x}')
+    if '11IOHIDDevice' in name:
+        require(target != PURE_TARGET and hid_bindings.setdefault(name, target + slide) == target + slide,
+                f'MuyuButtonsHID: inconsistent base method {name}')
+        hid_slot_imports[name] = i
+for name in sorted({n for n, _, k in hid_symbols if k == 1 and '11IOHIDDevice' in n} - hid_bindings.keys()):
+    matches = [i for i, (_, d) in enumerate(hid_slots) if d == discriminator(name[1:])]
+    require(len(matches) == 1 and hid_slots[matches[0]][0] != PURE_TARGET,
+            f'{name}: must resolve to one nonabstract IOHIDDevice slot')
+    hid_slot_imports[name] = matches[0]
+    hid_bindings[name] = hid_slots[matches[0]][0] + slide
+require('__ZN11IOHIDDevice10handleOpenEP9IOServicejPv' in hid_slot_imports, 'Missing original HID handleOpen')
+hid_data = {'__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice'}
+hid_text, hid_addresses = '.text\n.p2align 2\n', ''
+for name, va in sorted(hid_bindings.items()):
+    if name in hid_data:
+        hid_addresses += f'.globl {name}\n.set {name}, {va:#x}\n'
+    else:
+        hid_addresses += f'.globl {name}.original\n.set {name}.original, {va:#x}\n'
+        hid_text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
+hid_objects = []
+for stem, contents in (('hid-bindings', hid_text), ('hid-addresses', hid_addresses)):
+    hid_asm = OUT / (stem + '.S')
+    hid_asm.write_text(contents)
+    hid_objects.append(OUT / (stem + '.o'))
+    run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', hid_asm, '-o', hid_objects[-1]])
+buttons_late = OUT / 'Buttons27.late.o'
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_Buttons27.cpp',
+     buttons_obj, buttons_late])
+hid_report = dict(source_pin=hid_pin, fixture_sha256=sha(hid_fixture), object_sha256=sha(buttons_obj),
+                  virtual_entries=len(hid_slots), slot_imports=hid_slot_imports,
+                  bindings={n: hex(v) for n, v in hid_bindings.items()})
+
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
-     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects])
-for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects):
+     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late, *hid_objects])
+for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late):
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
 sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
 sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
 sources.extend((*process_sources, source.with_name('BootUiTraceCore.h'), source.with_name('BootUiTraceDetails.h')))
+sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), buttons_source.with_name('BootResetCore.h'), hid_fixture))
 revision = run(['git', '-C', ROOT / 'drivers/GopFramebuffer', 'rev-parse', 'HEAD'], text=True).strip()
 require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A446 GopFramebuffer revision')
 (OUT / 'build-report.json').write_text(json.dumps(dict(
@@ -383,6 +471,7 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
     gop_revision=revision, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     kernelcache_sha256=abi['kernelcache_sha256'], compiled_object_sha256=sha(obj), archive_sha256=sha(archive),
     bindings={n: hex(v) for n, v in bindings.items()}, virtual_entries=len(slots), owned_entries=owned,
-    inherited_native_entries=native, original_bindings='fixed-collection-addresses', original_instructions_modified=False), indent=2) + '\n')
+    inherited_native_entries=native, original_bindings='fixed-collection-addresses', original_instructions_modified=False,
+    muyu_buttons27=hid_report), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

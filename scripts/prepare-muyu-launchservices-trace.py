@@ -17,6 +17,7 @@ EXPECTED = '6949935d73806c5f590e0b6f7af4d72aef00df7bdf4660cbc8f1da824ef26ce4'
 FOCUS_LS = 'boot-ui-focus=lsd'
 FOCUS_UI = 'muyu-logo-ui-history=1'
 ISOLATE_LIVE_ACTIVITIES = 'sheng-disable-jobs=com.apple.liveactivitiesd'
+BUTTONS = 'muyu-buttons=1'
 
 
 def main():
@@ -29,9 +30,12 @@ def main():
     parser.add_argument('--ui-history', action='store_true', help='Sample backboardd and SpringBoard across startup')
     parser.add_argument('--isolate-liveactivities', action='store_true',
                         help='Disable only liveactivitiesd in the UI history entry')
+    parser.add_argument('--buttons', action='store_true', help='Enable the verified two-key driver in the diagnostic entry')
     args = parser.parse_args()
     if args.isolate_liveactivities and not args.ui_history:
         parser.error('--isolate-liveactivities requires --ui-history')
+    if args.buttons and not args.isolate_liveactivities:
+        parser.error('--buttons requires --ui-history and --isolate-liveactivities')
     baseline, output = args.baseline, args.output
     boot = (baseline / BOOT).read_bytes()
     if hashlib.sha256(boot).hexdigest() != args.expected_boot_sha256:
@@ -40,6 +44,13 @@ def main():
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     fat = fat_type(baseline / 'payload.img')
     original = bytes(fat.data)
+    if args.buttons:
+        bundled_kernel = fat.read_file(display['KERNEL'])
+        report = json.loads((baseline / 'compose-report.json').read_bytes())
+        if (report.get('muyu_buttons27') is not True or report.get('hid_deferred') is not False
+                or report.get('sealed_kernel_sha256') != display['sha'](bundled_kernel)
+                or b'muyu-buttons\0' not in bundled_kernel):
+            raise SystemExit('The baseline lacks a verified 24A446 button kernel')
     menu = display['CONFIG']
     raw = fat.read_file(menu)
     config = tomllib.loads(raw.decode())
@@ -54,8 +65,19 @@ def main():
         if b'sheng-disable-jobs=' in raw:
             raise SystemExit('The baseline already has a custom job override')
         focus += ' ' + ISOLATE_LIVE_ACTIVITIES
+    if args.buttons:
+        if b'muyu-buttons' in raw:
+            raise SystemExit('The baseline already enables or configures buttons')
+        focus += ' ' + BUTTONS
+        # Preserve the menu ID and timeout; only label the experimental entry.
+        old_title = ('title = "' + entry['title'] + '"').encode()
+        if raw.count(old_title) != 1:
+            raise SystemExit('The diagnostic menu title is not unique')
+        entry['title'] = 'Muyu 24A446 input diagnostics (Power / Vol Down)'
     entry['args'] += ' ' + focus
     modified = raw.replace(old, old[:-1] + b' ' + focus.encode() + b'"')
+    if args.buttons:
+        modified = modified.replace(old_title, ('title = "' + entry['title'] + '"').encode())
     if tomllib.loads(modified.decode()) != config or len(entry['args'].encode()) > 1000:
         raise SystemExit('Unreviewed menu or command-line length change')
     fat.write_file(menu, modified)
@@ -77,9 +99,10 @@ def main():
         raise SystemExit('Payload changed outside the diagnostic entry')
     verify_focus = '--logo-ui-history' if args.ui_history else '--launchservices-trace'
     verify_isolation = ['--isolate-liveactivities'] if args.isolate_liveactivities else []
+    verify_input = ['--buttons'] if args.buttons else []
     check = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPTS / 'verify-m5-adt.py'),
                             '--payload', str(payload), '--default-console', '--display-trace',
-                            '--logo-status', verify_focus, *verify_isolation, '--vnode-budget'],
+                            '--logo-status', verify_focus, *verify_isolation, *verify_input, '--vnode-budget'],
                            check=True, capture_output=True, timeout=60)
     verified = json.loads(check.stdout)
     if verified['status'] != 'pass' or verified['payload']['sha256'] != display['sha'](fat.data):
