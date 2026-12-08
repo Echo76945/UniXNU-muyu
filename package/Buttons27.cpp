@@ -7,10 +7,16 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/hid/IOHIDDevice.h>
+#include <IOKit/hid/IOHIDElement.h>
 #include <kern/thread.h>
+#include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSKext.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSSerialize.h>
 #include <libkern/c++/OSSymbol.h>
+#include <libkern/c++/OSUnserialize.h>
+#include <libkern/libkern.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 #include "Buttons27Core.h"
@@ -48,6 +54,9 @@ struct Stat {
 Stat hardware{}, version{}, apid{-1}, reads{}, readErrors{}, readCode{-1}, raw{}, stable{};
 Stat powerEdges{}, downEdges{}, hid{}, familyCode{-1}, driverCode{-1}, metaCode{-1}, matched{};
 Stat submits{}, submitOk{}, submitCode{-1};
+Stat interfaceOpen{-1}, elementsSeen{}, elementMask{}, elementPowerEdges{}, elementDownEdges{}, elementSamples{}, badElements{};
+Stat openClients{-1}, openBackboard{-1}, sampledQueues{}, sampledBackboardQueues{};
+Stat enqueued{}, dropped{}, bEnqueued{}, bDropped{}, bHead{-1}, bTail{-1};
 
 IOMemoryMap *mapWindow(uint64_t address, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(address, size);
@@ -59,32 +68,129 @@ volatile uint32_t *registers(IOMemoryMap *map) {
     return map ? reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress()) : nullptr;
 }
 
-bool eventDriverMatched(IORegistryEntry *entry, unsigned depth) {
-    if (!depth) return false;
+IOService *copyEventDriver(IORegistryEntry *entry, unsigned depth) {
+    if (!depth) return nullptr;
     OSIterator *children = entry->getChildIterator(gIOServicePlane);
-    if (!children) return false;
-    bool found = false;
+    if (!children) return nullptr;
+    IOService *found = nullptr;
     while (OSObject *child = children->getNextObject()) {
         auto *reg = OSDynamicCast(IORegistryEntry, child);
-        if (reg && (reg->metaCast("IOHIDEventDriver") || eventDriverMatched(reg, depth - 1))) {
-            found = true;
-            break;
-        }
+        if (!reg) continue;
+        auto *svc = OSDynamicCast(IOService, reg);
+        if (svc && !svc->isInactive() && svc->metaCast("IOHIDEventDriver")) {
+            svc->retain();
+            found = svc;
+        } else found = copyEventDriver(reg, depth - 1);
+        if (found) break;
     }
     children->release();
     return found;
+}
+
+// IOHIDEventDriver publishes the exact elements in its keyboard report loop.
+// Read only from this board's service, on the device workloop after handleReport.
+void sampleElements(IOService *driver, unsigned expected) {
+    OSObject *property = driver->copyProperty("Keyboard");
+    const auto *keyboard = OSDynamicCast(OSDictionary, property);
+    const auto *elements = keyboard ? OSDynamicCast(OSArray, keyboard->getObject("Elements")) : nullptr;
+    unsigned seen = 0, values = 0;
+    for (unsigned i = 0; elements && i < elements->getCount(); ++i) {
+        OSObject *obj = elements->getObject(i);
+        auto *element = obj ? static_cast<IOHIDElement *>(obj->metaCast("IOHIDElement")) : nullptr;
+        if (!element || element->getReportID() != 2 || element->getUsagePage() != 0x0c) continue;
+        const unsigned usage = element->getUsage();
+        const unsigned bit = usage == 0x30 ? 2 : usage == 0xea ? 8 : 0;
+        seen |= bit;
+        if (bit && element->getValue()) values |= bit;
+    }
+    OSSafeReleaseNULL(property);
+    const unsigned previous = static_cast<unsigned>(elementMask.get());
+    const unsigned changes = (previous ^ values) & seen;
+    if (changes & 2) elementPowerEdges.add();
+    if (changes & 8) elementDownEdges.add();
+    elementMask.set(values);
+    elementsSeen.set(seen);
+    elementSamples.add();
+    if (seen != 0x0a || values != expected) badElements.add();
+}
+
+unsigned queueNumber(const OSDictionary *dict, const char *key) {
+    const auto *number = dict ? OSDynamicCast(OSNumber, dict->getObject(key)) : nullptr;
+    return number ? number->unsigned32BitValue() : 0;
+}
+
+void sampleClients(IOService *driver) {
+    auto *provider = driver->getProvider();
+    interfaceOpen.set(provider && provider->metaCast("IOHIDInterface") ? provider->isOpen(driver) : -1);
+    OSIterator *iter = driver->getClientIterator();
+    if (!iter) return;
+    int clients = 0, backboard = 0, queues = 0, bQueues = 0, head = -1, tail = -1;
+    unsigned count = 0, loss = 0, bCount = 0, bLoss = 0;
+    while (OSObject *obj = iter->getNextObject()) {
+        auto *client = OSDynamicCast(IOService, obj);
+        if (!client || client->isInactive() || !driver->isOpen(client)) continue;
+        ++clients;
+        OSObject *creator = client->copyProperty("IOUserClientCreator");
+        const auto *name = OSDynamicCast(OSString, creator);
+        const char *text = name ? name->getCStringNoCopy() : nullptr;
+        const char *separator = text ? strchr(text, ',') : nullptr;
+        const char *process = separator && separator[1] == ' ' ? separator + 2 : text;
+        const bool isBackboard = process && !strcmp(process, "backboardd");
+        OSSafeReleaseNULL(creator);
+        if (isBackboard) ++backboard;
+
+        // Inspect only the original HID event user client's published diagnostics.
+        // This does not open a client, subscribe to events, or change a queue.
+        if (!client->metaCast("IOHIDEventServiceUserClient")) continue;
+        OSObject *debug = client->copyProperty("DebugState");
+        OSSerialize *xml = debug ? OSSerialize::withCapacity(1024) : nullptr;
+        if (xml && debug->serialize(xml) && xml->getLength() <= 4096) {
+            OSObject *decoded = OSUnserializeXML(xml->text(), xml->getLength());
+            const auto *dict = OSDynamicCast(OSDictionary, decoded);
+            const auto *queue = dict ? OSDynamicCast(OSDictionary, dict->getObject("EventQueue")) : nullptr;
+            if (queue) {
+                ++queues;
+                const unsigned n = queueNumber(dict, "EnqueueEventCount"), d = queueNumber(dict, "DroppedEventCount");
+                count += n;
+                loss += d;
+                if (isBackboard) {
+                    ++bQueues;
+                    bCount += n;
+                    bLoss += d;
+                    head = queueNumber(queue, "head");
+                    tail = queueNumber(queue, "tail");
+                }
+            }
+            OSSafeReleaseNULL(decoded);
+        }
+        OSSafeReleaseNULL(xml);
+        OSSafeReleaseNULL(debug);
+    }
+    iter->release();
+    openClients.set(clients);
+    openBackboard.set(backboard);
+    sampledQueues.set(queues);
+    sampledBackboardQueues.set(bQueues);
+    enqueued.set(count);
+    dropped.set(loss);
+    bEnqueued.set(bCount);
+    bDropped.set(bLoss);
+    bHead.set(bQueues == 1 ? head : -1);
+    bTail.set(bQueues == 1 ? tail : -1);
 }
 } // namespace
 
 class MuyuButtonsHID : public IOHIDDevice {
     OSDeclareDefaultStructors(MuyuButtonsHID)
     IOWorkLoop *loop = nullptr;
-    static IOReturn send(OSObject *owner, void *bits, void *, void *, void *) {
+    static IOReturn send(OSObject *owner, void *bits, void *observer, void *, void *) {
         auto *self = static_cast<MuyuButtonsHID *>(owner);
         const uint8_t report[] = {2, static_cast<uint8_t>(reinterpret_cast<uintptr_t>(bits) & 0x0a)};
         auto *buffer = IOBufferMemoryDescriptor::withBytes(report, sizeof(report), kIODirectionNone);
         const IOReturn result = buffer ? self->handleReport(buffer, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
+        if (observer && result == kIOReturnSuccess)
+            sampleElements(static_cast<IOService *>(observer), report[1]);
         return result;
     }
 public:
@@ -101,8 +207,8 @@ public:
         return loop && setProperty("HIDDefaultBehavior", true) && IOHIDDevice::start(provider);
     }
     void free() override { OSSafeReleaseNULL(loop); IOHIDDevice::free(); }
-    IOReturn submit(uint8_t bits) {
-        return loop->runAction(send, this, reinterpret_cast<void *>(uintptr_t(bits)));
+    IOReturn submit(uint8_t bits, IOService *observer) {
+        return loop->runAction(send, this, reinterpret_cast<void *>(uintptr_t(bits)), observer);
     }
 };
 OSDefineMetaClassAndStructors(MuyuButtonsHID, IOHIDDevice)
@@ -189,7 +295,8 @@ void runButtons() {
     if (!obs) { OSSafeReleaseNULL(map); return; }
     MuyuButtonDebounce debounce;
     uint8_t delivered = 0;
-    unsigned matchDelay = 0, submitDelay = 0, consecutiveErrors = 0;
+    IOService *driver = nullptr;
+    unsigned matchDelay = 0, submitDelay = 0, observeDelay = 0, consecutiveErrors = 0;
     for (;;) {
         uint8_t rt = 0;
         const int rc = br_read8(obs, &arb, pon, kRtSts, &rt);
@@ -199,7 +306,7 @@ void runButtons() {
             if (++consecutiveErrors == 16) {
                 // Give the event driver one chance to release any delivered key.
                 if (device && delivered) {
-                    submitCode.set(device->submit(0));
+                    submitCode.set(device->submit(0, driver));
                     submits.add();
                     if (!submitCode.get()) submitOk.add();
                 }
@@ -218,22 +325,46 @@ void runButtons() {
             if ((previous ^ debounce.stable) & 8) downEdges.add();
         }
         if (device) {
-            if (!matched.get() && !matchDelay) {
-                matched.set(eventDriverMatched(device, 4));
+            if (driver && driver->isInactive()) {
+                OSSafeReleaseNULL(driver);
+                matched.set(0);
+                interfaceOpen.set(-1);
+                openClients.set(-1);
+                openBackboard.set(-1);
+                sampledQueues.set(0);
+                sampledBackboardQueues.set(0);
+                enqueued.set(0);
+                dropped.set(0);
+                bEnqueued.set(0);
+                bDropped.set(0);
+                bHead.set(-1);
+                bTail.set(-1);
+                delivered = 0;
+                elementMask.set(0);
+                elementsSeen.set(0);
+            }
+            if (!driver && !matchDelay) {
+                driver = copyEventDriver(device, 4);
+                matched.set(driver != nullptr);
+                observeDelay = 0;
                 matchDelay = 17;
             }
             if (matchDelay) --matchDelay;
             if (submitDelay) --submitDelay;
-            if (!rc && matched.get() && !submitDelay && delivered != debounce.stable) {
-                const IOReturn result = device->submit(debounce.stable);
+            if (!rc && driver && !submitDelay && delivered != debounce.stable) {
+                const IOReturn result = device->submit(debounce.stable, driver);
                 submitCode.set(result);
                 submits.add();
                 if (result == kIOReturnSuccess) { delivered = debounce.stable; submitOk.add(); }
                 else submitDelay = 17;
             }
+            // The queue snapshot is not taken under the device workloop gate.
+            if (observeDelay) --observeDelay;
+            if (driver && !observeDelay) { sampleClients(driver); observeDelay = 67; }
         }
         IOSleep(kPollMs);
     }
+    OSSafeReleaseNULL(driver);
     OSSafeReleaseNULL(map);
     // A started HID device remains registered for this boot.
 }
@@ -268,6 +399,20 @@ extern "C" bool muyu_buttons27_status(char *row, size_t capacity, unsigned line)
     case 2:
         snprintf(row, capacity, "BUTTON EVENTS power=%d vol-down=%d reports=%d/%d last=%08x",
                  powerEdges.get(), downEdges.get(), submitOk.get(), submits.get(), unsigned(submitCode.get()));
+        break;
+    case 3:
+        snprintf(row, capacity, "BUTTON ELEMENTS if-open=%d seen=%x bits=%x power=%d down=%d read=%d mismatch=%d",
+                 interfaceOpen.get(), unsigned(elementsSeen.get()), unsigned(elementMask.get()), elementPowerEdges.get(),
+                 elementDownEdges.get(), elementSamples.get(), badElements.get());
+        break;
+    case 4:
+        snprintf(row, capacity, "BUTTON CLIENTS open=%d backboard=%d queues=%d/%d enq=%u drop=%u",
+                 openClients.get(), openBackboard.get(), sampledBackboardQueues.get(), sampledQueues.get(),
+                 unsigned(enqueued.get()), unsigned(dropped.get()));
+        break;
+    case 5:
+        snprintf(row, capacity, "BUTTON BACKBOARD enq=%u drop=%u head=%d tail=%d",
+                 unsigned(bEnqueued.get()), unsigned(bDropped.get()), bHead.get(), bTail.get());
         break;
     default: return false;
     }

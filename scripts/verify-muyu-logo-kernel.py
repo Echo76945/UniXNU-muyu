@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import mmap
 from pathlib import Path
 import shutil
 import struct
@@ -295,6 +296,7 @@ def main():
     parser.add_argument('--logo-receiver-workloop', action='store_true', help='Require Mach reply receiver workloop and container diagnostics')
     parser.add_argument('--logo-ui-history', action='store_true', help='Require multiple startup UI snapshots')
     parser.add_argument('--buttons', action='store_true', help='Require the linked 24A446 physical button service')
+    parser.add_argument('--button-delivery', action='store_true', help='Require the physical button delivery diagnostics')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -304,8 +306,14 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
-    if args.buttons and report.get('muyu_buttons27') is not True:
+    if (args.buttons or args.button_delivery) and report.get('muyu_buttons27') is not True:
         raise SystemExit('The kernel has no verified 24A446 button service')
+    if args.button_delivery:
+        with (output / 'kernel.macho').open('rb') as target, mmap.mmap(target.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            for marker in (b'BUTTON ELEMENTS if-open=', b'BUTTON CLIENTS open=', b'BUTTON BACKBOARD enq='):
+                if image.find(marker) < 0:
+                    raise SystemExit(f'The kernel omits button delivery diagnostics: {marker!r}')
+        report['muyu_button_delivery'] = True
     dependencies = args.logo_wait_dependencies or args.logo_receiver_workloop
     if (args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus
             or args.logo_status or args.logo_ui_trace or args.logo_workloops or dependencies or args.logo_ui_history):

@@ -273,10 +273,8 @@ static void logoStatusWorker(void *, wait_result_t) {
         char input[BP_COLS];
         if (muyu_buttons27_status(input, sizeof(input), 0)) {
             bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
-            for (unsigned i = 1; i < 3; ++i) {
-                if (muyu_buttons27_status(input, sizeof(input), i))
-                    bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
-            }
+            for (unsigned i = 1; muyu_buttons27_status(input, sizeof(input), i); ++i)
+                bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
         } else {
             drawLogoDetails(panel);
         }
