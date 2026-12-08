@@ -308,7 +308,9 @@ def main():
     if args.logo_status or 'logo_process_hooks' in ci:
         report['logo_process_hooks'] = verifier['verify_logo_process_hooks'](kernel_data)
     if 'logo_ui_trace' in ci:
-        report['logo_ui_trace'] = verifier['verify_logo_ui_trace'](kernel_data)
+        report['logo_ui_trace'] = verifier['verify_logo_ui_trace'](kernel_data, workloops=ci.get('logo_workloops', False))
+        if ci.get('logo_workloops'):
+            report['logo_workloops'] = True
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 

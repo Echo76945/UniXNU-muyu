@@ -36,4 +36,54 @@ static void bt_main_rows(const struct bt_main *main,unsigned first_role,char row
   } else snprintf(rows[row+6],120,"FP=%llx; no worker sampled; e0=send owner candidate e5=receive arg candidate",e->fp);
  }
 }
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+#define BT_WL_PASSES 3
+#define BT_WL_WAITS 2
+#define BT_WL_ROWS (1 + BT_WL_PASSES * BT_WL_WAITS + BT_WL_WAITS * 2)
+struct bt_workloop {
+ uint64_t id,waiter,owner,servicer;
+ unsigned request;
+ int error;
+ struct bt_entry owner_thread,servicer_thread;
+};
+struct bt_workloop_pass {
+ int pid;
+ unsigned count;
+ struct bt_workloop waits[BT_WL_WAITS];
+};
+static void bt_workloop_thread_row(char row[120],unsigned n,const char *label,uint64_t tid,const struct bt_entry *e) {
+ if(!tid)return;
+ if(!e->index) {snprintf(row,120,"WL%u %s T%llx outside thread sample",n,label,tid);return;}
+ char a[6][9];
+ bt_address(a[0],e->pc);bt_address(a[1],e->lr);
+ for(unsigned i=0;i<4;++i)bt_address(a[i+2],e->frames[i]);
+ snprintf(row,120,"WL%u %s T%llx s=%x h=%x trap=%x pc/lr/f1-4 %s %s %s %s %s %s !%u",
+  n,label,tid,e->state,e->hint,(unsigned)e->trap,a[0],a[1],a[2],a[3],a[4],a[5],e->error);
+}
+static void bt_workloop_rows(const struct bt_workloop_pass *passes,unsigned count,char rows[BT_WL_ROWS][120]) {
+ memset(rows,0,BT_WL_ROWS*120);
+ int seen=0;
+ for(unsigned i=0;i<count;++i)seen|=passes[i].pid!=0;
+ if(!seen)return;
+ snprintf(rows[0],120,"lsd workloops: pass/waiter, owner, servicer, request state (sampled separately)");
+ for(unsigned i=0;i<count;++i) {
+  const struct bt_workloop_pass *p=&passes[i];
+  unsigned row=1+i*BT_WL_WAITS;
+  if(!p->pid)snprintf(rows[row],120,"WL%u: lsd unavailable",i+1);
+  else if(!p->count)snprintf(rows[row],120,"WL%u p%d: no kevent_id sync waiter sampled",i+1,p->pid);
+  for(unsigned j=0;j<p->count;++j) {
+   const struct bt_workloop *w=&p->waits[j];
+   snprintf(rows[row+j],120,"WL%u.%u p%d Q=%llx W=%llx O=%llx S=%llx req=%u err=%d",
+    i+1,j+1,p->pid,w->id,w->waiter,w->owner,w->servicer,w->request,w->error);
+  }
+ }
+ const struct bt_workloop_pass *last=&passes[count-1];
+ for(unsigned i=0;i<last->count;++i) {
+  const struct bt_workloop *w=&last->waits[i];
+  unsigned row=1+BT_WL_PASSES*BT_WL_WAITS+2*i;
+  bt_workloop_thread_row(rows[row],i+1,"own",w->owner,&w->owner_thread);
+  bt_workloop_thread_row(rows[row+1],i+1,"srv",w->servicer,&w->servicer_thread);
+ }
+}
+#endif
 #endif

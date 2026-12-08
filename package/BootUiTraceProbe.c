@@ -35,11 +35,39 @@ char boot_ui_trace_rows[BT_ROWS][120],boot_ui_trace_label[120];
 unsigned boot_ui_trace_ready,boot_ui_trace_groups,boot_ui_trace_threads,boot_ui_trace_pages;
 volatile unsigned boot_ui_trace_phase,boot_ui_trace_index;
 
+struct proc;
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+extern int muyu_workloop_snapshot(struct proc *,uint64_t,uint64_t *,uint64_t *,unsigned *);
+static uint64_t sampled_tid[BT_MAX_THREADS];
+static struct bt_workloop_pass draft_workloops,published_workloops[BT_WL_PASSES];
+static unsigned published_workloop_passes;
+char boot_ui_workloop_rows[BT_WL_ROWS][120];
+
+static __attribute__((noinline)) void capture_workloops(struct proc *proc,unsigned count,int pid) {
+ draft_workloops.pid=pid;
+ for(unsigned i=0;i<count && draft_workloops.count<BT_WL_WAITS;++i) {
+  const struct bt_entry *e=&samples[i];
+  // Darwin 26 kevent_id (375) takes the workloop ID in x0.
+  if(!(e->state & TH_WAIT) || (e->state & TH_RUN) || e->hint!=kThreadWaitWorkloopSyncWait || e->trap!=375)continue;
+  struct bt_workloop *w=&draft_workloops.waits[draft_workloops.count++];
+  w->id=e->regs[0];w->waiter=sampled_tid[i];
+  w->error=muyu_workloop_snapshot(proc,w->id,&w->owner,&w->servicer,&w->request);
+  for(unsigned j=0;j<count;++j) {
+   if(sampled_tid[j]==w->owner)w->owner_thread=samples[j];
+   if(sampled_tid[j]==w->servicer)w->servicer_thread=samples[j];
+  }
+ }
+}
+#endif
+
 void boot_ui_trace_begin(void) {
  memset(draft_main,0,sizeof(draft_main));
  memset(&draft,0,sizeof(draft));memset(draft_pid,0,sizeof(draft_pid));
  memset(draft_slide,0,sizeof(draft_slide));memset(draft_names,0,sizeof(draft_names));
  draft_busy=0;draft_omitted=0;boot_ui_trace_phase=1;
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+ memset(&draft_workloops,0,sizeof(draft_workloops));
+#endif
 }
 static int read_user(void *context,uint64_t address,void *bytes,unsigned size) {
  return vm_map_read_user((vm_map_t)context,address,bytes,size)!=KERN_SUCCESS;
@@ -53,7 +81,10 @@ static void lookup_peer(struct bt_entry *e,ipc_space_t space) {
  if(ipc_port_translate_send(space,(unsigned)e->regs[3],&port)!=KERN_SUCCESS)return;
  e->peer=ipc_port_get_receiver_task_locked(port,NULL);e->peer_code=(e->regs[1]&1)?0:5;ip_mq_unlock(port);
 }
-void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsigned slide) {
+void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsigned slide,struct proc *proc) {
+#if !defined(MUYU_LINK_BOOT_UI_TRACE)
+ (void)proc;
+#endif
  if(!ml_get_interrupts_enabled()){++draft_busy;return;}
  if(index<1 || index>BT_ROLES)return;
  unsigned role=index-1;
@@ -72,6 +103,9 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
   if(!simple_lock_try(&thread->sched_lock,&thread_lck_grp)){++draft_busy;ml_set_interrupts_enabled(irq);continue;}
   arm_saved_state_t *state=thread->machine.upcb;
   if(state && is_saved_state64(state)) {
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+   sampled_tid[count]=thread->thread_id;
+#endif
    struct bt_entry *e=&samples[count++];memset(e,0,sizeof(*e));
    e->index=visited;e->role=role?"BSTU"[role&3]:(!strcmp(name,"chronod")?'C':(!strcmp(name,"liveactivitiesd")?'L':'B'));
    bt_registers(e,(uint64_t)get_saved_state_pc(state),(uint64_t)get_saved_state_lr(state));
@@ -104,6 +138,14 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
   bt_note_worker(&draft_main[role],&samples[i],(samples[i].state & TH_WAIT) && !(samples[i].state & TH_RUN));
   bt_add(&draft,&samples[i]);
  }
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+ // The proc_iterate callback still owns the process reference. Since the
+ // thread state was copied, queue ownership and stacks can differ in time.
+ if(proc && !strcmp(name,"lsd")) {
+  boot_ui_trace_phase=6;
+  capture_workloops(proc,count,pid);
+ }
+#endif
  if(space)is_release(space);
  vm_map_deallocate(map);boot_ui_trace_phase=1;
 }
@@ -112,6 +154,10 @@ void boot_ui_trace_publish(void) {
   published=draft;memcpy(published_main,draft_main,sizeof(draft_main));memcpy(published_pid,draft_pid,sizeof(draft_pid));
   memcpy(published_slide,draft_slide,sizeof(draft_slide));memcpy(published_names,draft_names,sizeof(draft_names));
   published_busy=draft_busy;published_omitted=draft_omitted;
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+  if(published_workloop_passes<BT_WL_PASSES)
+   published_workloops[published_workloop_passes++]=draft_workloops;
+#endif
   __atomic_store_n(&trace_lock,0,__ATOMIC_RELEASE);
  }
  boot_ui_trace_phase=0;
@@ -126,6 +172,9 @@ static void trace_snapshot(unsigned seconds, bool main_only) {
  unsigned page=main_only && main_pages ? groups_pages : (seconds/8)%pages;
  if(page>=groups_pages)bt_main_rows(published_main,(page-groups_pages)*2,boot_ui_trace_rows);
  else bt_rows(&published,page,boot_ui_trace_rows);
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+ if(main_only)bt_workloop_rows(published_workloops,published_workloop_passes,boot_ui_workloop_rows);
+#endif
  snprintf(boot_ui_trace_label,sizeof(boot_ui_trace_label),
   "STACK64 %u/%u %c=p%u+%x S=p%u+%x T=p%u U=p%u T%u G%u b%u o%u rd%u %s",
   page+1,pages,!strcmp(published_names[0],"chronod")?'C':(!strcmp(published_names[0],"liveactivitiesd")?'L':'B'),published_pid[0],published_slide[0],published_pid[1],published_slide[1],published_pid[2],published_pid[3],

@@ -32,3 +32,4 @@ zz-muyu-launch-policy.patch
 zz-muyu-panic-console.patch
 zz-muyu-rt-surface-memory.patch
 zz-muyu-launchd-compat.patch
+zz-muyu-workloop-snapshot.patch

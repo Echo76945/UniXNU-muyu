@@ -31,7 +31,7 @@ static unsigned long long thread_count;
 static void (*boot_ui_trace_snapshot)(unsigned) __attribute__((unused));
 #if FIXED
 void boot_ui_trace_begin(void){}
-void boot_ui_trace_task(task_t t,unsigned i,int p,const char *n,unsigned s){(void)t;(void)i;(void)p;(void)n;(void)s;}
+void boot_ui_trace_task(task_t t,unsigned i,int p,const char *n,unsigned s,proc_t proc){(void)t;(void)i;(void)p;(void)n;(void)s;(void)proc;}
 void boot_ui_trace_publish(void){}
 #endif
 static unsigned frames,clock_seconds=73;

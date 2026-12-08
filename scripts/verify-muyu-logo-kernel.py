@@ -151,7 +151,7 @@ def verify_logo_process_hooks(data):
     return {'handler': hex(event), 'snapshot': hex(snapshot), **sites}
 
 
-def verify_logo_ui_trace(data):
+def verify_logo_ui_trace(data, *, workloops=False):
     from kc_image import Image, scan
 
     for marker in (b'24A446 UI trace: requested=', b'STACK64 %u/%u', b'WORK %c%02u s=%x h=%x'):
@@ -161,9 +161,18 @@ def verify_logo_ui_trace(data):
     native = Image(data, collection.entries['com.apple.kernel'][1])
     symbols = native.symbols()
     addresses = {name: address for address, names in symbols.items() for name in names}
-    for source, target in (('__ZL17logoProcessWorkerPvi', '_boot_process_capture'),
-                           ('_boot_process_capture', '_boot_ui_trace_publish'),
-                           ('_muyu_display_trace_family', '_muyu_set_display_method_trace')):
+    links = [('__ZL17logoProcessWorkerPvi', '_boot_process_capture'),
+             ('_boot_process_capture', '_boot_ui_trace_publish'),
+             ('_muyu_display_trace_family', '_muyu_set_display_method_trace')]
+    if workloops:
+        if b'lsd workloops: pass/waiter, owner, servicer, request state' not in data or \
+                '_boot_ui_workloop_rows' not in addresses:
+            raise ValueError('Linked kernel omits the LaunchServices workloop panel')
+        links.extend([('_boot_ui_trace_task', '_capture_workloops'),
+                      ('_capture_workloops', '_muyu_workloop_snapshot')])
+    for source, target in links:
+        if source not in addresses or target not in addresses:
+            raise ValueError(f'Linked kernel omits {source} or {target}')
         start = addresses[source]
         section = native.section(start)
         end = min(address for address in symbols if start < address < section['va'] + section['size'])
@@ -235,6 +244,7 @@ def main():
     parser.add_argument('--display-trace', action='store_true', help='Require the opt-in display trace in the linked kernel')
     parser.add_argument('--logo-status', action='store_true', help='Require the opt-in stalled-frame status panel')
     parser.add_argument('--logo-ui-trace', action='store_true', help='Require process wait and display method diagnostics')
+    parser.add_argument('--logo-workloops', action='store_true', help='Require LaunchServices workloop diagnostics')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -245,7 +255,7 @@ def main():
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
     if (args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus
-            or args.logo_status or args.logo_ui_trace):
+            or args.logo_status or args.logo_ui_trace or args.logo_workloops):
         data = (output / 'kernel.macho').read_bytes()
         if args.userland:
             report.update(verify_userland(data))
@@ -260,8 +270,10 @@ def main():
         if args.logo_status:
             verify_logo_status(data)
             report['logo_process_hooks'] = verify_logo_process_hooks(data)
-        if args.logo_ui_trace:
-            report['logo_ui_trace'] = verify_logo_ui_trace(data)
+        if args.logo_ui_trace or args.logo_workloops:
+            report['logo_ui_trace'] = verify_logo_ui_trace(data, workloops=args.logo_workloops)
+        if args.logo_workloops:
+            report['logo_workloops'] = True
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

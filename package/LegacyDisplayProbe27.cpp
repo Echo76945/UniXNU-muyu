@@ -92,6 +92,7 @@ void boot_process_snapshot(void);
 void boot_ui_trace_main_snapshot(void);
 extern char boot_process_rows[10][120];
 extern char boot_ui_trace_rows[14][120], boot_ui_trace_label[120];
+extern char boot_ui_workloop_rows[11][120];
 extern volatile unsigned boot_process_passes, boot_process_busy;
 
 // Uke's 24A446 trace observes these selectors on either side of the client lock.
@@ -162,6 +163,9 @@ static void drawLogoDetails(bp_display &panel) {
     for (unsigned i = 0; i < 3; ++i) bp_line_bg(&panel, 14 + i, boot_process_rows[i], 0x00ffffff, 0x00202020);
     bp_line_bg(&panel, 17, boot_ui_trace_label, 0x00ffffff, 0x00202020);
     for (unsigned i = 0; i < 14; ++i) bp_line_bg(&panel, 18 + i, boot_ui_trace_rows[i], 0x00ffffff, 0x00202020);
+    for (unsigned i = 0; i < sizeof(boot_ui_workloop_rows) / sizeof(boot_ui_workloop_rows[0]); ++i) {
+        bp_line_bg(&panel, 32 + i, boot_ui_workloop_rows[i], 0x00ffffff, 0x00202020);
+    }
 }
 
 static int liveLogoProcess(int pid) {

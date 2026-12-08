@@ -1,0 +1,34 @@
+Snapshot a referenced process's workloop using the native kqueue lifetime and locking rules.
+
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -9419,6 +9419,29 @@
+ 	return err;
+ }
+ 
++int muyu_workloop_snapshot(proc_t, kqueue_id_t, uint64_t *, uint64_t *, unsigned *);
++
++/* The diagnostic worker holds a process reference and no task or thread locks. */
++__attribute__((noinline)) int
++muyu_workloop_snapshot(proc_t p, kqueue_id_t id, uint64_t *owner,
++    uint64_t *servicer, unsigned *request)
++{
++	struct kqworkloop *kqwl = kqworkloop_hash_lookup_and_retain(&p->p_fd, id);
++	if (kqwl == NULL) {
++		return ESRCH;
++	}
++
++	/* Same interlock and fields as fill_kqueue_dyninfo(). */
++	kqlock(kqwl);
++	workq_threadreq_t kqr = &kqwl->kqwl_request;
++	*owner = thread_tid(kqwl->kqwl_owner);
++	*servicer = thread_tid(kqr_thread(kqr));
++	*request = kqr->tr_state;
++	kqunlock(kqwl);
++	kqworkloop_release(kqwl);
++	return 0;
++}
++
+ int
+ kevent_copyout_dynkqinfo(void *proc, kqueue_id_t kq_id, user_addr_t ubuf,
+     uint32_t ubufsize, int32_t *size_out)

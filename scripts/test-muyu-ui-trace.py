@@ -15,6 +15,7 @@ SOURCE = r'''
  * device build uses ptrauth_strip, whose execution is not tested on the host. */
 #define BT_USER_ADDRESS_BITS 47
 #define BT_STRIP_USER_PC(v) ((v) & ~(UINT64_C(0xe5) << 56))
+#define MUYU_LINK_BOOT_UI_TRACE 1
 #include "BootUiTraceCore.h"
 #include "BootUiTraceDetails.h"
 
@@ -53,6 +54,16 @@ int main(void) {
  e.index=4;e.peer=1;e.peer_code=0;bt_note_worker(&main[1],&e,0);assert(main[1].worker.index==3);
  bt_note_worker(&main[1],&e,1);assert(main[1].worker.index==4);
  char rows[BT_ROWS][120];bt_main_rows(main,0,rows);assert(strstr(rows[13],"WORK S04") && strstr(rows[13],"p1/e0"));
+ struct bt_workloop_pass passes[BT_WL_PASSES]={0};
+ passes[0].pid=101;
+ passes[1].pid=101;passes[1].count=1;
+ passes[1].waits[0]=(struct bt_workloop){.id=0x16fdff188,.waiter=0x111,.error=3};
+ passes[2].pid=101;passes[2].count=1;
+ passes[2].waits[0]=(struct bt_workloop){.id=0x16fdff188,.waiter=0x111,.owner=0x222,.servicer=0x333,.request=6,.owner_thread=e};
+ char wl[BT_WL_ROWS][120];bt_workloop_rows(passes,BT_WL_PASSES,wl);
+ assert(strstr(wl[1],"no kevent_id sync waiter") && strstr(wl[3],"err=3"));
+ assert(strstr(wl[5],"O=222 S=333 req=6 err=0"));
+ assert(strstr(wl[7],"own T222") && strstr(wl[8],"srv T333 outside thread sample") && !wl[10][0]);
  char encoded[9];bt_address(encoded,max);assert(!strcmp(encoded,"V_______"));
  e.index=64;e.count=64;e.pc=e.lr=max-3;for(unsigned i=0;i<BT_FRAMES;++i)e.frames[i]=max-3;
  char half[BT_HALF];bt_format(&e,0,half);assert(strstr(half," !3"));

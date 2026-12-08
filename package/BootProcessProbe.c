@@ -29,7 +29,7 @@ char boot_process_rows[10][120];
 #define BOOT_UI_AVAILABLE(callback) (callback)
 #endif
 extern void boot_ui_trace_begin(void) BOOT_UI_LINKAGE;
-extern void boot_ui_trace_task(task_t,unsigned,int,const char *,unsigned) BOOT_UI_LINKAGE;
+extern void boot_ui_trace_task(task_t,unsigned,int,const char *,unsigned,proc_t) BOOT_UI_LINKAGE;
 extern void boot_ui_trace_publish(void) BOOT_UI_LINKAGE;
 
 volatile unsigned boot_process_passes,boot_process_seen;
@@ -77,7 +77,7 @@ static int capture(proc_t p,void *arg) {
  unsigned total=(unsigned)task->thread_count,slide=task->task_shared_region_slide;task_unlock(task);
  snprintf(capture_rows[index],120,"%.15s p%d n%u r%u w%u b%u t%u s%x/%d W%llx C%llx U%llx +%x",
   targets[index],proc_pid(p),total,running,waiting,busy,sampled,state,priority,wait,continuation,userPC,slide);
- if(trace_slot[index] && BOOT_UI_AVAILABLE(boot_ui_trace_task))boot_ui_trace_task(task,index,proc_pid(p),name,slide);
+ if(trace_slot[index] && BOOT_UI_AVAILABLE(boot_ui_trace_task))boot_ui_trace_task(task,index,proc_pid(p),name,slide,p);
  capture_seen=capture_seen+1;return PROC_RETURNED;
 }
 void boot_process_capture(void) {

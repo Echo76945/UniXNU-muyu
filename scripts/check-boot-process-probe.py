@@ -46,7 +46,7 @@ static void proc_iterate(unsigned flags,int(*fn)(proc_t,void*),void *arg,int(*fi
 main=r'''
 void boot_ui_trace_begin(void){}
 static unsigned trace_calls[10];
-void boot_ui_trace_task(task_t t,unsigned i,int p,const char *n,unsigned s){assert(!t->busy && interrupts && i>=1 && i<=4);++trace_calls[i];(void)p;(void)n;(void)s;}
+void boot_ui_trace_task(task_t t,unsigned i,int p,const char *n,unsigned s,proc_t proc){assert(!t->busy && interrupts && i>=1 && i<=4 && proc);++trace_calls[i];(void)p;(void)n;(void)s;}
 void boot_ui_trace_publish(void){}
 static void continuation(void){}
 static void capture_and_snapshot(void){boot_process_capture();boot_process_snapshot();}
