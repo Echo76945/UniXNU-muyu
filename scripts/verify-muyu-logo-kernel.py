@@ -9,7 +9,10 @@ import struct
 
 CONSTRUCTOR = '__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass'
 HID = '__ZN11IOHIDDevice10handleOpenEP9IOServicejPv'
-GOP = 'e47c1b8de169cd2bd0b885c7d85e433010e3cdf2'
+GOP_REVISIONS = {
+    'e47c1b8de169cd2bd0b885c7d85e433010e3cdf2',
+    'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa',
+}
 ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
 # Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
 AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
@@ -151,7 +154,7 @@ def verify_logo_process_hooks(data):
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
-    if build['gop_revision'] != GOP or build['kernelcache_sha256'] != abi['kernelcache_sha256']:
+    if build['gop_revision'] not in GOP_REVISIONS or build['kernelcache_sha256'] != abi['kernelcache_sha256']:
         raise ValueError('Display source or original kernelcache revision differs')
     if build['virtual_entries'] != len(abi['slots']) or build['original_instructions_modified'] is not False:
         raise ValueError('Missing complete arm64e display vtable validation')
@@ -192,7 +195,7 @@ def verify(kernel, prelink, build):
                     or site + immediate * 4 != target):
                 raise ValueError(f'Encoded branch disagrees with prelink report: {name}')
     return {'kernel_sha256': digest, 'kernel_bytes': kernel.stat().st_size, 'archive_sha256': build['archive_sha256'],
-            'gop_revision': GOP, 'virtual_entries': build['virtual_entries'], 'original_branches_verified': len(functions),
+            'gop_revision': build['gop_revision'], 'virtual_entries': build['virtual_entries'], 'original_branches_verified': len(functions),
             'constructor': branches[CONSTRUCTOR], 'hid_deferred': True, 'device_tested': False}
 
 
