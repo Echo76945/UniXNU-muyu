@@ -243,6 +243,8 @@ def main():
                         help='Sample lsd and SpringBoard together in the diagnostic entry')
     focus.add_argument('--logo-ui-history', action='store_true',
                        help='Require the startup graphics history in the diagnostic entry')
+    parser.add_argument('--isolate-liveactivities', action='store_true',
+                        help='Require the single liveactivitiesd override in the UI history entry')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Require the vnode budget declared in board.toml')
     args = parser.parse_args()
@@ -252,6 +254,8 @@ def main():
         parser.error('--launchservices-trace requires --logo-status and --default-console')
     if args.logo_ui_history and not (args.logo_status and args.default_console):
         parser.error('--logo-ui-history requires --logo-status and --default-console')
+    if args.isolate_liveactivities and not args.logo_ui_history:
+        parser.error('--isolate-liveactivities requires --logo-ui-history')
 
     prepare = load_script('prepare-m5-entry-probe.py')
     fat = prepare.Fat32(args.payload)
@@ -341,8 +345,15 @@ def main():
                 console_args.append('boot-ui-focus=lsd')
             if args.logo_ui_history:
                 console_args.append('muyu-logo-ui-history=1')
+            liveactivities_override = 'sheng-disable-jobs=com.apple.liveactivitiesd'
+            if args.isolate_liveactivities:
+                if any(arg.startswith('sheng-disable-jobs=') for arg in xnu.get('args', '').split()):
+                    raise SystemExit('Unexpected custom job override in the graphics entry')
+                console_args.append(liveactivities_override)
             timeout = 0 if args.default_console else -1
-            if any(arg in xnu.get('args', '').split() for arg in (*console_args, 'muyu-logo-status=1', 'boot-ui-focus=lsd', 'muyu-logo-ui-history=1')):
+            diagnostic_only = (*console_args, 'muyu-logo-status=1', 'boot-ui-focus=lsd',
+                               'muyu-logo-ui-history=1', liveactivities_override)
+            if any(arg in xnu.get('args', '').split() for arg in diagnostic_only):
                 raise SystemExit('Diagnostic arguments leaked into the graphics entry')
         if (boot.get('timeout') != timeout or len(consoles) != 1
                 or any(consoles[0].get(key) != xnu[key] for key in ('type', 'path', 'initrd'))

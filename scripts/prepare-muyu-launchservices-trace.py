@@ -16,6 +16,7 @@ BOOT = 'muyu-m5-24A446-gop-v0.img'
 EXPECTED = '6949935d73806c5f590e0b6f7af4d72aef00df7bdf4660cbc8f1da824ef26ce4'
 FOCUS_LS = 'boot-ui-focus=lsd'
 FOCUS_UI = 'muyu-logo-ui-history=1'
+ISOLATE_LIVE_ACTIVITIES = 'sheng-disable-jobs=com.apple.liveactivitiesd'
 
 
 def main():
@@ -26,7 +27,11 @@ def main():
                         help='Pin the boot SHA-256 of an independently verified diagnostic baseline')
     parser.add_argument('--check', action='store_true', help='Verify an existing candidate without modifying it')
     parser.add_argument('--ui-history', action='store_true', help='Sample backboardd and SpringBoard across startup')
+    parser.add_argument('--isolate-liveactivities', action='store_true',
+                        help='Disable only liveactivitiesd in the UI history entry')
     args = parser.parse_args()
+    if args.isolate_liveactivities and not args.ui_history:
+        parser.error('--isolate-liveactivities requires --ui-history')
     baseline, output = args.baseline, args.output
     boot = (baseline / BOOT).read_bytes()
     if hashlib.sha256(boot).hexdigest() != args.expected_boot_sha256:
@@ -45,6 +50,10 @@ def main():
     if raw.count(old) != 1 or b'boot-ui-focus' in raw or b'muyu-logo-ui-history' in raw:
         raise SystemExit('Unexpected diagnostic arguments')
     focus = FOCUS_UI if args.ui_history else FOCUS_LS
+    if args.isolate_liveactivities:
+        if b'sheng-disable-jobs=' in raw:
+            raise SystemExit('The baseline already has a custom job override')
+        focus += ' ' + ISOLATE_LIVE_ACTIVITIES
     entry['args'] += ' ' + focus
     modified = raw.replace(old, old[:-1] + b' ' + focus.encode() + b'"')
     if tomllib.loads(modified.decode()) != config or len(entry['args'].encode()) > 1000:
@@ -67,9 +76,10 @@ def main():
     if readback.data != original:
         raise SystemExit('Payload changed outside the diagnostic entry')
     verify_focus = '--logo-ui-history' if args.ui_history else '--launchservices-trace'
+    verify_isolation = ['--isolate-liveactivities'] if args.isolate_liveactivities else []
     check = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPTS / 'verify-m5-adt.py'),
                             '--payload', str(payload), '--default-console', '--display-trace',
-                            '--logo-status', verify_focus, '--vnode-budget'],
+                            '--logo-status', verify_focus, *verify_isolation, '--vnode-budget'],
                            check=True, capture_output=True, timeout=60)
     verified = json.loads(check.stdout)
     if verified['status'] != 'pass' or verified['payload']['sha256'] != display['sha'](fat.data):
