@@ -238,11 +238,15 @@ def main():
     parser.add_argument('--display-trace', action='store_true',
                         help='Require display tracing only in the console entry')
     parser.add_argument('--logo-status', action='store_true', help='Require stalled-frame status on the console entry')
+    parser.add_argument('--launchservices-trace', action='store_true',
+                        help='Sample lsd and SpringBoard together in the diagnostic entry')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Require the vnode budget declared in board.toml')
     args = parser.parse_args()
     if args.logo_status and not args.display_trace:
         parser.error('--logo-status requires --display-trace')
+    if args.launchservices_trace and not (args.logo_status and args.default_console):
+        parser.error('--launchservices-trace requires --logo-status and --default-console')
 
     prepare = load_script('prepare-m5-entry-probe.py')
     fat = prepare.Fat32(args.payload)
@@ -328,8 +332,10 @@ def main():
             console_args.append('muyu-display-trace=1')
             if args.logo_status:
                 console_args.append('muyu-logo-status=1')
+            if args.launchservices_trace:
+                console_args.append('boot-ui-focus=lsd')
             timeout = 0 if args.default_console else -1
-            if any(arg in xnu.get('args', '').split() for arg in (*console_args, 'muyu-logo-status=1')):
+            if any(arg in xnu.get('args', '').split() for arg in (*console_args, 'muyu-logo-status=1', 'boot-ui-focus=lsd')):
                 raise SystemExit('Diagnostic arguments leaked into the graphics entry')
         if (boot.get('timeout') != timeout or len(consoles) != 1
                 or any(consoles[0].get(key) != xnu[key] for key in ('type', 'path', 'initrd'))

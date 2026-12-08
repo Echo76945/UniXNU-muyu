@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Build and verify a temporary lsd trace image from the observed 24A446 baseline."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+
+SCRIPTS = Path(__file__).resolve().parent
+BOOT = 'muyu-m5-24A446-gop-v0.img'
+EXPECTED = '6949935d73806c5f590e0b6f7af4d72aef00df7bdf4660cbc8f1da824ef26ce4'
+FOCUS = 'boot-ui-focus=lsd'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('baseline', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--check', action='store_true', help='Verify an existing candidate without modifying it')
+    args = parser.parse_args()
+    baseline, output = args.baseline, args.output
+    boot = (baseline / BOOT).read_bytes()
+    if hashlib.sha256(boot).hexdigest() != EXPECTED:
+        raise SystemExit('The baseline does not match the observed diagnostic boot')
+    display = runpy.run_path(str(SCRIPTS / 'prepare-muyu-display-v0.py'))
+    fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
+    fat = fat_type(baseline / 'payload.img')
+    original = bytes(fat.data)
+    menu = display['CONFIG']
+    raw = fat.read_file(menu)
+    config = tomllib.loads(raw.decode())
+    if config['boot'] != {'default': 'xnu-console', 'timeout': 0}:
+        raise SystemExit('Unexpected default entry')
+    entry, = [entry for entry in config['entry'] if entry['id'] == 'xnu-console']
+    old = b'muyu-logo-status=1"'
+    if raw.count(old) != 1 or b'boot-ui-focus' in raw:
+        raise SystemExit('Unexpected diagnostic arguments')
+    entry['args'] += ' ' + FOCUS
+    modified = raw.replace(old, old[:-1] + b' ' + FOCUS.encode() + b'"')
+    if tomllib.loads(modified.decode()) != config or len(entry['args'].encode()) > 1000:
+        raise SystemExit('Unreviewed menu or command-line length change')
+    fat.write_file(menu, modified)
+    payload = output / 'payload.img'
+    if args.check:
+        with tempfile.TemporaryDirectory(prefix='muyu-lsd-check-') as stage:
+            report = display['compose'](boot, original, fat.data, Path(stage) / BOOT)
+        if hashlib.sha256((output / BOOT).read_bytes()).hexdigest() != report['boot_sha256']:
+            raise SystemExit('Boot image does not match the verified comparison')
+    else:
+        output.mkdir(exist_ok=False)
+        payload.write_bytes(fat.data)
+        report = display['compose'](boot, original, fat.data, output / BOOT)
+    readback = fat_type(payload)
+    if readback.read_file(menu) != modified:
+        raise SystemExit('Incorrect focus argument readback')
+    readback.write_file(menu, raw)
+    if readback.data != original:
+        raise SystemExit('Payload changed outside the diagnostic entry')
+    check = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPTS / 'verify-m5-adt.py'),
+                            '--payload', str(payload), '--default-console', '--display-trace',
+                            '--logo-status', '--launchservices-trace', '--vnode-budget'],
+                           check=True, capture_output=True, timeout=60)
+    verified = json.loads(check.stdout)
+    if verified['status'] != 'pass' or verified['payload']['sha256'] != display['sha'](fat.data):
+        raise SystemExit('Payload verification failed')
+    report.update(status='offline-pass', baseline_boot_sha256=EXPECTED, payload_sha256=verified['payload']['sha256'],
+                  console_arg=FOCUS, default_entry='xnu-console', console_kernel_args_bytes=len(entry['args'].encode()))
+    if args.check:
+        if (json.loads((output / 'comparison.json').read_bytes()) != report or
+                json.loads((output / 'verify-adt.json').read_bytes()) != verified):
+            raise SystemExit('Saved verification records differ from readback')
+    else:
+        (output / 'verify-adt.json').write_bytes(check.stdout)
+        (output / 'comparison.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == '__main__':
+    main()
