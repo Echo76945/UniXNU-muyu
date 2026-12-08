@@ -151,6 +151,31 @@ def verify_logo_process_hooks(data):
     return {'handler': hex(event), 'snapshot': hex(snapshot), **sites}
 
 
+def verify_logo_ui_trace(data):
+    from kc_image import Image, scan
+
+    if b'24A446 UI trace: requested=' not in data or b'STACK64 %u/%u' not in data:
+        raise ValueError('Linked kernel omits the Logo UI diagnostic panel')
+    collection = Image(data)
+    native = Image(data, collection.entries['com.apple.kernel'][1])
+    symbols = native.symbols()
+    addresses = {name: address for address, names in symbols.items() for name in names}
+    for source, target in (('__ZL17logoProcessWorkerPvi', '_boot_process_capture'),
+                           ('_boot_process_capture', '_boot_ui_trace_publish'),
+                           ('_muyu_display_trace_family', '_muyu_set_display_method_trace')):
+        start = addresses[source]
+        section = native.section(start)
+        end = min(address for address in symbols if start < address < section['va'] + section['size'])
+        calls, _, _ = scan(native.read(start, end - start), start)
+        if not any(destination == addresses[target] and linked for _, destination, linked in calls):
+            raise ValueError(f'{source} does not call {target}')
+    for name in ('_boot_ui_trace_main_snapshot', '_muyu_display_method_trace',
+                 '__ZN12IOUserClient18callExternalMethodEjP25IOExternalMethodArguments'):
+        if name not in addresses:
+            raise ValueError(f'Linked kernel omits Logo UI diagnostic symbol {name}')
+    return True
+
+
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
@@ -208,6 +233,7 @@ def main():
     parser.add_argument('--launch-policy', action='store_true', help='Require the call to the Data launch policy')
     parser.add_argument('--display-trace', action='store_true', help='Require the opt-in display trace in the linked kernel')
     parser.add_argument('--logo-status', action='store_true', help='Require the opt-in stalled-frame status panel')
+    parser.add_argument('--logo-ui-trace', action='store_true', help='Require process wait and display method diagnostics')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -217,7 +243,8 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
-    if args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus or args.logo_status:
+    if (args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus
+            or args.logo_status or args.logo_ui_trace):
         data = (output / 'kernel.macho').read_bytes()
         if args.userland:
             report.update(verify_userland(data))
@@ -232,6 +259,8 @@ def main():
         if args.logo_status:
             verify_logo_status(data)
             report['logo_process_hooks'] = verify_logo_process_hooks(data)
+        if args.logo_ui_trace:
+            report['logo_ui_trace'] = verify_logo_ui_trace(data)
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')

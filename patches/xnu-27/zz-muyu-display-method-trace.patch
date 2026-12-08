@@ -1,0 +1,40 @@
+Observe the Muyu framebuffer client before and after external method dispatch, following Uke 24A446.
+
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -6579,11 +6579,25 @@
+ }
+ } /* extern "C" */
+ 
++// Diagnostic observer installed by the Muyu display driver only for trace boots.
++// A zero-initialized callback keeps the archive out of the reference kernel link.
++using MuyuDisplayMethodTrace = void (*)(IOUserClient *, uint32_t, uint32_t, bool);
++static MuyuDisplayMethodTrace muyuDisplayMethodTrace;
++extern "C" __attribute__((noinline)) void
++muyu_set_display_method_trace(MuyuDisplayMethodTrace observer)
++{
++	__atomic_store_n(&muyuDisplayMethodTrace, observer, __ATOMIC_RELEASE);
++}
++
+ IOReturn
+ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * args)
+ {
+ 	IOReturn ret;
+ 
++	MuyuDisplayMethodTrace observer = __atomic_load_n(&muyuDisplayMethodTrace, __ATOMIC_ACQUIRE);
++	if (observer) {
++		observer(this, selector, 0, false);
++	}
+ 	ipcEnter(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
+ 	if (uc2022) {
+ 		ret = ((IOUserClient2022 *) this)->externalMethod(selector, (IOExternalMethodArgumentsOpaque *) args);
+@@ -6592,6 +6606,9 @@
+ 	}
+ 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
+ 
++	if (observer) {
++		observer(this, selector, static_cast<uint32_t>(ret), true);
++	}
+ 	return ret;
+ }
+ 

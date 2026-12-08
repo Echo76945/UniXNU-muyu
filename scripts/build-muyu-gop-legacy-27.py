@@ -109,6 +109,7 @@ struct OriginalLegacySwapRequest;
 struct OriginalLegacyStateRequest {{uint32_t skipRequested,requested,skipPowered,powered;uint8_t changed;uint8_t pad[11];}};
 static constexpr unsigned kLegacyCurrentSwap={D['current']},kLegacyPendingHead={D['head']};
 static constexpr unsigned kLegacyVsyncClients={D['vsync_clients']};
+static constexpr unsigned kLegacyRequested={D['requested']},kLegacyPowered={D['powered']};
 static constexpr unsigned kRequestRect0={R['rect0']},kRequestRect1={R['rect1']},kRequestMasks={R['masks']},kRequestOptions={R['options']},kRequestDims={R['dims']},kRequestSurfaces={R['surfaces']},kRequestNext={R['next']};
 #define NATIVE_LEGACY_LEAVES(LEAF) {leaves}
 #define NATIVE_LEGACY_DEFAULT_SURFACE 1
@@ -281,11 +282,11 @@ r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELO
 source = ROOT / 'kits/muyu/LegacyDisplayProbe27.cpp'
 
 
-def compile_cpp(src, dst):
-    cmd, args, i = [], r['arguments'], 0
+def compile_probe(record, src, dst, flags):
+    cmd, args, i = [], record['arguments'], 0
     while i < len(args):
         value = args[i]
-        if value == r['file']:
+        if value == record['file']:
             cmd.append(str(src))
         elif value == '-o':
             cmd += ['-o', str(dst)]
@@ -297,12 +298,14 @@ def compile_cpp(src, dst):
         elif not value.startswith('-W'):
             cmd.append(value)
         i += 1
-    cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
-            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'),
+    cmd += ['-Wall', '-Wextra', '-Werror', *flags, '-I', str(ROOT / '.cache/xnu-work/osfmk'),
             '-I', str(OUT), '-iquote', str(ROOT / 'scripts')]
-    subprocess.run(cmd, cwd=r['directory'], check=True, timeout=300)
+    subprocess.run(cmd, cwd=record['directory'], check=True, timeout=300)
 
 
+def compile_cpp(src, dst):
+    compile_probe(r, src, dst, ['-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
+                                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion'])
 
 compile_cpp(source, OUT / 'LegacyDisplayProbe.o')
 support = OUT / 'LegacyDisplaySupport27.cpp'
@@ -352,6 +355,11 @@ extern "C" uint64_t native_legacy_surface_allocation(OSObject *surface) {
 }
 ''')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
+process_record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json').read_text().strip().rstrip(','))
+process_sources = [source.with_name(name) for name in ('BootProcessProbe.c', 'BootUiTraceProbe.c')]
+process_objects = [OUT / src.with_suffix('.o').name for src in process_sources]
+for src, dst in zip(process_sources, process_objects):
+    compile_probe(process_record, src, dst, ['-mgeneral-regs-only', '-DMUYU_LINK_BOOT_UI_TRACE=1'])
 subprocess.run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeGOPPresenter'], check=True, timeout=300)
 gop = ROOT / 'build/native-gop-presenter'
 gop_late = gop / 'NativeGOPPresenter.late.o'
@@ -361,12 +369,13 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
-     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late])
-for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late):
+     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects])
+for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects):
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
 sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
 sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
+sources.extend((*process_sources, source.with_name('BootUiTraceCore.h'), source.with_name('BootUiTraceDetails.h')))
 revision = run(['git', '-C', ROOT / 'drivers/GopFramebuffer', 'rev-parse', 'HEAD'], text=True).strip()
 require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A446 GopFramebuffer revision')
 (OUT / 'build-report.json').write_text(json.dumps(dict(

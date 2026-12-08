@@ -21,9 +21,16 @@ void proc_iterate(unsigned,int (*)(proc_t,void *),void *,int (*)(proc_t,void *),
 #define PROC_ALLPROCLIST (1U<<0)
 #define PROC_NOWAITTRANS (1U<<2)
 char boot_process_rows[10][120];
-extern void boot_ui_trace_begin(void) __attribute__((weak_import));
-extern void boot_ui_trace_task(task_t,unsigned,int,const char *,unsigned) __attribute__((weak_import));
-extern void boot_ui_trace_publish(void) __attribute__((weak_import));
+#if MUYU_LINK_BOOT_UI_TRACE
+#define BOOT_UI_LINKAGE
+#define BOOT_UI_AVAILABLE(callback) (true)
+#else
+#define BOOT_UI_LINKAGE __attribute__((weak_import))
+#define BOOT_UI_AVAILABLE(callback) (callback)
+#endif
+extern void boot_ui_trace_begin(void) BOOT_UI_LINKAGE;
+extern void boot_ui_trace_task(task_t,unsigned,int,const char *,unsigned) BOOT_UI_LINKAGE;
+extern void boot_ui_trace_publish(void) BOOT_UI_LINKAGE;
 
 volatile unsigned boot_process_passes,boot_process_seen;
 volatile unsigned boot_process_attempts,boot_process_busy;
@@ -70,7 +77,7 @@ static int capture(proc_t p,void *arg) {
  unsigned total=(unsigned)task->thread_count,slide=task->task_shared_region_slide;task_unlock(task);
  snprintf(capture_rows[index],120,"%.15s p%d n%u r%u w%u b%u t%u s%x/%d W%llx C%llx U%llx +%x",
   targets[index],proc_pid(p),total,running,waiting,busy,sampled,state,priority,wait,continuation,userPC,slide);
- if(trace_slot[index] && boot_ui_trace_task)boot_ui_trace_task(task,index,proc_pid(p),name,slide);
+ if(trace_slot[index] && BOOT_UI_AVAILABLE(boot_ui_trace_task))boot_ui_trace_task(task,index,proc_pid(p),name,slide);
  capture_seen=capture_seen+1;return PROC_RETURNED;
 }
 void boot_process_capture(void) {
@@ -100,10 +107,10 @@ void boot_process_capture(void) {
  }
  for(unsigned i=0;i<10;++i)snprintf(capture_rows[i],120,"%.17s: absent from this process pass",targets[i]);
  capture_seen=0;
- if(boot_ui_trace_begin)boot_ui_trace_begin();
+ if(BOOT_UI_AVAILABLE(boot_ui_trace_begin))boot_ui_trace_begin();
  // No waiting for exec/exit transitions; callouts run outside proc_list_lock.
  proc_iterate(PROC_ALLPROCLIST|PROC_NOWAITTRANS,capture,NULL,selected,NULL);
- if(boot_ui_trace_publish)boot_ui_trace_publish();
+ if(BOOT_UI_AVAILABLE(boot_ui_trace_publish))boot_ui_trace_publish();
  ++capture_passes;
  if(!__atomic_exchange_n(&publish_lock,1,__ATOMIC_ACQUIRE)) {
   memcpy(published_rows,capture_rows,sizeof(published_rows));

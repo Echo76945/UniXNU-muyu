@@ -87,6 +87,82 @@ static bool displayConsoleReleased;
 static bool displayTransferSucceeded;
 static unsigned logoStatusFrames;
 void muyu_logo_process_snapshot(unsigned, int *, int *, unsigned *, unsigned *, uint64_t *);
+void boot_process_capture(void);
+void boot_process_snapshot(void);
+void boot_ui_trace_main_snapshot(void);
+extern char boot_process_rows[10][120];
+extern char boot_ui_trace_rows[14][120], boot_ui_trace_label[120];
+extern volatile unsigned boot_process_passes, boot_process_busy;
+
+// Uke's 24A446 trace observes these selectors on either side of the client lock.
+static constexpr unsigned displaySelectors[] = {3, 4, 5, 6, 72};
+void muyu_set_display_method_trace(void (*)(IOUserClient *, uint32_t, uint32_t, bool));
+static struct {
+    unsigned entered, returned, failed, lastError;
+} displayMethods[sizeof(displaySelectors) / sizeof(displaySelectors[0])];
+
+__attribute__((noinline)) void muyu_display_method_trace(IOUserClient *client, uint32_t selector,
+                                                        uint32_t result, bool returned) {
+    if (!displayTrace || !client->metaCast("IOMobileFramebufferUserClient")) return;
+    for (unsigned i = 0; i < sizeof(displaySelectors) / sizeof(displaySelectors[0]); ++i) {
+        if (selector != displaySelectors[i]) continue;
+        auto &method = displayMethods[i];
+        if (!returned) {
+            __atomic_add_fetch(&method.entered, 1, __ATOMIC_RELAXED);
+        } else {
+            if (result) {
+                __atomic_store_n(&method.lastError, result, __ATOMIC_RELAXED);
+                __atomic_add_fetch(&method.failed, 1, __ATOMIC_RELAXED);
+            }
+            __atomic_add_fetch(&method.returned, 1, __ATOMIC_RELEASE);
+        }
+        break;
+    }
+}
+
+static void logoProcessWorker(void *, wait_result_t) {
+    // User stack reads may fault. Keep them off the worker that publishes the panel.
+    IOSleep(90000);
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        if (pass) IOSleep(30000);
+        boot_process_capture();
+    }
+    thread_terminate_self();
+}
+
+static void drawLogoDetails(bp_display &panel) {
+    const auto display = reinterpret_cast<const unsigned char *>(activeLegacyDisplay);
+    uint32_t requested = 0, powered = 0;
+    uintptr_t current = 0, pending = 0, vsync = 0;
+    memcpy(&requested, display + kLegacyRequested, sizeof(requested));
+    memcpy(&powered, display + kLegacyPowered, sizeof(powered));
+    memcpy(&current, display + kLegacyCurrentSwap, sizeof(current));
+    memcpy(&pending, display + kLegacyPendingHead, sizeof(pending));
+    memcpy(&vsync, display + kLegacyVsyncClients, sizeof(vsync));
+    char row[BP_COLS];
+    snprintf(row, sizeof(row), "24A446 UI trace: requested=%u powered=%u current=%u pending=%u vsync-client=%u",
+             requested, powered, unsigned(current != 0), unsigned(pending != 0), unsigned(vsync != 0));
+    bp_line_bg(&panel, 6, row, 0x00ffffff, 0x00202020);
+    snprintf(row, sizeof(row), "IOMFB calls: enter/return/fail/last error");
+    bp_line_bg(&panel, 7, row, 0x00ffffff, 0x00202020);
+    for (unsigned i = 0; i < sizeof(displaySelectors) / sizeof(displaySelectors[0]); ++i) {
+        const auto &method = displayMethods[i];
+        const unsigned returned = __atomic_load_n(&method.returned, __ATOMIC_ACQUIRE);
+        snprintf(row, sizeof(row), "selector %u: %u/%u/%u/0x%x", displaySelectors[i],
+                 __atomic_load_n(&method.entered, __ATOMIC_RELAXED), returned,
+                 __atomic_load_n(&method.failed, __ATOMIC_RELAXED),
+                 __atomic_load_n(&method.lastError, __ATOMIC_RELAXED));
+        bp_line_bg(&panel, 8 + i, row, 0x00ffffff, 0x00202020);
+    }
+    boot_process_snapshot();
+    boot_ui_trace_main_snapshot();
+    snprintf(row, sizeof(row), "Process snapshots=%u capture-busy=%u", unsigned(boot_process_passes),
+             __atomic_load_n(&boot_process_busy, __ATOMIC_ACQUIRE));
+    bp_line_bg(&panel, 13, row, 0x00ffffff, 0x00202020);
+    for (unsigned i = 0; i < 3; ++i) bp_line_bg(&panel, 14 + i, boot_process_rows[i], 0x00ffffff, 0x00202020);
+    bp_line_bg(&panel, 17, boot_ui_trace_label, 0x00ffffff, 0x00202020);
+    for (unsigned i = 0; i < 14; ++i) bp_line_bg(&panel, 18 + i, boot_ui_trace_rows[i], 0x00ffffff, 0x00202020);
+}
 
 static int liveLogoProcess(int pid) {
     if (pid <= 0) return 0;
@@ -149,6 +225,7 @@ static void logoStatusWorker(void *, wait_result_t) {
         // Avoid drawing over active presentation. This is diagnostic only and never blocks a swap.
         if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;
         for (unsigned i = 0; i < 6; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
+        drawLogoDetails(panel);
         __asm__ volatile("dsb sy" ::: "memory");
     }
     thread_terminate_self();
@@ -159,13 +236,21 @@ static void startLogoStatus() {
     if (!displayTrace || !PE_parse_boot_argn("muyu-logo-status", &enabled, sizeof(enabled)) || enabled != 1) return;
     thread_t worker = nullptr;
     if (kernel_thread_start(logoStatusWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
-    else IOLog("Muyu display: Logo status worker failed to start\n");
+    else {
+        IOLog("Muyu display: Logo status worker failed to start\n");
+        return;
+    }
+    if (kernel_thread_start(logoProcessWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
+    else IOLog("Muyu display: Logo process worker failed to start\n");
 }
 
 void muyu_display_trace_family(int status) {
     unsigned enabled = 0;
     displayTrace = PE_parse_boot_argn("muyu-display-trace", &enabled, sizeof(enabled)) && enabled == 1;
-    if (displayTrace) printf("Muyu display: IOMobileGraphicsFamily load=%d\n", status);
+    if (displayTrace) {
+        muyu_set_display_method_trace(muyu_display_method_trace);
+        printf("Muyu display: IOMobileGraphicsFamily load=%d\n", status);
+    }
 }
 
 bool native_legacy_prepare_scanout(void) {

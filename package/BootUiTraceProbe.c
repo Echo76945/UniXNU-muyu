@@ -108,14 +108,14 @@ void boot_ui_trace_publish(void) {
  }
  boot_ui_trace_phase=0;
 }
-void boot_ui_trace_snapshot(unsigned seconds) {
+static void trace_snapshot(unsigned seconds, bool main_only) {
  if(__atomic_exchange_n(&trace_lock,1,__ATOMIC_ACQUIRE))return;
  unsigned groups_pages=(published.count+BT_ROWS-1)/BT_ROWS;if(!groups_pages)groups_pages=1;
  unsigned main_pages=0;
  if(published_main[0].pid || published_main[1].pid)main_pages=1;
  if(published_main[2].pid || published_main[3].pid)main_pages=2;
  unsigned pages=groups_pages+main_pages;
- unsigned page=(seconds/8)%pages;
+ unsigned page=main_only && main_pages ? groups_pages : (seconds/8)%pages;
  if(page>=groups_pages)bt_main_rows(published_main,(page-groups_pages)*2,boot_ui_trace_rows);
  else bt_rows(&published,page,boot_ui_trace_rows);
  snprintf(boot_ui_trace_label,sizeof(boot_ui_trace_label),
@@ -127,3 +127,11 @@ void boot_ui_trace_snapshot(unsigned seconds) {
  boot_ui_trace_threads=published.threads;boot_ui_trace_pages=pages;
  __atomic_store_n(&trace_lock,0,__ATOMIC_RELEASE);
 }
+void boot_ui_trace_snapshot(unsigned seconds) {
+ trace_snapshot(seconds,false);
+}
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+void boot_ui_trace_main_snapshot(void) {
+ trace_snapshot(0,true);
+}
+#endif
