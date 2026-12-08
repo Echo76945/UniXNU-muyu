@@ -90,14 +90,18 @@ struct LogoProcess {
     int lastExec;
     int lastExit;
     unsigned exitStatus;
+    unsigned exitNamespace;
+    uint64_t exitCode;
 };
 static LogoProcess logoProcesses[2];
 
-void muyu_logo_process_event(unsigned index, int pid, bool exiting, unsigned status) {
+void muyu_logo_process_event(unsigned index, int pid, bool exiting, unsigned status, unsigned reason, uint64_t code) {
     if (index >= 2) return;
     LogoProcess &p = logoProcesses[index];
     if (exiting) {
         __atomic_store_n(&p.exitStatus, status, __ATOMIC_RELAXED);
+        __atomic_store_n(&p.exitNamespace, reason, __ATOMIC_RELAXED);
+        __atomic_store_n(&p.exitCode, code, __ATOMIC_RELAXED);
         __atomic_store_n(&p.lastExit, pid, __ATOMIC_RELEASE);
     } else {
         __atomic_store_n(&p.lastExec, pid, __ATOMIC_RELEASE);
@@ -145,22 +149,27 @@ static void logoStatusWorker(void *, wait_result_t) {
         }
         quiet += period;
         if (!frames || quiet < 20) continue;
-        char rows[4][BP_COLS];
+        char rows[6][BP_COLS];
         snprintf(rows[0], sizeof(rows[0]), "MUYU LOGO STATUS  t=%us  no new frame for >=%us", seconds, quiet);
-        snprintf(rows[1], sizeof(rows[1]), "GOP %ux%u row=%u  frames=%u  retired=%u  rejected=%u last=%u",
-            panel.width, panel.height, panel.stride, frames, unsigned(native_legacy_retirement_calls),
-            unsigned(native_legacy_swap_rejected_count), unsigned(native_legacy_rej_reason));
+        snprintf(rows[1], sizeof(rows[1]), "GOP %ux%u row=%u  frames=%u  retired=%u",
+            panel.width, panel.height, panel.stride, frames, unsigned(native_legacy_retirement_calls));
+        snprintf(rows[2], sizeof(rows[2]), "swap ok=%u rejected=%u last=%u  transfers=%u last=0x%x",
+            unsigned(native_legacy_swap_accepted_count), unsigned(native_legacy_swap_rejected_count),
+            unsigned(native_legacy_rej_reason), unsigned(native_legacy_transfer_calls), unsigned(native_legacy_transfer_status));
+        snprintf(rows[3], sizeof(rows[3]), "PID1 in process table=%s", liveLogoProcess(1) ? "yes" : "no");
         const char *names[] = {"backboardd", "SpringBoard"};
         for (unsigned i = 0; i < 2; ++i) {
             const LogoProcess &p = logoProcesses[i];
             const int last = __atomic_load_n(&p.lastExec, __ATOMIC_ACQUIRE);
             const int exited = __atomic_load_n(&p.lastExit, __ATOMIC_ACQUIRE);
-            snprintf(rows[i + 2], sizeof(rows[i + 2]), "%s live=%d exec=%d exit=%d status=%x",
-                names[i], liveLogoProcess(last), last, exited, __atomic_load_n(&p.exitStatus, __ATOMIC_RELAXED));
+            snprintf(rows[i + 4], sizeof(rows[i + 4]), "%s exec=%d last-exec-pid-live=%d exit=%d status=%x reason=%u/%llx",
+                names[i], last, liveLogoProcess(last), exited, __atomic_load_n(&p.exitStatus, __ATOMIC_RELAXED),
+                __atomic_load_n(&p.exitNamespace, __ATOMIC_RELAXED),
+                static_cast<unsigned long long>(__atomic_load_n(&p.exitCode, __ATOMIC_RELAXED)));
         }
         // Avoid drawing over active presentation. This is diagnostic only and never blocks a swap.
         if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;
-        for (unsigned i = 0; i < 4; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
+        for (unsigned i = 0; i < 6; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
         __asm__ volatile("dsb sy" ::: "memory");
     }
     thread_terminate_self();

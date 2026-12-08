@@ -305,6 +305,8 @@ def main():
         report['gui_sigbus'] = verifier['verify_gui_sigbus'](kernel_data)
     if args.logo_status:
         verifier['verify_logo_status'](kernel_data)
+    if args.logo_status or 'logo_process_hooks' in ci:
+        report['logo_process_hooks'] = verifier['verify_logo_process_hooks'](kernel_data)
     if report != ci:
         raise ValueError('Downloaded files do not match the CI display validation')
 

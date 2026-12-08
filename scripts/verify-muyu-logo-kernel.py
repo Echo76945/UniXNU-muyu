@@ -113,10 +113,33 @@ def verify_gui_sigbus(data):
 
 def verify_logo_status(data):
     for marker in (b'muyu-logo-status\0', b'MUYU LOGO STATUS  t=',
-                   b'frames=%u  retired=%u  rejected=', b'live=%d exec=%d exit=%d status='):
+                   b'swap ok=%u rejected=', b'PID1 in process table=', b'last-exec-pid-live=%d'):
         if marker not in data:
             raise ValueError(f'Linked kernel omits Logo status marker {marker!r}')
     return True
+
+
+def verify_logo_process_hooks(data):
+    from kc_image import Image, scan
+
+    collection = Image(data)
+    native = Image(data, collection.entries['com.apple.kernel'][1])
+    symbols = native.symbols()
+    addresses = {name: address for address, names in symbols.items() for name in names}
+    event = addresses.get('_muyu_logo_process_event')
+    if event is None:
+        raise ValueError('Linked kernel omits the Logo process event handler')
+    sites = {}
+    for role, name in (('exec', '_exec_mach_imgact'), ('exit', '_proc_prepareexit')):
+        start = addresses[name]
+        section = native.section(start)
+        end = min(address for address in symbols if start < address < section['va'] + section['size'])
+        calls, _, _ = scan(native.read(start, end - start), start)
+        matching = [hex(site) for site, target, linked in calls if target == event and linked]
+        if not matching:
+            raise ValueError(f'{name} does not call the Logo process event handler')
+        sites[role] = matching
+    return {'handler': hex(event), **sites}
 
 
 def verify(kernel, prelink, build):
@@ -185,7 +208,7 @@ def main():
     if args.copy_report and build['archive_sha256'] != sha(archive):
         raise SystemExit('Compiled display archive differs from the build report')
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
-    if args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus:
+    if args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus or args.logo_status:
         data = (output / 'kernel.macho').read_bytes()
         if args.userland:
             report.update(verify_userland(data))
@@ -197,8 +220,9 @@ def main():
             report['display_trace'] = verify_display_trace(data)
         if args.gui_sigbus:
             report['gui_sigbus'] = verify_gui_sigbus(data)
-    if args.logo_status:
-        verify_logo_status((output / 'kernel.macho').read_bytes())
+        if args.logo_status:
+            verify_logo_status(data)
+            report['logo_process_hooks'] = verify_logo_process_hooks(data)
     text = json.dumps(report, indent=2) + '\n'
     if args.copy_report:
         shutil.copyfile(build_path, output / 'gop-build-report.json')
