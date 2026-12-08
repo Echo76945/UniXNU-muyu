@@ -7,6 +7,7 @@ the local symbols file. No cache extraction or image mutation is required.
 import argparse
 from functools import lru_cache
 from pathlib import Path
+import re
 import struct
 
 
@@ -14,6 +15,73 @@ CACHE = '/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
 NLIST = struct.Struct('<IBBHQ')
 TEXT = struct.Struct('<16sQII')
 ENTRY = struct.Struct('<QII')
+SCREEN_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_'
+UI_COUNTERS = re.compile(r'UI([1-4]) t~([0-9]+)s accepted=([0-9]+) transferred=([0-9]+) retired=([0-9]+)')
+UI_THREAD = re.compile(
+    r'([BS]) p([0-9]+) T([0-9a-f]+) ([0-9a-f]+)/([0-9a-f]+) \+([0-9a-f]+) c([0-9]+)'
+    r'((?: [0-9A-Za-z_?-]{1,8}){6}) !([0-9]+)'
+)
+
+
+def screen_address(token):
+    if token == '?':
+        return None
+    value = 0
+    for digit in token:
+        value = value * 64 + SCREEN_DIGITS.index(digit)
+    return value or None
+
+
+def ui_history(lines):
+    """Read a single, possibly partial, transcription of the UI history panel."""
+    passes = []
+    for number, source in enumerate(lines, 1):
+        line = source.strip()
+        if counters := UI_COUNTERS.fullmatch(line):
+            sample, seconds, accepted, transferred, retired = map(int, counters.groups())
+            if passes and (sample <= passes[-1][0] or seconds <= passes[-1][1]):
+                raise ValueError(f'UI samples out of order on line {number}')
+            passes.append((sample, seconds, accepted, transferred, retired, {}))
+        elif thread := UI_THREAD.fullmatch(line):
+            role, pid, tid, state, hint, slide, cpu, pcs, error = thread.groups()
+            if not passes or role in passes[-1][-1]:
+                raise ValueError(f'UI thread row without its sample or duplicate row on line {number}')
+            passes[-1][-1][role] = (int(pid), int(tid, 16), int(state, 16), int(hint, 16), int(slide, 16),
+                                  int(cpu), tuple(map(screen_address, pcs.split())), int(error))
+        elif re.match(r'(?:UI[1-4]\b|[BS] p[0-9])', line):
+            raise ValueError(f'Could not read UI history line {number}: {line}')
+    if not passes:
+        raise ValueError('No UI history samples found')
+    return passes
+
+
+def ui_history_report(volume, passes):
+    # Avoid repeated reads of the cache index and symbol table across samples.
+    addresses = sorted({pc - slide for *_, roles in passes for _, _, _, _, slide, _, pcs, _ in roles.values()
+                        for pc in pcs if pc is not None and pc >= slide})
+    symbols = {row[0]: row for row in resolve(volume, addresses)} if addresses else {}
+    previous = {}
+    for sample, seconds, accepted, transferred, retired, roles in passes:
+        yield f'UI{sample} t~{seconds}s accepted={accepted} transferred={transferred} retired={retired}'
+        for role, name in (('B', 'backboardd'), ('S', 'SpringBoard')):
+            if role not in roles:
+                yield f'  {name}: no thread row'
+                continue
+            pid, tid, state, hint, slide, cpu, pcs, error = roles[role]
+            last = previous.get(role)
+            cpu_change = ''
+            if last and last[:2] == (pid, tid):
+                cpu_change = (f' (+{cpu - last[2]}ms over ~{seconds - last[3]}s)' if cpu >= last[2]
+                              else ' (counter decreased)')
+            elif last:
+                cpu_change = ' (PID or TID changed)'
+            previous[role] = (pid, tid, cpu, seconds)
+            yield (f'  {name} p{pid} T{tid:x} state={state:#x} hint={hint:#x} '
+                   f'slide={slide:#x} cpu={cpu}ms{cpu_change} stack_error={error}')
+            for label, pc in zip(('PC', 'LR', 'F1', 'F2', 'F3', 'F4'), pcs):
+                if pc is not None:
+                    unslid = pc - slide
+                    yield f'    {label} {pc:#x}: {format_symbol(symbols.get(unslid, (unslid, None, None, None)))}'
 
 
 def decode_zbm(source):
@@ -145,12 +213,31 @@ def resolve(volume, pcs):
         yield pc, path, name, pc - addr
 
 
+def format_symbol(row):
+    _, path, symbol, offset = row
+    if symbol:
+        return f'{path} (nearest preceding local symbol: {symbol}+{offset:#x})'
+    if path:
+        return f'{path} (image offset {offset:#x}; no preceding local symbol)'
+    return 'outside cache image text'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('systemos', type=Path)
-    parser.add_argument('address', type=lambda x: int(x, 16), nargs='+')
-    parser.add_argument('--slide', type=lambda x: int(x, 16), required=True, help='Hexadecimal cache slide from the trace')
-    args = parser.parse_args()
+    parser.add_argument('address', type=lambda x: int(x, 16), nargs='*')
+    parser.add_argument('--slide', type=lambda x: int(x, 16), help='Hexadecimal cache slide from the trace')
+    parser.add_argument('--ui-history', type=Path, help='Text transcription of a UI history panel, including row slides')
+    args = parser.parse_intermixed_args()
+    if args.ui_history is not None:
+        if args.address or args.slide is not None:
+            parser.error('--ui-history uses its own addresses and slides')
+        try:
+            passes = ui_history(args.ui_history.read_text(encoding='utf-8-sig').splitlines())
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    elif not args.address or args.slide is None:
+        parser.error('provide hexadecimal addresses and --slide, or --ui-history')
     from dissect.apfs import APFS
     from dissect.util.compression import lzbitmap
 
@@ -159,15 +246,13 @@ def main():
         volume, = APFS(stream).volumes
         if '24A446' not in volume.name or not volume.name.endswith('SystemCryptex'):
             raise SystemExit('Expected a 24A446 SystemCryptex image')
+        if args.ui_history is not None:
+            for line in ui_history_report(volume, passes):
+                print(line)
+            return
         results = resolve(volume, [a - args.slide for a in args.address])
-        for actual, (pc, path, symbol, offset) in zip(args.address, results):
-            if symbol:
-                result = f'{path} (nearest preceding local symbol: {symbol}+{offset:#x})'
-            elif path:
-                result = f'{path} (image offset {offset:#x}; no preceding local symbol)'
-            else:
-                result = 'outside cache image text'
-            print(f'{actual:#x} (unslid {pc:#x}): {result}')
+        for actual, row in zip(args.address, results):
+            print(f'{actual:#x} (unslid {row[0]:#x}): {format_symbol(row)}')
 
 
 if __name__ == '__main__':
