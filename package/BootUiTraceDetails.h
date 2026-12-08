@@ -40,12 +40,23 @@ static void bt_main_rows(const struct bt_main *main,unsigned first_role,char row
 #define BT_WL_PASSES 3
 #define BT_WL_WAITS 2
 #define BT_WL_ROWS (1 + BT_WL_PASSES * BT_WL_WAITS + BT_WL_WAITS * 4)
+#define BT_MCM_COUNT 2
+static void bt_container_row(char row[120],const char *name,const struct bt_main *m) {
+ row[0]=0;
+ if(!*name)return;
+ if(!m->pid){snprintf(row,120,"%.25s: no main thread sample",name);return;}
+ const struct bt_entry *e=m->worker.index?&m->worker:&m->entry;
+ char a[6][9];bt_address(a[0],e->pc);
+ for(unsigned i=1;i<6;++i)bt_address(a[i],e->frames[i-1]);
+ snprintf(row,120,"%.25s p%d %c%02u s=%x/%x +%x %s %s %s %s %s %s !%u",
+  name,m->pid,e->role,e->index,e->state,e->hint,m->slide,a[0],a[1],a[2],a[3],a[4],a[5],e->error);
+}
 enum {BT_DEP_WORKLOOP=1,BT_DEP_REPLY};
 struct bt_dependency {
  uint64_t queue,owner,servicer;
  unsigned kind,request,reply,link_valid,link;
  int error,peer;
- char name[24];
+ char name[32];
 };
 struct bt_workloop {
  uint64_t id,waiter,owner,servicer;
@@ -76,13 +87,18 @@ static void bt_workloop_dependency_rows(const struct bt_workloop *w,unsigned n,c
   snprintf(rows[0],120,"DEP%u T%llx waits Q=%llx O=%llx S=%llx req=%u err=%d",
    n,tid,d->queue,d->owner,d->servicer,d->request,d->error);
  } else if(d->kind==BT_DEP_REPLY) {
-  snprintf(rows[0],120,"DEP%u T%llx Mach reply=%x link=%s%u linked-pid=%d %.23s arg-pid=%d/e%u",
+  snprintf(rows[0],120,"DEP%u T%llx Mach reply=%x link=%s%u linked-pid=%d %.25s arg-pid=%d/e%u",
    n,tid,d->reply,d->link_valid?"":"?",d->link,d->peer,d->name,e->peer,e->peer_code);
  }
  if(d->kind) {
   char a[4][9];for(unsigned i=0;i<4;++i)bt_address(a[i],e->frames[i+4]);
-  snprintf(rows[1],120,"DEP%u F5-8 %s %s %s %s remote=%x opt=%llx msgid=%x",
-   n,a[0],a[1],a[2],a[3],(unsigned)e->regs[3],e->regs[1],(unsigned)(e->regs[4]>>32));
+  if(d->kind==BT_DEP_REPLY && d->queue) {
+   snprintf(rows[1],120,"DEP%u F5-8 %s %s %s %s reply-Q=%llx msgid=%x",
+    n,a[0],a[1],a[2],a[3],d->queue,(unsigned)(e->regs[4]>>32));
+  } else {
+   snprintf(rows[1],120,"DEP%u F5-8 %s %s %s %s remote=%x opt=%llx msgid=%x",
+    n,a[0],a[1],a[2],a[3],(unsigned)e->regs[3],e->regs[1],(unsigned)(e->regs[4]>>32));
+  }
  }
 }
 static void bt_workloop_rows(const struct bt_workloop_pass *passes,unsigned count,char rows[BT_WL_ROWS][120]) {

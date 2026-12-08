@@ -93,6 +93,7 @@ void boot_ui_trace_main_snapshot(void);
 extern char boot_process_rows[10][120];
 extern char boot_ui_trace_rows[14][120], boot_ui_trace_label[120];
 extern char boot_ui_workloop_rows[15][120];
+extern char muyu_logo_container_rows[2][120];
 extern volatile unsigned boot_process_passes, boot_process_busy;
 
 // Uke's 24A446 trace observes these selectors on either side of the client lock.
@@ -123,9 +124,13 @@ __attribute__((noinline)) void muyu_display_method_trace(IOUserClient *client, u
 
 static void logoProcessWorker(void *, wait_result_t) {
     // User stack reads may fault. Keep them off the worker that publishes the panel.
+    char focus[32] = {};
+    PE_parse_boot_argn("boot-ui-focus", focus, sizeof(focus));
+    focus[sizeof(focus) - 1] = 0;
+    const bool launchServices = !strcmp(focus, "lsd");
     IOSleep(90000);
     for (unsigned pass = 0; pass < 3; ++pass) {
-        if (pass) IOSleep(30000);
+        if (pass) IOSleep(launchServices && pass == 2 ? 150000 : 30000);
         boot_process_capture();
     }
     thread_terminate_self();
@@ -160,7 +165,10 @@ static void drawLogoDetails(bp_display &panel) {
     snprintf(row, sizeof(row), "Process snapshots=%u capture-busy=%u", unsigned(boot_process_passes),
              __atomic_load_n(&boot_process_busy, __ATOMIC_ACQUIRE));
     bp_line_bg(&panel, 13, row, 0x00ffffff, 0x00202020);
-    for (unsigned i = 0; i < 3; ++i) bp_line_bg(&panel, 14 + i, boot_process_rows[i], 0x00ffffff, 0x00202020);
+    for (unsigned i = 0; i < 3; ++i) {
+        const char *text = i < 2 && muyu_logo_container_rows[i][0] ? muyu_logo_container_rows[i] : boot_process_rows[i];
+        bp_line_bg(&panel, 14 + i, text, 0x00ffffff, 0x00202020);
+    }
     bp_line_bg(&panel, 17, boot_ui_trace_label, 0x00ffffff, 0x00202020);
     for (unsigned i = 0; i < 14; ++i) bp_line_bg(&panel, 18 + i, boot_ui_trace_rows[i], 0x00ffffff, 0x00202020);
     for (unsigned i = 0; i < sizeof(boot_ui_workloop_rows) / sizeof(boot_ui_workloop_rows[0]); ++i) {
@@ -197,7 +205,11 @@ static void logoStatusWorker(void *, wait_result_t) {
     unsigned previous = 0;
     unsigned quiet = 0;
     constexpr unsigned period = 5;
-    for (unsigned seconds = period; seconds <= 180; seconds += period) {
+    char focus[32] = {};
+    PE_parse_boot_argn("boot-ui-focus", focus, sizeof(focus));
+    focus[sizeof(focus) - 1] = 0;
+    const unsigned until = !strcmp(focus, "lsd") ? 300 : 180;
+    for (unsigned seconds = period; seconds <= until; seconds += period) {
         IOSleep(period * 1000);
         const unsigned frames = __atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE);
         if (frames != previous) {

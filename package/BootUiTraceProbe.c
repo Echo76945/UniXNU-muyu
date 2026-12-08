@@ -38,32 +38,37 @@ volatile unsigned boot_ui_trace_phase,boot_ui_trace_index;
 struct proc;
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
 extern int muyu_workloop_snapshot(struct proc *,uint64_t,uint64_t *,uint64_t *,unsigned *);
+extern int muyu_linked_workloop_identity(struct knote *,uint64_t *);
 extern void proc_name(int,char *,int);
 static uint64_t sampled_tid[BT_MAX_THREADS];
 static struct bt_workloop_pass draft_workloops,published_workloops[BT_WL_PASSES];
 static unsigned published_workloop_passes;
 char boot_ui_workloop_rows[BT_WL_ROWS][120];
+char muyu_logo_container_rows[BT_MCM_COUNT][120];
 
 static bool waiting_on_workloop(const struct bt_entry *e) {
  return (e->state & TH_WAIT) && !(e->state & TH_RUN) && e->hint==kThreadWaitWorkloopSyncWait && e->trap==375;
 }
 
-// Translate a sampled receive right. Hold a reference to the linked port
-// before dropping the reply lock, then look up the peer without nested locks.
-// A port link identifies the receiver at capture time, not the reply's sender.
+// Translate the sampled receive right and inspect the link under its mqueue
+// lock. Direct links retain the destination; knote links copy only its queue
+// identity. These are sampled associations, not proof of who must reply.
 static __attribute__((noinline)) void muyu_trace_reply_link(ipc_space_t space,mach_port_name_t name,struct bt_dependency *d) {
  ipc_port_t reply=IP_NULL,dest=IP_NULL;
  if(!space || !MACH_PORT_VALID(name) || ipc_port_translate_receive(space,name,&reply)!=KERN_SUCCESS)return;
  if(ip_active(reply) && ip_is_special_reply_port(reply)) {
   d->link_valid=1;d->link=reply->ip_sync_link_state;
   if(d->link==PORT_SYNC_LINK_PORT && (dest=reply->ip_sync_inheritor_port)!=IP_NULL)ip_reference(dest);
+  else if(d->link==PORT_SYNC_LINK_WORKLOOP_KNOTE) {
+   d->peer=muyu_linked_workloop_identity(reply->ip_sync_inheritor_knote,&d->queue);
+  }
  }
  ip_mq_unlock(reply);
  if(dest!=IP_NULL) {
   d->peer=ipc_port_get_receiver_task(dest,NULL);
   ip_release(dest);
-  if(d->peer>0)proc_name(d->peer,d->name,sizeof(d->name));
  }
+ if(d->peer>0)proc_name(d->peer,d->name,sizeof(d->name));
 }
 
 static __attribute__((noinline)) void capture_workloops(struct proc *proc,ipc_space_t space,unsigned count,int pid) {
@@ -207,7 +212,16 @@ static void trace_snapshot(unsigned seconds, bool main_only) {
  if(page>=groups_pages)bt_main_rows(published_main,(page-groups_pages)*2,boot_ui_trace_rows);
  else bt_rows(&published,page,boot_ui_trace_rows);
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
- if(main_only)bt_workloop_rows(published_workloops,published_workloop_passes,boot_ui_workloop_rows);
+ if(main_only) {
+  bt_workloop_rows(published_workloops,published_workloop_passes,boot_ui_workloop_rows);
+  for(unsigned i=0;i<BT_MCM_COUNT;++i) {
+   const char *target=i==0?"containermanagerd":"containermanagerd_system";
+   if(strcmp(published_names[0],"lsd"))muyu_logo_container_rows[i][0]=0;
+   else if(strcmp(published_names[i+2],target))
+    snprintf(muyu_logo_container_rows[i],120,"%s: no trace sample",target);
+   else bt_container_row(muyu_logo_container_rows[i],target,&published_main[i+2]);
+  }
+ }
 #endif
  snprintf(boot_ui_trace_label,sizeof(boot_ui_trace_label),
   "STACK64 %u/%u %c=p%u+%x S=p%u+%x T=p%u U=p%u T%u G%u b%u o%u rd%u %s",

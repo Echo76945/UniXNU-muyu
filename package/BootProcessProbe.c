@@ -91,6 +91,13 @@ void boot_process_capture(void) {
   // boot-ui-focus=<process> replaces the sampled second slot; the chronod flag above stays as a fallback.
   if(PE_parse_boot_argn("boot-ui-focus",focus_name,sizeof(focus_name)) && focus_name[0]) {
    focus_name[sizeof(focus_name)-1]=0;targets[1]=focus_name;targets[3]="backboardd";
+#if MUYU_LINK_BOOT_UI_TRACE
+   if(!strcmp(focus_name,"lsd")) {
+    targets[3]="containermanagerd";targets[4]="containermanagerd_system";
+    trace_slot[3]=trace_slot[4]=1;
+    targets[8]="backboardd";
+   }
+#endif
   }
   // boot-ui-focus2=<process> likewise replaces the third slot (normally SpringBoard, role S).
   if(PE_parse_boot_argn("boot-ui-focus2",focus2_name,sizeof(focus2_name)) && focus2_name[0]) {

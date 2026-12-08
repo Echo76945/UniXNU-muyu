@@ -73,6 +73,14 @@ int main(void) {
  passes[2].waits[1].dependency.link_valid=0;
  bt_workloop_rows(passes,BT_WL_PASSES,wl);
  assert(strstr(wl[13],"link=?1"));
+ passes[2].waits[1].dependency=(struct bt_dependency){.kind=BT_DEP_REPLY,.reply=0x803,
+  .link_valid=1,.link=2,.peer=71,.name="containermanagerd_system",.queue=UINT64_C(0x124234500)};
+ bt_workloop_rows(passes,BT_WL_PASSES,wl);
+ assert(strstr(wl[13],"link=2 linked-pid=71 containermanagerd_system arg-pid="));
+ assert(strstr(wl[14],"reply-Q=124234500 msgid="));
+ char mcm[120];struct bt_main receiver={.pid=71,.entry={.role='U',.index=1,.pc=max-3}};
+ bt_container_row(mcm,"containermanagerd_system",&receiver);
+ assert(strstr(mcm,"containermanagerd_system p71 U01") && strstr(mcm,"V______y"));
  char encoded[9];bt_address(encoded,max);assert(!strcmp(encoded,"V_______"));
  e.index=64;e.count=64;e.pc=e.lr=max-3;for(unsigned i=0;i<BT_FRAMES;++i)e.frames[i]=max-3;
  char half[BT_HALF];bt_format(&e,0,half);assert(strstr(half," !3"));

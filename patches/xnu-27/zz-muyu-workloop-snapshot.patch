@@ -2,7 +2,7 @@ Snapshot a referenced process's workloop using the native kqueue lifetime and lo
 
 --- a/bsd/kern/kern_event.c
 +++ b/bsd/kern/kern_event.c
-@@ -9419,6 +9419,29 @@
+@@ -9419,6 +9419,53 @@
  	return err;
  }
  
@@ -27,6 +27,30 @@ Snapshot a referenced process's workloop using the native kqueue lifetime and lo
 +	kqunlock(kqwl);
 +	kqworkloop_release(kqwl);
 +	return 0;
++}
++
++int muyu_linked_workloop_identity(struct knote *, uint64_t *);
++
++/* Only called under the special reply port's mqueue lock, after validating
++ * PORT_SYNC_LINK_WORKLOOP_KNOTE. Detach clears the linkage under that lock
++ * before releasing the knote. Do not take the kqueue interlock here. */
++__attribute__((noinline)) int
++muyu_linked_workloop_identity(struct knote *kn, uint64_t *id)
++{
++	if (kn == NULL) {
++		return -1;
++	}
++	struct kqueue *kq = knote_get_kq(kn);
++	if (kq == NULL || (os_atomic_load(&kq->kq_state, relaxed) & KQ_WORKLOOP) == 0) {
++		return -1;
++	}
++	/* A linked knote pins its queue; the dynamic ID and kq_p are fixed
++	 * for its lifetime. No object pointers leave this snapshot. */
++	if (kq->kq_p == NULL) {
++		return -1;
++	}
++	*id = ((struct kqworkloop *)kq)->kqwl_dynamicid;
++	return proc_getpid(kq->kq_p);
 +}
 +
  int
