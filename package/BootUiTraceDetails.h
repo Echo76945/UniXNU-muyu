@@ -37,6 +37,34 @@ static void bt_main_rows(const struct bt_main *main,unsigned first_role,char row
  }
 }
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
+#define BT_UI_PASSES 4
+struct bt_ui_stage {
+ uint64_t pc,lr,frames[4],tid,cpu_ms;
+ int pid;
+ unsigned slide,state,hint,error;
+};
+struct bt_ui_pass {
+ unsigned seconds,frames,accepted,retired;
+ struct bt_ui_stage stages[2];
+};
+static void bt_ui_history_rows(const struct bt_ui_pass *history,unsigned count,char rows[15][120]) {
+ memset(rows,0,15*120);
+ if(!count)return;
+ snprintf(rows[0],120,"UI history: B=backboardd S=SpringBoard; main thread PC/LR/F1/F2/F3/F4; CPU in ms");
+ for(unsigned i=0;i<count && i<BT_UI_PASSES;++i) {
+  const struct bt_ui_pass *p=&history[i];
+  const unsigned row=1+3*i;
+  snprintf(rows[row],120,"UI%u t~%us accepted=%u transferred=%u retired=%u",i+1,p->seconds,p->accepted,p->frames,p->retired);
+  for(unsigned j=0;j<2;++j) {
+   const struct bt_ui_stage *s=&p->stages[j];
+   if(!s->pid){snprintf(rows[row+j+1],120,"%c: main thread not sampled","BS"[j]);continue;}
+   char a[6][9];bt_address(a[0],s->pc);bt_address(a[1],s->lr);
+   for(unsigned k=0;k<4;++k)bt_address(a[k+2],s->frames[k]);
+   snprintf(rows[row+j+1],120,"%c p%d T%llx %x/%x +%x c%llu %s %s %s %s %s %s !%u",
+    "BS"[j],s->pid,s->tid,s->state,s->hint,s->slide,s->cpu_ms,a[0],a[1],a[2],a[3],a[4],a[5],s->error);
+  }
+ }
+}
 #define BT_WL_PASSES 3
 #define BT_WL_WAITS 2
 #define BT_WL_ROWS (1 + BT_WL_PASSES * BT_WL_WAITS + BT_WL_WAITS * 4)

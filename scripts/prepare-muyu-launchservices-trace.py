@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify a temporary lsd trace image from the observed 24A446 baseline."""
+"""Build and verify a focused temporary trace image from a pinned Muyu baseline."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,8 @@ import tomllib
 SCRIPTS = Path(__file__).resolve().parent
 BOOT = 'muyu-m5-24A446-gop-v0.img'
 EXPECTED = '6949935d73806c5f590e0b6f7af4d72aef00df7bdf4660cbc8f1da824ef26ce4'
-FOCUS = 'boot-ui-focus=lsd'
+FOCUS_LS = 'boot-ui-focus=lsd'
+FOCUS_UI = 'muyu-logo-ui-history=1'
 
 
 def main():
@@ -24,6 +25,7 @@ def main():
     parser.add_argument('--expected-boot-sha256', default=EXPECTED,
                         help='Pin the boot SHA-256 of an independently verified diagnostic baseline')
     parser.add_argument('--check', action='store_true', help='Verify an existing candidate without modifying it')
+    parser.add_argument('--ui-history', action='store_true', help='Sample backboardd and SpringBoard across startup')
     args = parser.parse_args()
     baseline, output = args.baseline, args.output
     boot = (baseline / BOOT).read_bytes()
@@ -40,10 +42,11 @@ def main():
         raise SystemExit('Unexpected default entry')
     entry, = [entry for entry in config['entry'] if entry['id'] == 'xnu-console']
     old = b'muyu-logo-status=1"'
-    if raw.count(old) != 1 or b'boot-ui-focus' in raw:
+    if raw.count(old) != 1 or b'boot-ui-focus' in raw or b'muyu-logo-ui-history' in raw:
         raise SystemExit('Unexpected diagnostic arguments')
-    entry['args'] += ' ' + FOCUS
-    modified = raw.replace(old, old[:-1] + b' ' + FOCUS.encode() + b'"')
+    focus = FOCUS_UI if args.ui_history else FOCUS_LS
+    entry['args'] += ' ' + focus
+    modified = raw.replace(old, old[:-1] + b' ' + focus.encode() + b'"')
     if tomllib.loads(modified.decode()) != config or len(entry['args'].encode()) > 1000:
         raise SystemExit('Unreviewed menu or command-line length change')
     fat.write_file(menu, modified)
@@ -63,15 +66,16 @@ def main():
     readback.write_file(menu, raw)
     if readback.data != original:
         raise SystemExit('Payload changed outside the diagnostic entry')
+    verify_focus = '--logo-ui-history' if args.ui_history else '--launchservices-trace'
     check = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPTS / 'verify-m5-adt.py'),
                             '--payload', str(payload), '--default-console', '--display-trace',
-                            '--logo-status', '--launchservices-trace', '--vnode-budget'],
+                            '--logo-status', verify_focus, '--vnode-budget'],
                            check=True, capture_output=True, timeout=60)
     verified = json.loads(check.stdout)
     if verified['status'] != 'pass' or verified['payload']['sha256'] != display['sha'](fat.data):
         raise SystemExit('Payload verification failed')
     report.update(status='offline-pass', baseline_boot_sha256=args.expected_boot_sha256, payload_sha256=verified['payload']['sha256'],
-                  console_arg=FOCUS, default_entry='xnu-console', console_kernel_args_bytes=len(entry['args'].encode()))
+                  console_arg=focus, default_entry='xnu-console', console_kernel_args_bytes=len(entry['args'].encode()))
     if args.check:
         if (json.loads((output / 'comparison.json').read_bytes()) != report or
                 json.loads((output / 'verify-adt.json').read_bytes()) != verified):

@@ -310,8 +310,8 @@ def main():
     if 'logo_ui_trace' in ci:
         report['logo_ui_trace'] = verifier['verify_logo_ui_trace'](
             kernel_data, workloops=ci.get('logo_workloops', False), dependencies=ci.get('logo_wait_dependencies', False),
-            receiver_workloop=ci.get('logo_receiver_workloop', False))
-        for flag in ('logo_workloops', 'logo_wait_dependencies', 'logo_receiver_workloop'):
+            receiver_workloop=ci.get('logo_receiver_workloop', False), ui_history=ci.get('logo_ui_history', False))
+        for flag in ('logo_workloops', 'logo_wait_dependencies', 'logo_receiver_workloop', 'logo_ui_history'):
             if ci.get(flag):
                 report[flag] = True
     if report != ci:

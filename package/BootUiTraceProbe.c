@@ -45,6 +45,14 @@ static struct bt_workloop_pass draft_workloops,published_workloops[BT_WL_PASSES]
 static unsigned published_workloop_passes;
 char boot_ui_workloop_rows[BT_WL_ROWS][120];
 char muyu_logo_container_rows[BT_MCM_COUNT][120];
+static struct bt_ui_pass draft_ui_pass, ui_history[BT_UI_PASSES];
+static unsigned ui_history_count;
+
+// One capture worker, before boot_process_capture begins the process walk.
+void muyu_logo_prepare_ui_sample(unsigned,unsigned,unsigned,unsigned);
+__attribute__((noinline)) void muyu_logo_prepare_ui_sample(unsigned seconds,unsigned frames,unsigned accepted,unsigned retired) {
+ draft_ui_pass=(struct bt_ui_pass){.seconds=seconds,.frames=frames,.accepted=accepted,.retired=retired};
+}
 
 static bool waiting_on_workloop(const struct bt_entry *e) {
  return (e->state & TH_WAIT) && !(e->state & TH_RUN) && e->hint==kThreadWaitWorkloopSyncWait && e->trap==375;
@@ -136,6 +144,10 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
  ipc_space_t space=task->itk_space;if(space)is_reference(space);
  uint64_t images=task_get_all_image_info_addr(task);
  unsigned count=0,visited=0;thread_t thread;
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+ thread_t cpu_thread=THREAD_NULL;
+ const bool take_ui_stage=draft_ui_pass.seconds && role<2;
+#endif
  queue_iterate(&task->threads,thread,thread_t,task_threads) {
   if(visited++>=BT_MAX_THREADS){draft_omitted+=(unsigned)task->thread_count-BT_MAX_THREADS;break;}
   bool irq=ml_set_interrupts_enabled(false);
@@ -144,6 +156,10 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
   if(state && is_saved_state64(state)) {
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
    sampled_tid[count]=thread->thread_id;
+   if(take_ui_stage && visited==1) {
+    thread_reference(thread);
+    cpu_thread=thread;
+   }
 #endif
    struct bt_entry *e=&samples[count++];memset(e,0,sizeof(*e));
    e->index=visited;e->role=role?"BSTU"[role&3]:(!strcmp(name,"chronod")?'C':(!strcmp(name,"liveactivitiesd")?'L':'B'));
@@ -156,6 +172,15 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
   thread_unlock(thread);ml_set_interrupts_enabled(irq);
  }
  task_unlock(task);
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+ uint64_t cpu_ms=0;
+ if(cpu_thread!=THREAD_NULL) {
+  time_value_t user,system;
+  thread_read_times(cpu_thread,&user,&system,NULL);
+  thread_deallocate(cpu_thread);
+  cpu_ms=1000ull*((uint64_t)user.seconds+system.seconds)+(user.microseconds+system.microseconds)/1000u;
+ }
+#endif
  // No thread pointers or suspended threads survive collection. The copied FP
  // can race with a running task, so malformed/changed chains are reported.
  for(unsigned i=0;i<count;++i) {
@@ -166,6 +191,14 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
    struct bt_main *main=&draft_main[role];main->entry=samples[i];main->pid=pid;main->slide=slide;
    if(!main->entry.error)bt_walk_n(&main->entry,read_user,map,main->frames,32);
    main->error=main->entry.error;
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+   if(take_ui_stage) {
+    struct bt_ui_stage *s=&draft_ui_pass.stages[role];
+    *s=(struct bt_ui_stage){.pid=pid,.tid=sampled_tid[i],.cpu_ms=cpu_ms,.slide=slide,
+     .state=main->entry.state,.hint=main->entry.hint,.pc=main->entry.pc,.lr=main->entry.lr,.error=main->error};
+    memcpy(s->frames,main->frames,sizeof(s->frames));
+   }
+#endif
    uint64_t info[2]={0},image[3]={0};main->image_error=1;
    if(bt_user(images,sizeof(info)) && !read_user(map,images,info,sizeof(info)) &&
       (unsigned)(info[0]>>32) && bt_user(info[1],sizeof(image)) &&
@@ -196,9 +229,14 @@ void boot_ui_trace_publish(void) {
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
   if(published_workloop_passes<BT_WL_PASSES)
    published_workloops[published_workloop_passes++]=draft_workloops;
+  if(draft_ui_pass.seconds && ui_history_count<BT_UI_PASSES)
+   ui_history[ui_history_count++]=draft_ui_pass;
 #endif
   __atomic_store_n(&trace_lock,0,__ATOMIC_RELEASE);
  }
+#if defined(MUYU_LINK_BOOT_UI_TRACE)
+ draft_ui_pass.seconds=0;
+#endif
  boot_ui_trace_phase=0;
 }
 static void trace_snapshot(unsigned seconds, bool main_only) {
@@ -213,7 +251,8 @@ static void trace_snapshot(unsigned seconds, bool main_only) {
  else bt_rows(&published,page,boot_ui_trace_rows);
 #if defined(MUYU_LINK_BOOT_UI_TRACE)
  if(main_only) {
-  bt_workloop_rows(published_workloops,published_workloop_passes,boot_ui_workloop_rows);
+  if(ui_history_count)bt_ui_history_rows(ui_history,ui_history_count,boot_ui_workloop_rows);
+  else bt_workloop_rows(published_workloops,published_workloop_passes,boot_ui_workloop_rows);
   for(unsigned i=0;i<BT_MCM_COUNT;++i) {
    const char *target=i==0?"containermanagerd":"containermanagerd_system";
    if(strcmp(published_names[0],"lsd"))muyu_logo_container_rows[i][0]=0;

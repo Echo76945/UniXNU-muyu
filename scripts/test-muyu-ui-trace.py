@@ -81,6 +81,17 @@ int main(void) {
  char mcm[120];struct bt_main receiver={.pid=71,.entry={.role='U',.index=1,.pc=max-3}};
  bt_container_row(mcm,"containermanagerd_system",&receiver);
  assert(strstr(mcm,"containermanagerd_system p71 U01") && strstr(mcm,"V______y"));
+ struct bt_ui_pass history[BT_UI_PASSES]={0};
+ history[0]=(struct bt_ui_pass){.seconds=180,.frames=3,.accepted=3,.retired=3};
+ history[0].stages[1]=(struct bt_ui_stage){.pc=max-3,.lr=base,.pid=29,.tid=0x201,.cpu_ms=72,.state=4};
+ history[3]=(struct bt_ui_pass){.seconds=450,.frames=4,.accepted=5,.retired=4};
+ history[3].stages[0]=(struct bt_ui_stage){.pc=base,.pid=62,.tid=0x245,.cpu_ms=941,.state=1,.hint=2};
+ bt_ui_history_rows(history,BT_UI_PASSES,wl);
+ assert(strstr(wl[1],"t~180s accepted=3 transferred=3 retired=3"));
+ assert(strstr(wl[2],"B: main thread not sampled") && strstr(wl[3],"S p29 T201 4/0 +0 c72 V______y"));
+ assert(strstr(wl[10],"t~450s accepted=5 transferred=4 retired=4") && strstr(wl[11],"B p62 T245 1/2 +0 c941"));
+ bt_ui_history_rows(history,1,wl);
+ assert(!wl[10][0] && !wl[14][0]);
  char encoded[9];bt_address(encoded,max);assert(!strcmp(encoded,"V_______"));
  e.index=64;e.count=64;e.pc=e.lr=max-3;for(unsigned i=0;i<BT_FRAMES;++i)e.frames[i]=max-3;
  char half[BT_HALF];bt_format(&e,0,half);assert(strstr(half," !3"));
