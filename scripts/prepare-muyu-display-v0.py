@@ -314,8 +314,12 @@ def main():
         for flag in ('logo_workloops', 'logo_wait_dependencies', 'logo_receiver_workloop', 'logo_ui_history'):
             if ci.get(flag):
                 report[flag] = True
+    if 'muyu_button_delivery' in ci and report.get('muyu_buttons27') is True:
+        report['muyu_button_delivery'] = verifier['verify_button_delivery'](kernel / 'kernel.macho')
     if report != ci:
-        raise ValueError('Downloaded files do not match the CI display validation')
+        differing = sorted(key for key in (report.keys() | ci.keys())
+                           if key not in report or key not in ci or report[key] != ci[key])
+        raise ValueError(f'Downloaded files do not match the CI display validation: {", ".join(differing)}')
 
     original = fat_type(args.baseline / 'payload.img')
     template = (args.baseline / 'muyu-m5-24A446-graphics-v0.img').read_bytes()

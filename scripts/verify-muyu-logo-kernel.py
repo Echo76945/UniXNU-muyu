@@ -281,6 +281,14 @@ def verify(kernel, prelink, build):
     return record
 
 
+def verify_button_delivery(kernel):
+    with kernel.open('rb') as target, mmap.mmap(target.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        for marker in (b'BUTTON ELEMENTS if-open=', b'BUTTON CLIENTS open=', b'BUTTON BACKBOARD enq='):
+            if image.find(marker) < 0:
+                raise ValueError(f'The kernel omits button delivery diagnostics: {marker!r}')
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path)
@@ -309,11 +317,10 @@ def main():
     if (args.buttons or args.button_delivery) and report.get('muyu_buttons27') is not True:
         raise SystemExit('The kernel has no verified 24A446 button service')
     if args.button_delivery:
-        with (output / 'kernel.macho').open('rb') as target, mmap.mmap(target.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            for marker in (b'BUTTON ELEMENTS if-open=', b'BUTTON CLIENTS open=', b'BUTTON BACKBOARD enq='):
-                if image.find(marker) < 0:
-                    raise SystemExit(f'The kernel omits button delivery diagnostics: {marker!r}')
-        report['muyu_button_delivery'] = True
+        try:
+            report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
     dependencies = args.logo_wait_dependencies or args.logo_receiver_workloop
     if (args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus
             or args.logo_status or args.logo_ui_trace or args.logo_workloops or dependencies or args.logo_ui_history):
