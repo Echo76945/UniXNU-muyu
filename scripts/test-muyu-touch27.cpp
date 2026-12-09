@@ -7,22 +7,33 @@ int main() {
     static_assert(muyuTouchAxis(0, 20320, true) == 32767);
     static_assert(muyuTouchAxis(20320, 20320, true) == 0);
     unsigned byReport[4]{}, id = 0, count = 0, bits = 0, depth = 0;
+    unsigned page = 0, usage = 0, applications = 0;
     for (unsigned i = 0; i < sizeof(kTouchDescriptor);) {
         const unsigned tag = kTouchDescriptor[i++];
         const unsigned len = tag & 3;
         assert(len < 3 && i + len <= sizeof(kTouchDescriptor));
         const unsigned value = len ? kTouchDescriptor[i] : 0;
         switch (tag & ~3u) {
+        case 0x04: page = value; break;
+        case 0x08: usage = value; break;
         case 0x84: id = value; assert(id > 0 && id < 4); break;
         case 0x94: count = value; break;
         case 0x74: bits = value; break;
         case 0x80: byReport[id] += count * bits; break;
-        case 0xa0: ++depth; break;
+        case 0xa0:
+            if (!depth) {
+                assert(value == 1 && applications < 2);
+                assert(applications == 0 ? (page == 0x0d && usage == 4) : (page == 1 && usage == 6));
+                ++applications;
+            }
+            ++depth;
+            break;
         case 0xc0: assert(depth); --depth; break;
         }
         i += len;
     }
-    assert(!depth && byReport[1] == 64 && byReport[kTouchReportId] == (kTouchReportSize - 1) * 8);
+    assert(!depth && applications == 2);
+    assert(byReport[1] == 64 && byReport[kTouchReportId] == (kTouchReportSize - 1) * 8);
     const MuyuTouchFinger down[] = {{4, 100, 200}, {2, 32767, 0}};
     MuyuTouchReport first;
     first.build(nullptr, 0, down, 2);
@@ -43,5 +54,5 @@ int main() {
     MuyuTouchReport release;
     release.build(full, kTouchFingers, &overflow, 1);
     assert(release.ups == kTouchFingers && release.downs == 0 && release.count == 0);
-    puts("PASS: digitizer descriptor length, axes, down/move/up, and full-report releases");
+    puts("PASS: touchscreen primary usage, keyboard match, report lengths, axes, and contact lifecycle");
 }

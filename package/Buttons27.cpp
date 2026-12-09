@@ -8,7 +8,9 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/hid/IOHIDDevice.h>
 #include <kern/thread.h>
+#include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSBoolean.h>
+#include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSNumber.h>
@@ -61,7 +63,8 @@ Stat touchHid{}, touchMatch{}, touchSent{}, touchOk{}, touchResult{}, downs{}, m
 Stat pollCount{}, badHeaders{}, repeats{}, otherTypes{}, badReads{}, peekCounter{}, peekType{};
 Stat baselineReady{}, baselineSamples{}, baselineType{}, contactFrames{};
 Stat pointReads{}, pointEmpty{}, pointInvalid{}, pointErrors{};
-Stat touchUsageBefore{}, touchUsageAfter{}, touchInterfaceUsage{}, touchServiceFlags{}, touchPropertyWrites{};
+Stat touchServiceUsage{}, touchInterfaceUsage{}, touchServiceFlags{};
+Stat touchInterfaceOpen{-1}, touchTransducers{-1}, touchCollection{-1};
 
 IOMemoryMap *mapWindow(uint64_t address, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(address, size);
@@ -73,20 +76,23 @@ volatile uint32_t *registers(IOMemoryMap *map) {
     return map ? reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress()) : nullptr;
 }
 
-IORegistryEntry *copyEventDriver(IORegistryEntry *entry, unsigned depth) {
+IOService *copyEventDriver(IORegistryEntry *entry, unsigned depth, bool registered = false) {
     if (!depth) return nullptr;
     OSIterator *children = entry->getChildIterator(gIOServicePlane);
     if (!children) return nullptr;
-    IORegistryEntry *found = nullptr;
+    IOService *found = nullptr;
     while (OSObject *child = children->getNextObject()) {
         auto *reg = OSDynamicCast(IORegistryEntry, child);
         if (!reg) continue;
-        if (reg->metaCast("IOHIDEventDriver")) {
-            reg->retain();
-            found = reg;
-            break;
+        if (auto *driver = OSDynamicCast(IOService, reg)) {
+            if (!driver->isInactive() && driver->metaCast("IOHIDEventDriver") &&
+                (!registered || (driver->getState() & kIOServiceRegisteredState))) {
+                driver->retain();
+                found = driver;
+                break;
+            }
         }
-        found = copyEventDriver(reg, depth - 1);
+        found = copyEventDriver(reg, depth - 1, registered);
         if (found) break;
     }
     children->release();
@@ -113,27 +119,25 @@ bool registryFlag(IORegistryEntry *entry, const char *key) {
     return enabled;
 }
 
-unsigned publishTouchScreen(IORegistryEntry *entry) {
-    if (!entry) return 0;
-    unsigned writes = entry->setProperty("PrimaryUsagePage", 0x0dULL, 32);
-    writes += entry->setProperty("PrimaryUsage", 4ULL, 32);
-    writes += entry->setProperty("Built-In", true);
-    writes += entry->setProperty("DisplayIntegrated", true);
-    return writes;
-}
-
-void classifyTouchService(IORegistryEntry *driver) {
-    // The keyboard collection stays first for matching. Classify the owned
-    // event service after matching, as in the working 17.7.11 touch port.
-    IORegistryEntry *interface = driver->getParentEntry(gIOServicePlane);
-    touchUsageBefore.set(touchUsage(driver));
-    unsigned writes = publishTouchScreen(driver);
-    if (interface != driver) writes += publishTouchScreen(interface);
-    touchUsageAfter.set(touchUsage(driver));
+void sampleTouchService(IOService *driver) {
+    IORegistryEntry *parent = driver->copyParentEntry(gIOServicePlane);
+    auto *interface = OSDynamicCast(IOService, parent);
+    touchServiceUsage.set(touchUsage(driver));
     touchInterfaceUsage.set(touchUsage(interface));
     touchServiceFlags.set((registryFlag(driver, "Built-In") ? 1 : 0) |
                           (registryFlag(driver, "DisplayIntegrated") ? 2 : 0));
-    touchPropertyWrites.set(writes);
+    if (interface && interface->metaCast("IOHIDInterface"))
+        touchInterfaceOpen.set(interface->isOpen(driver));
+    OSSafeReleaseNULL(parent);
+
+    OSObject *property = driver->copyProperty("Digitizer");
+    const auto *digitizer = OSDynamicCast(OSDictionary, property);
+    if (digitizer) {
+        const auto *transducers = OSDynamicCast(OSArray, digitizer->getObject("Transducers"));
+        touchTransducers.set(transducers ? transducers->getCount() : 0);
+        touchCollection.set(digitizer->getObject("collectionDispatch") == kOSBooleanTrue);
+    }
+    OSSafeReleaseNULL(property);
 }
 } // namespace
 
@@ -364,8 +368,8 @@ void touchWorker(void *, wait_result_t) {
         // The device can match even before a finger is detected. Checking here
         // also keeps registry traversal off the SPI thread's report path.
         for (unsigned i = 0; touchDevice && i < 120; ++i) {
-            if (IORegistryEntry *driver = copyEventDriver(touchDevice, 4)) {
-                classifyTouchService(driver);
+            if (IOService *driver = copyEventDriver(touchDevice, 4, true)) {
+                sampleTouchService(driver);
                 driver->release();
                 __atomic_store_n(&touchMatch.value, 1, __ATOMIC_RELEASE);
                 break;
@@ -479,11 +483,14 @@ bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
                  baselineReady.get(), baselineSamples.get(), baselineType.get(), contactFrames.get());
         break;
     case 5:
-        snprintf(row, capacity, "TOUCH CLASS %x:%x->%x:%x interface=%x:%x flags=%x writes=%d",
-                 unsigned(touchUsageBefore.get()) >> 16, unsigned(touchUsageBefore.get()) & 0xffff,
-                 unsigned(touchUsageAfter.get()) >> 16, unsigned(touchUsageAfter.get()) & 0xffff,
+        snprintf(row, capacity, "TOUCH SERVICE primary=%x:%x interface=%x:%x flags=%x",
+                 unsigned(touchServiceUsage.get()) >> 16, unsigned(touchServiceUsage.get()) & 0xffff,
                  unsigned(touchInterfaceUsage.get()) >> 16, unsigned(touchInterfaceUsage.get()) & 0xffff,
-                 unsigned(touchServiceFlags.get()), touchPropertyWrites.get());
+                 unsigned(touchServiceFlags.get()));
+        break;
+    case 6:
+        snprintf(row, capacity, "TOUCH PARSE if-open=%d transducers=%d collection=%d",
+                 touchInterfaceOpen.get(), touchTransducers.get(), touchCollection.get());
         break;
     default: return false;
     }

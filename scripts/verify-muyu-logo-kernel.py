@@ -313,7 +313,22 @@ def verify(kernel, prelink, build):
                 expected_touch['sampling'] = 'native-point-table'
             if 'event_service' in build['muyu_touch27']:
                 expected_touch['event_service'] = 'integrated-touchscreen'
-                if b'TOUCH CLASS ' not in data:
+                if 'primary_usage' in build['muyu_touch27']:
+                    expected_touch['primary_usage'] = 'digitizer-first'
+                    # One touchscreen application, ten Finger collections and
+                    # Contact Count, followed by the keyboard application.
+                    touchscreen = bytes.fromhex('050d0904a1018503')
+                    finger = bytes.fromhex(
+                        '0922a102 094215002501750195018102 09478102750695018103 '
+                        '095175089501150026ff008102 05010930150026ff7f751095018102 '
+                        '09318102050dc0')
+                    boundary = bytes.fromhex('095475089501150026ff008102c0 05010906a1018501')
+                    if touchscreen + 10 * finger + boundary not in data:
+                        raise ValueError('Linked HID descriptor does not publish the touchscreen first')
+                    for marker in (b'TOUCH SERVICE primary=', b'TOUCH PARSE if-open='):
+                        if marker not in data:
+                            raise ValueError(f'Missing touchscreen diagnostic {marker!r}')
+                elif b'TOUCH CLASS ' not in data:
                     raise ValueError('Missing touchscreen event service classification diagnostic')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
