@@ -67,6 +67,7 @@ extern "C" void muyu_touch27_bus_status(int, const uint8_t *);
 extern "C" void muyu_touch27_raw_frame(int);
 extern "C" void muyu_touch27_poll(nvt_poll_result, unsigned, unsigned);
 extern "C" void muyu_touch27_baseline(unsigned, bool, unsigned);
+extern "C" void muyu_touch27_point_sample(int);
 #define TOUCH_STAGE(n, id) muyu_touch27_bus_status(n, id)
 #define TOUCH_FRAME(ok) muyu_touch27_raw_frame(ok)
 #define TOUCH_POLL(kind, counter, type) muyu_touch27_poll(kind, counter, type)
@@ -169,6 +170,10 @@ private:
     bool openBus();
     bool bringUp();
     void pump();
+#ifdef MUYU_TOUCH27
+    void pumpPoints();
+    bool usePoints = false;
+#endif
 
     Region gccMapped{}, tlmmMapped{}, qupMapped{}, smmuMapped{};
     uintptr_t se = 0, wrapper = 0;
@@ -324,6 +329,15 @@ bool NativeNovatekTouch::bringUp() {
     if (nvt_get_fw_info(&chip, &info)) {NVT_LOG("firmware info unreadable"); return false;}
     NVT_LOG("firmware v=%02x type=%02x nodes=%ux%u panel=%ux%u pid=%04x", info.fw_ver, info.fw_type,
         info.x_num, info.y_num, info.abs_x_max, info.abs_y_max, info.pid);
+#ifdef MUYU_TOUCH27
+    unsigned points = 1;
+    PE_parse_boot_argn("muyu-touch-points", &points, sizeof points);
+    // This address belongs to the pinned image, on the identified E map.
+    constexpr uint8_t pointChip[] = {0x0e, 0x00, 0x04, 0x32, 0x65, 0x03};
+    usePoints = points == 1 && !memcmp(chip.id, pointChip, sizeof pointChip) && chip.map->event_buf == 0x11c400 &&
+        info.x_num == NVT_COLUMNS && info.y_num == NVT_ROWS &&
+        info.abs_x_max == NVT_LONG_AXIS_MAX && info.abs_y_max == NVT_SHORT_AXIS_MAX;
+#endif
     const int baseline = nvt_set_custom_cmd(&chip, 0x19, 0x0000);
     const int doze = nvt_set_doze_delay(&chip, 120);
     const int scan = nvt_set_custom_cmd(&chip, 0x01, 0x0002);
@@ -333,7 +347,40 @@ bool NativeNovatekTouch::bringUp() {
     return true;
 }
 
+#ifdef MUYU_TOUCH27
+void NativeNovatekTouch::pumpPoints() {
+    uint8_t table[NVT_POINT_TABLE_BYTES];
+    nvt_point points[NVT_POINT_SLOTS];
+    nvt_contact contacts[NVT_POINT_SLOTS]{};
+    unsigned failures = 0;
+    bool down = false;
+    TOUCH_STAGE(10, nullptr);
+    while (!__atomic_load_n(&quit, __ATOMIC_ACQUIRE)) {
+        const int rc = nvt_read_points(&chip, table);
+        const int count = rc ? rc : nvt_decode_points(table, NVT_LONG_AXIS_MAX, NVT_SHORT_AXIS_MAX, points);
+        muyu_touch27_point_sample(count);
+        if (count < 0) {
+            if (down && ++failures >= 4) { native_touch_publish(nullptr, 0); down = false; }
+        } else {
+            failures = 0;
+            for (int i = 0; i < count; ++i) {
+                contacts[i].tracking_id = points[i].id;
+                contacts[i].x = points[i].x;
+                contacts[i].y = points[i].y;
+            }
+            if (count || down) native_touch_publish(count ? contacts : nullptr, static_cast<unsigned>(count));
+            down = count != 0;
+        }
+        IOSleep(8);
+    }
+    if (down) native_touch_publish(nullptr, 0);
+}
+#endif
+
 void NativeNovatekTouch::pump() {
+#ifdef MUYU_TOUCH27
+    if (usePoints) { pumpPoints(); return; }
+#endif
     uint8_t *frame = static_cast<uint8_t *>(IOMalloc(NVT_THP_FRAME_LEN + 1));
     int16_t *matrix = static_cast<int16_t *>(IOMalloc(NVT_NODES * sizeof(int16_t)));
     if (!frame || !matrix) {

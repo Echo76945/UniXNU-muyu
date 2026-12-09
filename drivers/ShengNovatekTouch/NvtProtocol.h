@@ -113,6 +113,16 @@ enum nvt_poll_result {
 };
 enum nvt_poll_result nvt_matrix_header(unsigned counter, unsigned type, unsigned last_counter);
 
+// NT36532E native finger table exposed by the reviewed Windows firmware.
+#define NVT_POINT_TABLE_ADDR 0x117700u
+#define NVT_POINT_TABLE_BYTES (0x40u + 10u * 0x4cu)
+#define NVT_POINT_SLOTS 10u
+struct nvt_point { uint16_t x, y; uint8_t id; };
+int nvt_read_points(struct nvt_chip *c, uint8_t *table);
+// Returns the number of contacts, or NVT_ERR_FW for an invalid active slot.
+int nvt_decode_points(const uint8_t *table, uint16_t max_x, uint16_t max_y,
+                      struct nvt_point out[NVT_POINT_SLOTS]);
+
 // After the download (mirrors the Linux boot flow): firmware info, idle-baseline update, doze delay, doze mode.
 #define NVT_EVENT_HOST_CMD 0x50
 #define NVT_EVENT_FWINFO 0x78

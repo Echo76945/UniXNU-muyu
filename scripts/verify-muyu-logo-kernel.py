@@ -309,6 +309,8 @@ def verify(kernel, prelink, build):
         if 'muyu_touch27' in build:
             expected_touch = dict(firmware_sha256=FIRMWARE_SHA256, firmware_bytes=FIRMWARE_BYTES,
                                   transport='geni-se4-poll', hid='keyboard-digitizer')
+            if 'sampling' in build['muyu_touch27']:
+                expected_touch['sampling'] = 'native-point-table'
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}
@@ -316,6 +318,11 @@ def verify(kernel, prelink, build):
                         '_native_touch_publish', '_geni_spi_transfer', '_nvt_touch_process',
                         '_native_touch_firmware', '_native_touch_firmware_size',
                         '__GLOBAL__sub_I_NativeNovatekTouch.cpp'}
+            if 'sampling' in expected_touch:
+                required |= {'_nvt_read_points', '_nvt_decode_points', '_muyu_touch27_point_sample'}
+                for marker in (b'muyu-touch-points\0', b'TOUCH POINTS reads=', b'TOUCH SOURCE=native'):
+                    if marker not in data:
+                        raise ValueError(f'Missing native point table diagnostic: {marker!r}')
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))

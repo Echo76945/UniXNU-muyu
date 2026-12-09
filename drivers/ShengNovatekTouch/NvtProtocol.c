@@ -323,6 +323,24 @@ enum nvt_poll_result nvt_matrix_header(unsigned counter, unsigned type, unsigned
     return type == 2 || type == 4 ? NVT_POLL_MATRIX : NVT_POLL_OTHER_TYPE;
 }
 
+int nvt_read_points(struct nvt_chip *c, uint8_t *table) {
+    return nvt_read(c, NVT_POINT_TABLE_ADDR, table, NVT_POINT_TABLE_BYTES);
+}
+
+int nvt_decode_points(const uint8_t *table, uint16_t max_x, uint16_t max_y,
+                      struct nvt_point out[NVT_POINT_SLOTS]) {
+    unsigned count = 0;
+    for (unsigned slot = 0; slot < NVT_POINT_SLOTS; ++slot) {
+        const uint8_t *record = table + 0x40u + slot * 0x4cu;
+        if (!(record[0] & 7u)) continue;
+        const uint16_t x = (uint16_t)(record[8] | (record[9] << 8));
+        const uint16_t y = (uint16_t)(record[10] | (record[11] << 8));
+        if (x > max_x || y > max_y) return NVT_ERR_FW;
+        out[count++] = (struct nvt_point){x, y, (uint8_t)(slot + 1)};
+    }
+    return (int)count;
+}
+
 int nvt_get_fw_info(struct nvt_chip *c, struct nvt_fw_info *info) {
     uint8_t b[38];
     memset(info,0,sizeof *info);

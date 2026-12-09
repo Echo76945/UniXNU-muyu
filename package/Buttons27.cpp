@@ -58,6 +58,7 @@ Stat touchStage{}, frames{}, spiErrors{}, idHi{}, idLo{}, rawX{}, rawY{}, contac
 Stat touchHid{}, touchMatch{}, touchSent{}, touchOk{}, touchResult{}, downs{}, moves{}, ups{};
 Stat pollCount{}, badHeaders{}, repeats{}, otherTypes{}, badReads{}, peekCounter{}, peekType{};
 Stat baselineReady{}, baselineSamples{}, baselineType{}, contactFrames{};
+Stat pointReads{}, pointEmpty{}, pointInvalid{}, pointErrors{};
 
 IOMemoryMap *mapWindow(uint64_t address, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(address, size);
@@ -373,6 +374,13 @@ extern "C" void muyu_touch27_baseline(unsigned type, bool ready, unsigned sample
     baselineSamples.set(samples);
 }
 
+extern "C" void muyu_touch27_point_sample(int count) {
+    pointReads.add();
+    if (!count) pointEmpty.add();
+    else if (count == NVT_ERR_FW) pointInvalid.add();
+    else if (count < 0) pointErrors.add();
+}
+
 extern "C" {
 volatile uint32_t native_touch_hid_reports;
 int native_touch_sink_ready() { return touchMatch.get(); }
@@ -399,11 +407,20 @@ bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
                  downs.get(), moves.get(), ups.get());
         break;
     case 3:
+        if (touchStage.get() == 10) {
+            snprintf(row, capacity, "TOUCH POINTS reads=%d empty=%d invalid=%d errors=%d",
+                     pointReads.get(), pointEmpty.get(), pointInvalid.get(), pointErrors.get());
+            break;
+        }
         snprintf(row, capacity, "TOUCH POLL n=%d bad=%d repeat=%d other=%d rd=%d seq=%d type=%d",
                  pollCount.get(), badHeaders.get(), repeats.get(), otherTypes.get(), badReads.get(),
                  peekCounter.get(), peekType.get());
         break;
     case 4:
+        if (touchStage.get() == 10) {
+            snprintf(row, capacity, "TOUCH SOURCE=native contact-frames=%d", contactFrames.get());
+            break;
+        }
         snprintf(row, capacity, "TOUCH BASE ready=%d samples=%d type=%d contact-frames=%d",
                  baselineReady.get(), baselineSamples.get(), baselineType.get(), contactFrames.get());
         break;

@@ -152,6 +152,29 @@ int main(int argc,char **argv){
         assert(nvt_matrix_header(1,3,last)==NVT_POLL_OTHER_TYPE);
         assert(nvt_matrix_header(1,4,last)==NVT_POLL_MATRIX);
     }
+    // Native firmware table: an empty table, two nonconsecutive slots, a
+    // release, and a corrupt active coordinate. The read must include slot 10.
+    {
+        model_reset();assert(!nvt_identify(&chip));
+        uint8_t table[NVT_POINT_TABLE_BYTES];struct nvt_point points[NVT_POINT_SLOTS];
+        assert(!nvt_read_points(&chip,table));
+        assert(nvt_decode_points(table,30480,20320,points)==0);
+        uint8_t *first=mem+0x117700+0x40, *last=first+9*0x4c;
+        first[0]=1;first[8]=0x34;first[9]=0x12;first[10]=0x78;first[11]=0x06;
+        last[0]=2;last[8]=0x10;last[9]=0x77;last[10]=0x60;last[11]=0x4f;
+        assert(!nvt_read_points(&chip,table));
+        assert(nvt_decode_points(table,30480,20320,points)==2);
+        assert(points[0].id==1&&points[0].x==0x1234&&points[0].y==0x0678);
+        assert(points[1].id==10&&points[1].x==30480&&points[1].y==20320);
+        first[0]=0x80;
+        assert(!nvt_read_points(&chip,table));
+        assert(nvt_decode_points(table,30480,20320,points)==1&&points[0].id==10);
+        last[10]=0x61;
+        assert(!nvt_read_points(&chip,table));
+        assert(nvt_decode_points(table,30480,20320,points)==NVT_ERR_FW);
+        bus_fault_at=bus_calls+1;
+        assert(nvt_read_points(&chip,table)==NVT_ERR_BUS);
+    }
     // 4. Real firmware image, if available: parser, download into the model, and failure handling.
     const char *path=argc>1?argv[1]:getenv("NVT_FIRMWARE");
     if(!path||!*path){puts("PASS (framing/identify/frame tests); real-firmware tests skipped: pass the firmware path");return 0;}

@@ -7,3 +7,7 @@ filter) and is distributed under the same license.
 
 The NT36xxx bus protocol facts (register framing, reset values, event-buffer layout) were derived from reading the
 Linux driver drivers/input/touchscreen/nt36532e (GPL-2.0-or-later, Novatek, Inc.). No code is copied from it.
+
+The separate native finger-table layout was checked against map220v/nt36532e_win,
+revision 603b0d2a8303ca95983bcf93be396a8c1a950d07, src/nt36xxx/ntinternal.c
+and src/spb.c. The parser here is independent and does not include Windows driver code.
