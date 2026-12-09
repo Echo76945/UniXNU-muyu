@@ -311,6 +311,10 @@ def verify(kernel, prelink, build):
                                   transport='geni-se4-poll', hid='keyboard-digitizer')
             if 'sampling' in build['muyu_touch27']:
                 expected_touch['sampling'] = 'native-point-table'
+            if 'event_service' in build['muyu_touch27']:
+                expected_touch['event_service'] = 'integrated-touchscreen'
+                if b'TOUCH CLASS ' not in data:
+                    raise ValueError('Missing touchscreen event service classification diagnostic')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}

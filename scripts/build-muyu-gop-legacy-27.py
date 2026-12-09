@@ -500,6 +500,6 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
     inherited_native_entries=native, original_bindings='fixed-collection-addresses', original_instructions_modified=False,
     muyu_buttons27=hid_report, muyu_touch27=dict(firmware_sha256=FIRMWARE_SHA256,
         firmware_bytes=FIRMWARE_BYTES, transport='geni-se4-poll', hid='keyboard-digitizer',
-        sampling='native-point-table')), indent=2) + '\n')
+        sampling='native-point-table', event_service='integrated-touchscreen')), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')
