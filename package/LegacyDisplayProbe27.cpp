@@ -26,6 +26,8 @@ extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
 extern "C" void muyu_buttons27_start();
 extern "C" bool muyu_buttons27_status(char *, size_t, unsigned);
+extern "C" void muyu_touch27_start();
+extern "C" bool muyu_touch27_status(char *, size_t, unsigned);
 // The board archive uses IOKit flags, which hide this kernel-private declaration.
 extern "C" void thread_terminate_self(void);
 static IOService *pendingLegacyDisplay;
@@ -274,7 +276,13 @@ static void logoStatusWorker(void *, wait_result_t) {
         if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;
         for (unsigned i = 0; i < 6; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
         char input[BP_COLS];
-        if (muyu_buttons27_status(input, sizeof(input), 0)) {
+        if (muyu_touch27_status(input, sizeof(input), 0)) {
+            bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
+            for (unsigned i = 1; i < 3; ++i) {
+                if (muyu_touch27_status(input, sizeof(input), i))
+                    bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
+            }
+        } else if (muyu_buttons27_status(input, sizeof(input), 0)) {
             bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
             for (unsigned i = 1; i < 3; ++i) {
                 if (muyu_buttons27_status(input, sizeof(input), i))
@@ -286,6 +294,10 @@ static void logoStatusWorker(void *, wait_result_t) {
         __asm__ volatile("dsb sy" ::: "memory");
     }
     thread_terminate_self();
+}
+
+extern "C" unsigned muyu_touch27_display_frames(void) {
+    return __atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE);
 }
 
 static void startLogoStatus() {
@@ -684,6 +696,7 @@ void native_legacy_display_late_probe(void) {
                           (unsigned long long)video.v_rowBytes);
                     muyu_buttons27_start();
                     startLogoStatus();
+                    muyu_touch27_start();
                     return;
                 }
             }

@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import struct
+from muyu_touch27_input import FIRMWARE_BYTES, FIRMWARE_SHA256
 
 CONSTRUCTOR = '__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass'
 HID = '__ZN11IOHIDDevice10handleOpenEP9IOServicejPv'
@@ -305,6 +306,25 @@ def verify(kernel, prelink, build):
                 raise ValueError('Unknown physical button profile')
             verify_physical_button_profile(data, collection)
             record['muyu_button_profile'] = PHYSICAL_BUTTON_PROFILE
+        if 'muyu_touch27' in build:
+            expected_touch = dict(firmware_sha256=FIRMWARE_SHA256, firmware_bytes=FIRMWARE_BYTES,
+                                  transport='geni-se4-poll', hid='keyboard-digitizer')
+            if build['muyu_touch27'] != expected_touch:
+                raise ValueError('Unexpected touch build inputs')
+            addresses = {name: address for address, choices in native.symbols().items() for name in choices}
+            required = {'_muyu_touch27_start', '_muyu_touch27_status', '_native_novatek_touch_start',
+                        '_native_touch_publish', '_geni_spi_transfer', '_nvt_touch_process',
+                        '_native_touch_firmware', '_native_touch_firmware_size',
+                        '__GLOBAL__sub_I_NativeNovatekTouch.cpp'}
+            if not required <= addresses.keys():
+                raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
+            (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))
+            if size != FIRMWARE_BYTES or hashlib.sha256(collection.read(addresses['_native_touch_firmware'], size)).hexdigest() != FIRMWARE_SHA256:
+                raise ValueError('Incorrect linked Novatek firmware bytes')
+            for marker in (b'muyu-touch-drv\0', b'TOUCH NVT st=', b'TOUCH RAW contacts=', b'TOUCH HID st='):
+                if marker not in data:
+                    raise ValueError(f'Missing linked touch diagnostic: {marker!r}')
+            record['muyu_touch27'] = expected_touch
     return record
 
 
@@ -333,6 +353,7 @@ def main():
     parser.add_argument('--buttons', action='store_true', help='Require the linked 24A446 physical button service')
     parser.add_argument('--button-delivery', action='store_true', help='Require the physical button delivery diagnostics')
     parser.add_argument('--button-profile', action='store_true', help='Require the native physical button match and no-frame status')
+    parser.add_argument('--touch', action='store_true', help='Require the verified Novatek transport and firmware')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -346,6 +367,8 @@ def main():
         raise SystemExit('The kernel has no verified 24A446 button service')
     if args.button_profile and report.get('muyu_button_profile') != PHYSICAL_BUTTON_PROFILE:
         raise SystemExit('The kernel has no verified 24A446 physical button profile')
+    if args.touch and 'muyu_touch27' not in report:
+        raise SystemExit('The kernel has no verified 24A446 touch driver')
     if args.button_delivery:
         try:
             report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')

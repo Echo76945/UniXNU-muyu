@@ -392,7 +392,27 @@ for subdir, target in (('IOHIDFamily', 'hid'), ('IOHIDSystem/IOKit/hidsystem', '
 mac_sdk = Path(run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
 buttons_source = source.with_name('Buttons27.cpp')
 buttons_obj = OUT / 'Buttons27.o'
+nvt_dir = ROOT / 'drivers/ShengNovatekTouch'
+geni_dir = ROOT / 'drivers/QcomGeniSpi'
+firmware = ROOT / '.cache/firmware/novatek/novatek_nt36532_n81a_fw_csot.bin'
+from muyu_touch27_input import FIRMWARE_SHA256, FIRMWARE_BYTES
+require(firmware.is_file() and firmware.stat().st_size == FIRMWARE_BYTES and sha(firmware) == FIRMWARE_SHA256,
+        'Missing the pinned, historically tested Muyu bring-up firmware')
+run(['python3', ROOT / 'scripts/gen-touch-firmware.py', firmware])
+touch_c = [geni_dir / 'GeniSpi.c', nvt_dir / 'NvtProtocol.c', nvt_dir / 'NvtTouchCore.c', ROOT / 'build/native-touch/NvtFirmware.c']
+touch_objects = []
+for src in touch_c:
+    dst = OUT / (src.stem + '.o')
+    compile_probe(process_record, src, dst, ['-mgeneral-regs-only'])
+    touch_objects.append(dst)
+nvt_obj, nvt_late = OUT / 'NativeNovatekTouch.o', OUT / 'NativeNovatekTouch.late.o'
+compile_cpp(nvt_dir / 'NativeNovatekTouch.cpp', nvt_obj, '-DMUYU_TOUCH27=1', '-I', str(geni_dir),
+            '-I', str(source.parent), '-Wno-deprecated-declarations')
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeNovatekTouch.cpp',
+     nvt_obj, nvt_late])
+touch_objects.append(nvt_late)
 compile_cpp(buttons_source, buttons_obj, '-Wno-deprecated-declarations', '-I', str(hid_include),
+            '-I', str(nvt_dir),
             '-idirafter', str(mac_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'))
 hid_raw = buttons_obj.read_bytes()
 hid_image = macho(hid_raw)
@@ -459,14 +479,17 @@ hid_report = dict(source_pin=hid_pin, fixture_sha256=sha(hid_fixture), object_sh
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
-     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late, *hid_objects])
-for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late):
+     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late, *hid_objects, *touch_objects])
+for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late, *touch_objects):
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
 sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
 sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
 sources.extend((*process_sources, source.with_name('BootUiTraceCore.h'), source.with_name('BootUiTraceDetails.h')))
 sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), buttons_source.with_name('BootResetCore.h'), hid_fixture))
+sources.extend((*touch_c, nvt_dir / 'NativeNovatekTouch.cpp', nvt_dir / 'NativeNovatekTouch.h',
+                nvt_dir / 'NvtProtocol.h', nvt_dir / 'NvtTouchCore.h', geni_dir / 'GeniSpi.h',
+                *(source.with_name(name) for name in ('Touch27Report.h', 'TouchBoardMuyu.h', 'SmmuBypass.h'))))
 revision = run(['git', '-C', ROOT / 'drivers/GopFramebuffer', 'rev-parse', 'HEAD'], text=True).strip()
 require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A446 GopFramebuffer revision')
 (OUT / 'build-report.json').write_text(json.dumps(dict(
@@ -475,6 +498,7 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
     kernelcache_sha256=abi['kernelcache_sha256'], compiled_object_sha256=sha(obj), archive_sha256=sha(archive),
     bindings={n: hex(v) for n, v in bindings.items()}, virtual_entries=len(slots), owned_entries=owned,
     inherited_native_entries=native, original_bindings='fixed-collection-addresses', original_instructions_modified=False,
-    muyu_buttons27=hid_report), indent=2) + '\n')
+    muyu_buttons27=hid_report, muyu_touch27=dict(firmware_sha256=FIRMWARE_SHA256,
+        firmware_bytes=FIRMWARE_BYTES, transport='geni-se4-poll', hid='keyboard-digitizer')), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

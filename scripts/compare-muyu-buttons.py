@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the 24A446 button experiment against the observed lock-screen boot."""
+"""Check the 24A446 input experiment against the observed lock-screen boot."""
 import argparse
 import json
 from pathlib import Path
@@ -32,7 +32,7 @@ def inputs(directory, layout, fat_type):
     return report, payload, header, config
 
 
-def compare(lockscreen, candidate):
+def compare(lockscreen, candidate, *, touch=False):
     layout = runpy.run_path(str(SCRIPTS / 'prepare-muyu-display-v0.py'))
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     old, base_fat, base_header, expected = inputs(lockscreen, layout, fat_type)
@@ -43,13 +43,15 @@ def compare(lockscreen, candidate):
         if base_fat.read_file(name) != test_fat.read_file(name):
             raise ValueError(f'Unexpected difference in {name}')
     entry, = [item for item in expected['entry'] if item['id'] == 'xnu-console']
-    entry['args'] += ' muyu-buttons=1'
-    entry['title'] = 'Muyu 24A446 input diagnostics (Power / Vol Down)'
+    entry['args'] += ' ' + ('muyu-touch-drv=1' if touch else 'muyu-buttons=1')
+    entry['title'] = ('Muyu 24A446 Novatek touch test' if touch else
+                      'Muyu 24A446 input diagnostics (Power / Vol Down)')
     if actual != expected:
-        raise ValueError('The only permitted menu changes are the button flag and diagnostic title')
+        raise ValueError('Unexpected changes outside the input flag and diagnostic title')
     kernel = test_fat.read_file(layout['KERNEL'])
-    if b'muyu-buttons\0' not in kernel or kernel == base_fat.read_file(layout['KERNEL']):
-        raise ValueError('The test must have a new button kernel')
+    marker = b'muyu-touch-drv\0' if touch else b'muyu-buttons\0'
+    if marker not in kernel or kernel == base_fat.read_file(layout['KERNEL']):
+        raise ValueError('The test must have a new input kernel')
     return {'status': 'offline-pass', 'lockscreen_sha256': old['boot_sha256'],
             'test_sha256': new['boot_sha256'], 'packaged_kernel_sha256': layout['sha'](kernel),
             'console_args_bytes': len(entry['args'].encode('utf-8'))}
@@ -59,8 +61,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('lockscreen', type=Path)
     parser.add_argument('candidate', type=Path)
+    parser.add_argument('--touch', action='store_true', help='Compare the Novatek touch test entry')
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.lockscreen, args.candidate), indent=2))
+        print(json.dumps(compare(args.lockscreen, args.candidate, touch=args.touch), indent=2))
     except ValueError as exc:
         raise SystemExit(str(exc)) from None

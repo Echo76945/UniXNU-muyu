@@ -24,7 +24,8 @@ def select(text):
             raise ValueError(f'Expected one board declaration: {pattern}')
         return result
 
-    text = replace_one(r'^include = \[([^\n]+)\]$', r'include = [\1, "GopFramebuffer"]', text)
+    added = ('GopFramebuffer', 'QcomGeniSpi', 'ShengNovatekTouch')
+    text = replace_one(r'^include = \[([^\n]+)\]$', r'include = [\1, ' + ', '.join(f'"{name}"' for name in added) + ']', text)
     text = replace_one(r'(^  "build-fileset-release-reference\.py --tree \. --lto",$)',
                        f'  "{ARCHIVE}",\n' + r'\1', text)
     text = replace_one(r'^\[kernel\.prelink\]$',
@@ -33,7 +34,7 @@ def select(text):
         text = replace_one(re.escape(SECTION) + rf'\nsymbol = "{symbol}"\n(?:[^\n]+\n){{3}}\n', '', text)
     variant = tomllib.loads(text)
     expected = original
-    expected['components']['include'].append('GopFramebuffer')
+    expected['components']['include'].extend(added)
     kernel = expected['kernel']
     kernel['archives'].insert(kernel['archives'].index('build-fileset-release-reference.py --tree . --lto'), ARCHIVE)
     kernel['embedded_components'] = {'GopFramebuffer': ARCHIVE}

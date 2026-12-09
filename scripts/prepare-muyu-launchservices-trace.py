@@ -18,6 +18,7 @@ FOCUS_LS = 'boot-ui-focus=lsd'
 FOCUS_UI = 'muyu-logo-ui-history=1'
 ISOLATE_LIVE_ACTIVITIES = 'sheng-disable-jobs=com.apple.liveactivitiesd'
 BUTTONS = 'muyu-buttons=1'
+TOUCH = 'muyu-touch-drv=1'
 
 
 def main():
@@ -31,11 +32,14 @@ def main():
     parser.add_argument('--isolate-liveactivities', action='store_true',
                         help='Disable only liveactivitiesd in the UI history entry')
     parser.add_argument('--buttons', action='store_true', help='Enable the verified two-key driver in the diagnostic entry')
+    parser.add_argument('--touch', action='store_true', help='Enable the verified Novatek touch driver in the diagnostic entry')
     args = parser.parse_args()
     if args.isolate_liveactivities and not args.ui_history:
         parser.error('--isolate-liveactivities requires --ui-history')
     if args.buttons and not args.isolate_liveactivities:
         parser.error('--buttons requires --ui-history and --isolate-liveactivities')
+    if args.touch and (args.buttons or not args.isolate_liveactivities):
+        parser.error('--touch requires --isolate-liveactivities and cannot be combined with --buttons')
     baseline, output = args.baseline, args.output
     boot = (baseline / BOOT).read_bytes()
     if hashlib.sha256(boot).hexdigest() != args.expected_boot_sha256:
@@ -51,6 +55,14 @@ def main():
                 or report.get('sealed_kernel_sha256') != display['sha'](bundled_kernel)
                 or b'muyu-buttons\0' not in bundled_kernel):
             raise SystemExit('The baseline lacks a verified 24A446 button kernel')
+    if args.touch:
+        bundled_kernel = fat.read_file(display['KERNEL'])
+        report = json.loads((baseline / 'compose-report.json').read_bytes())
+        from muyu_touch27_input import FIRMWARE_SHA256
+        if (report.get('muyu_touch27', {}).get('firmware_sha256') != FIRMWARE_SHA256
+                or report.get('sealed_kernel_sha256') != display['sha'](bundled_kernel)
+                or b'muyu-touch-drv\0' not in bundled_kernel):
+            raise SystemExit('The baseline lacks a verified 24A446 touch kernel')
     menu = display['CONFIG']
     raw = fat.read_file(menu)
     config = tomllib.loads(raw.decode())
@@ -65,18 +77,19 @@ def main():
         if b'sheng-disable-jobs=' in raw:
             raise SystemExit('The baseline already has a custom job override')
         focus += ' ' + ISOLATE_LIVE_ACTIVITIES
-    if args.buttons:
-        if b'muyu-buttons' in raw:
-            raise SystemExit('The baseline already enables or configures buttons')
-        focus += ' ' + BUTTONS
+    if args.buttons or args.touch:
+        if b'muyu-buttons' in raw or b'muyu-touch-drv' in raw:
+            raise SystemExit('The baseline already enables or configures an input experiment')
+        focus += ' ' + (TOUCH if args.touch else BUTTONS)
         # Preserve the menu ID and timeout; only label the experimental entry.
         old_title = ('title = "' + entry['title'] + '"').encode()
         if raw.count(old_title) != 1:
             raise SystemExit('The diagnostic menu title is not unique')
-        entry['title'] = 'Muyu 24A446 input diagnostics (Power / Vol Down)'
+        entry['title'] = ('Muyu 24A446 Novatek touch test' if args.touch
+                          else 'Muyu 24A446 input diagnostics (Power / Vol Down)')
     entry['args'] += ' ' + focus
     modified = raw.replace(old, old[:-1] + b' ' + focus.encode() + b'"')
-    if args.buttons:
+    if args.buttons or args.touch:
         modified = modified.replace(old_title, ('title = "' + entry['title'] + '"').encode())
     if tomllib.loads(modified.decode()) != config or len(entry['args'].encode()) > 1000:
         raise SystemExit('Unreviewed menu or command-line length change')
@@ -99,7 +112,7 @@ def main():
         raise SystemExit('Payload changed outside the diagnostic entry')
     verify_focus = '--logo-ui-history' if args.ui_history else '--launchservices-trace'
     verify_isolation = ['--isolate-liveactivities'] if args.isolate_liveactivities else []
-    verify_input = ['--buttons'] if args.buttons else []
+    verify_input = ['--touch'] if args.touch else ['--buttons'] if args.buttons else []
     check = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPTS / 'verify-m5-adt.py'),
                             '--payload', str(payload), '--default-console', '--display-trace',
                             '--logo-status', verify_focus, *verify_isolation, *verify_input, '--vnode-budget'],

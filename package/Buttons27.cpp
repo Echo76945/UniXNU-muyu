@@ -15,11 +15,16 @@
 #include <pexpert/pexpert.h>
 #include "Buttons27Core.h"
 #include "BootResetCore.h"
+#include "Touch27Report.h"
+#include "NvtTouchCore.h"
 
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void thread_terminate_self(void);
 extern "C" void muyu_buttons27_static_init(void) __asm__("__GLOBAL__sub_I_Buttons27.cpp");
+extern "C" void muyu_novatek27_static_init(void) __asm__("__GLOBAL__sub_I_NativeNovatekTouch.cpp");
+extern "C" IOService *native_novatek_touch_start(void);
+extern "C" unsigned muyu_touch27_display_frames(void);
 
 namespace {
 constexpr uint64_t kCore = 0xc400000, kCnfg = 0xc42d000, kObserver = 0xc440000;
@@ -48,6 +53,8 @@ struct Stat {
 Stat hardware{}, version{}, apid{-1}, reads{}, readErrors{}, readCode{-1}, raw{}, stable{};
 Stat powerEdges{}, downEdges{}, hid{}, familyCode{-1}, driverCode{-1}, metaCode{-1}, matched{};
 Stat submits{}, submitOk{}, submitCode{-1};
+Stat touchStage{}, frames{}, spiErrors{}, idHi{}, idLo{}, rawX{}, rawY{}, contacts{};
+Stat touchHid{}, touchMatch{}, touchSent{}, touchOk{}, touchResult{}, downs{}, moves{}, ups{};
 
 IOMemoryMap *mapWindow(uint64_t address, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(address, size);
@@ -79,6 +86,9 @@ bool eventDriverMatched(IORegistryEntry *entry, unsigned depth) {
 class MuyuButtonsHID : public IOHIDDevice {
     OSDeclareDefaultStructors(MuyuButtonsHID)
     IOWorkLoop *loop = nullptr;
+    bool touch = false;
+    MuyuTouchFinger active[kTouchFingers]{};
+    unsigned activeCount = 0;
     static IOReturn send(OSObject *owner, void *bits, void *, void *, void *) {
         auto *self = static_cast<MuyuButtonsHID *>(owner);
         const uint8_t report[] = {static_cast<uint8_t>(reinterpret_cast<uintptr_t>(bits) & 0x0a)};
@@ -87,28 +97,67 @@ class MuyuButtonsHID : public IOHIDDevice {
         OSSafeReleaseNULL(buffer);
         return result;
     }
+    struct TouchSample { const nvt_contact *points; unsigned count; };
+    static IOReturn sendTouch(OSObject *owner, void *arg, void *, void *, void *) {
+        auto *self = static_cast<MuyuButtonsHID *>(owner);
+        const auto &sample = *static_cast<const TouchSample *>(arg);
+        MuyuTouchFinger fingers[NVT_SLOTS]{};
+        for (unsigned i = 0; i < sample.count; ++i) {
+            const auto &p = sample.points[i];
+            fingers[i] = {uint8_t(p.tracking_id), muyuTouchAxis(p.x, NVT_LONG_AXIS_MAX),
+                          muyuTouchAxis(p.y, NVT_SHORT_AXIS_MAX, true)};
+        }
+        MuyuTouchReport report;
+        report.build(self->active, self->activeCount, fingers, sample.count);
+        if (!report.downs && !report.moves && !report.ups) return kIOReturnSuccess;
+        auto *buffer = IOBufferMemoryDescriptor::withBytes(report.bytes, sizeof(report.bytes), kIODirectionNone);
+        const IOReturn rc = buffer ? self->handleReport(buffer, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
+        OSSafeReleaseNULL(buffer);
+        touchSent.add();
+        touchResult.set(rc);
+        if (rc == kIOReturnSuccess) {
+            touchOk.add();
+            self->activeCount = report.count;
+            for (unsigned i = 0; i < report.count; ++i) self->active[i] = report.next[i];
+            for (unsigned i = 0; i < report.downs; ++i) downs.add();
+            for (unsigned i = 0; i < report.moves; ++i) moves.add();
+            for (unsigned i = 0; i < report.ups; ++i) ups.add();
+        }
+        return rc;
+    }
 public:
+    void useTouch() { touch = true; }
     IOWorkLoop *getWorkLoop() const override { return loop; }
-    OSString *newTransportString() const override { return OSString::withCString("SPMI"); }
-    OSString *newProductString() const override { return OSString::withCString("Muyu physical buttons"); }
+    OSString *newTransportString() const override { return OSString::withCString(touch ? "SPI" : "SPMI"); }
+    OSString *newProductString() const override { return OSString::withCString(touch ? "Muyu Novatek touchscreen" : "Muyu physical buttons"); }
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override {
         if (!out) return kIOReturnBadArgument;
-        *out = IOBufferMemoryDescriptor::withBytes(descriptor, sizeof(descriptor), kIODirectionNone);
+        *out = IOBufferMemoryDescriptor::withBytes(touch ? kTouchDescriptor : descriptor,
+                    touch ? sizeof(kTouchDescriptor) : sizeof(descriptor), kIODirectionNone);
         return *out ? kIOReturnSuccess : kIOReturnNoMemory;
     }
     bool start(IOService *provider) override {
         loop = IOWorkLoop::workLoop();
+        if (touch && !(setProperty("Built-In", true) && setProperty("DisplayIntegrated", true) &&
+                       setProperty("DigitizerCollectionDispatch", true))) return false;
         return loop && setProperty("HIDDefaultBehavior", true) && IOHIDDevice::start(provider);
     }
     void free() override { OSSafeReleaseNULL(loop); IOHIDDevice::free(); }
     IOReturn submit(uint8_t bits) {
         return loop->runAction(send, this, reinterpret_cast<void *>(uintptr_t(bits)));
     }
+    void submitTouch(const nvt_contact *points, unsigned count) {
+        TouchSample sample{points, count > NVT_SLOTS ? NVT_SLOTS : count};
+        loop->runAction(sendTouch, this, &sample);
+    }
 };
 OSDefineMetaClassAndStructors(MuyuButtonsHID, IOHIDDevice)
 
 namespace {
-MuyuButtonsHID *startHid() {
+MuyuButtonsHID *touchDevice;
+unsigned hidMetadataInitialized;
+
+MuyuButtonsHID *startHid(bool touch = false) {
     hid.set(1);
     familyCode.set(OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily"));
     if (familyCode.get()) { hid.set(-1); return nullptr; }
@@ -123,14 +172,18 @@ MuyuButtonsHID *startHid() {
     IOService *resource = match ? IOService::waitForMatchingService(match, 5000000000ULL) : nullptr;
     OSSafeReleaseNULL(match);
     if (!resource) { hid.set(-4); return nullptr; }
-    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
-    if (handle) {
+    if (!hidMetadataInitialized) {
+        void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+        if (!handle) { resource->release(); hid.set(-5); return nullptr; }
         muyu_buttons27_static_init();
+        if (touch) muyu_novatek27_static_init();
         metaCode.set(OSMetaClass::postModLoad(handle));
+        hidMetadataInitialized = 1;
     }
-    if (!handle || metaCode.get()) { resource->release(); hid.set(-5); return nullptr; }
+    if (metaCode.get()) { resource->release(); hid.set(-5); return nullptr; }
 
     auto *device = new MuyuButtonsHID;
+    if (device && touch) device->useTouch();
     const bool initialized = device && device->init();
     const bool attached = initialized && device->attach(resource);
     const bool started = attached && device->start(resource);
@@ -242,15 +295,85 @@ void buttonsWorker(void *, wait_result_t) {
     runButtons();
     thread_terminate_self();
 }
+
+void touchWorker(void *, wait_result_t) {
+    // Start after the first real display frame; don't put SPI, firmware or HID
+    // setup on the framebuffer's startup thread.
+    for (unsigned i = 0; i < 180 && !muyu_touch27_display_frames(); ++i) IOSleep(1000);
+    if (muyu_touch27_display_frames()) {
+        touchDevice = startHid(true);
+        touchHid.set(hid.get());
+        if (!hidMetadataInitialized || metaCode.get()) touchStage.set(-12);
+        else if (!native_novatek_touch_start() && touchStage.get() > 0) touchStage.set(-12);
+    } else touchStage.set(-11);
+    thread_terminate_self();
+}
 } // namespace
 
 extern "C" void muyu_buttons27_start() {
     unsigned enabled = 0;
+    if (PE_parse_boot_argn("muyu-touch-drv", &enabled, sizeof(enabled)) && enabled == 1) return;
     if (!PE_parse_boot_argn("muyu-buttons", &enabled, sizeof(enabled)) || enabled != 1 || hardware.get()) return;
     hardware.set(1);
     thread_t worker = nullptr;
     if (kernel_thread_start(buttonsWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
     else hardware.set(-6);
+}
+
+extern "C" void muyu_touch27_start() {
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("muyu-touch-drv", &enabled, sizeof(enabled)) || enabled != 1) return;
+    if (touchStage.get()) return;
+    touchStage.set(1);
+    thread_t worker = nullptr;
+    if (kernel_thread_start(touchWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
+    else touchStage.set(-10);
+}
+
+extern "C" void muyu_touch27_bus_status(int step, const uint8_t *id) {
+    if (id) {
+        idHi.set((unsigned(id[0]) << 16) | (unsigned(id[1]) << 8) | id[2]);
+        idLo.set((unsigned(id[3]) << 16) | (unsigned(id[4]) << 8) | id[5]);
+    }
+    touchStage.set(step);
+}
+
+extern "C" void muyu_touch27_raw_frame(int valid) {
+    if (valid) frames.add();
+    else spiErrors.add();
+}
+
+extern "C" {
+volatile uint32_t native_touch_hid_reports;
+int native_touch_sink_ready() { return touchMatch.get(); }
+void native_touch_publish(const nvt_contact *points, unsigned count) {
+    contacts.set(count);
+    if (count) { rawX.set(points[0].x); rawY.set(points[0].y); }
+    if (!touchDevice) return;
+    if (count && !touchMatch.get()) touchMatch.set(eventDriverMatched(touchDevice, 4));
+    if (!touchMatch.get()) return;
+    touchDevice->submitTouch(points, count);
+    native_touch_hid_reports = touchOk.get();
+}
+bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
+    if (!touchStage.get()) return false;
+    switch (line) {
+    case 0:
+        snprintf(row, capacity, "TOUCH NVT st=%d id=%06x%06x frames=%d errors=%d", touchStage.get(),
+                 unsigned(idHi.get()), unsigned(idLo.get()), frames.get(), spiErrors.get());
+        break;
+    case 1:
+        snprintf(row, capacity, "TOUCH RAW contacts=%d last=%d,%d", contacts.get(), rawX.get(), rawY.get());
+        break;
+    case 2:
+        snprintf(row, capacity, "TOUCH HID st=%d match=%d ok=%d/%d rc=%x down/move/up=%d/%d/%d",
+                 touchHid.get(), touchMatch.get(), touchOk.get(), touchSent.get(), unsigned(touchResult.get()),
+                 downs.get(), moves.get(), ups.get());
+        break;
+    default: return false;
+    }
+    return true;
+}
 }
 
 extern "C" bool muyu_buttons27_status(char *row, size_t capacity, unsigned line) {

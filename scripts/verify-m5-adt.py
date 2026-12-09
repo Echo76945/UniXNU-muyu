@@ -245,7 +245,9 @@ def main():
                        help='Require the startup graphics history in the diagnostic entry')
     parser.add_argument('--isolate-liveactivities', action='store_true',
                         help='Require the single liveactivitiesd override in the UI history entry')
-    parser.add_argument('--buttons', action='store_true', help='Require the physical-button diagnostic entry')
+    input_test = parser.add_mutually_exclusive_group()
+    input_test.add_argument('--buttons', action='store_true', help='Require the physical-button diagnostic entry')
+    input_test.add_argument('--touch', action='store_true', help='Require the Novatek touch diagnostic entry')
     parser.add_argument('--vnode-budget', action='store_true',
                         help='Require the vnode budget declared in board.toml')
     args = parser.parse_args()
@@ -259,6 +261,8 @@ def main():
         parser.error('--isolate-liveactivities requires --logo-ui-history')
     if args.buttons and not args.isolate_liveactivities:
         parser.error('--buttons requires --isolate-liveactivities')
+    if args.touch and not args.isolate_liveactivities:
+        parser.error('--touch requires --isolate-liveactivities')
 
     prepare = load_script('prepare-m5-entry-probe.py')
     fat = prepare.Fat32(args.payload)
@@ -357,6 +361,12 @@ def main():
                 if b'muyu-buttons\0' not in kernel:
                     raise SystemExit('Payload lacks the physical-button driver')
                 console_args.append('muyu-buttons=1')
+            if args.touch:
+                if b'muyu-touch-drv\0' not in kernel:
+                    raise SystemExit('Payload lacks the Novatek touch driver')
+                if any(arg.startswith(('muyu-touch-', 'muyu-buttons=')) for arg in xnu.get('args', '').split()):
+                    raise SystemExit('Unexpected input settings in the graphics entry')
+                console_args.append('muyu-touch-drv=1')
             timeout = 0 if args.default_console else -1
             diagnostic_only = (*console_args, 'muyu-logo-status=1', 'boot-ui-focus=lsd',
                                'muyu-logo-ui-history=1', liveactivities_override)
@@ -428,6 +438,8 @@ def main():
         report['adt']['kern.maxvnodes'] = vnode_budget
     if args.buttons:
         report['config']['buttons'] = True
+    if args.touch:
+        report['config']['touch'] = True
     print(json.dumps(report, indent=2))
 
 
