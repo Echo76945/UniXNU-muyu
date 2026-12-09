@@ -452,6 +452,7 @@ buttons_late = OUT / 'Buttons27.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_Buttons27.cpp',
      buttons_obj, buttons_late])
 hid_report = dict(source_pin=hid_pin, fixture_sha256=sha(hid_fixture), object_sha256=sha(buttons_obj),
+                  button_profile='telephony-phone',
                   virtual_entries=len(hid_slots), slot_imports=hid_slot_imports,
                   bindings={n: hex(v) for n, v in hid_bindings.items()})
 

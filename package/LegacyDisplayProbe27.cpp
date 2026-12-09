@@ -249,9 +249,12 @@ static void logoStatusWorker(void *, wait_result_t) {
             continue;
         }
         quiet += period;
-        if (!frames || quiet < 20) continue;
+        if (quiet < (frames ? 20u : 30u)) continue;
         char rows[6][BP_COLS];
-        snprintf(rows[0], sizeof(rows[0]), "MUYU LOGO STATUS  t=%us  no new frame for >=%us", seconds, quiet);
+        if (frames)
+            snprintf(rows[0], sizeof(rows[0]), "MUYU LOGO STATUS  t=%us  no new frame for >=%us", seconds, quiet);
+        else
+            snprintf(rows[0], sizeof(rows[0]), "MUYU LOGO STATUS  t=%us  first frame pending", seconds);
         snprintf(rows[1], sizeof(rows[1]), "GOP %ux%u row=%u  frames=%u  retired=%u",
             panel.width, panel.height, panel.stride, frames, unsigned(native_legacy_retirement_calls));
         snprintf(rows[2], sizeof(rows[2]), "swap ok=%u rejected=%u last=%u  transfers=%u last=0x%x",
@@ -273,8 +276,10 @@ static void logoStatusWorker(void *, wait_result_t) {
         char input[BP_COLS];
         if (muyu_buttons27_status(input, sizeof(input), 0)) {
             bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
-            for (unsigned i = 1; muyu_buttons27_status(input, sizeof(input), i); ++i)
-                bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
+            for (unsigned i = 1; i < 3; ++i) {
+                if (muyu_buttons27_status(input, sizeof(input), i))
+                    bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
+            }
         } else {
             drawLogoDetails(panel);
         }

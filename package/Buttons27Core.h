@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // PMK8550 PON peripheral 0x13, real-time status (same wiring as ButtonProbeMuyu).
-// Keep the original UniXNU Consumer report layout: bit 1 Power, bit 3 Volume Down.
+// The Consumer input byte uses bit 1 for Power and bit 3 for Volume Down.
 static constexpr uint8_t muyuPonButtons(uint8_t rt) {
     return ((rt & (1u << 7)) ? 2 : 0) | ((rt & (1u << 6)) ? 8 : 0);
 }

@@ -5,6 +5,7 @@ import hashlib
 import json
 import mmap
 from pathlib import Path
+import plistlib
 import shutil
 import struct
 
@@ -17,6 +18,7 @@ GOP_REVISIONS = {
 ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
 HID_ABI = ABI.with_name('hid-device.json')
 HID_SOURCE_PIN = 'e31e90a24c27ad6cbe981650d12a1a4124065b03'
+PHYSICAL_BUTTON_PROFILE = 'telephony-phone'
 # Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
 AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
 
@@ -123,6 +125,25 @@ def verify_logo_status(data):
         if marker not in data:
             raise ValueError(f'Linked kernel omits Logo status marker {marker!r}')
     return True
+
+
+def verify_physical_button_profile(data, collection):
+    # One unnumbered input byte: Consumer Power at bit 1 and Volume Down at bit 3.
+    descriptor = bytes.fromhex('050b0901a101 050c1500250175019501 810309308102 810309ea8102 95048103c0')
+    if descriptor not in data or b'MUYU LOGO STATUS  t=%us  first frame pending' not in data:
+        raise ValueError('Missing the physical button descriptor or first-frame status')
+    if any(s in data for s in (b'BUTTON ELEMENTS if-open=', b'BUTTON CLIENTS open=', b'BUTTON BACKBOARD enq=')):
+        raise ValueError('The physical button kernel still contains the reverted queue probe')
+    info, = [s for s in collection.segments if s['name'] == '__PRELINK_INFO']
+    xml = data[info['fileoff']:info['fileoff'] + info['filesize']]
+    end = xml.index(b'</plist>') + len(b'</plist>')
+    driver, = (entry for entry in plistlib.loads(xml[:end])['_PrelinkInfoDictionary']
+               if entry.get('CFBundleIdentifier') == 'com.apple.iokit.IOHIDEventDriver')
+    match = driver['IOKitPersonalities']['HID Buttons']
+    if (match.get('IOClass'), match.get('IOProviderClass'), match.get('DeviceUsagePairs'),
+            match.get('HIDDefaultBehavior')) != ('IOHIDEventDriver', 'IOHIDInterface',
+                                                   [{'DeviceUsagePage': 11, 'DeviceUsage': 1}], ''):
+        raise ValueError('Unexpected native 24A446 HID Buttons match')
 
 
 def verify_logo_process_hooks(data):
@@ -270,7 +291,8 @@ def verify(kernel, prelink, build):
         from kc_image import Image
 
         data = kernel.read_bytes()
-        _, offset = Image(data).entries['com.apple.kernel']
+        collection = Image(data)
+        _, offset = collection.entries['com.apple.kernel']
         native = Image(data, offset)
         symbols = {name for choices in native.symbols().values() for name in choices}
         for symbol in ('_muyu_buttons27_start', '_muyu_buttons27_status', '__ZTV14MuyuButtonsHID',
@@ -278,6 +300,11 @@ def verify(kernel, prelink, build):
             if symbol not in symbols:
                 raise ValueError(f'Linked kernel omits {symbol}')
         record['muyu_buttons27'] = True
+        if 'button_profile' in buttons:
+            if buttons['button_profile'] != PHYSICAL_BUTTON_PROFILE:
+                raise ValueError('Unknown physical button profile')
+            verify_physical_button_profile(data, collection)
+            record['muyu_button_profile'] = PHYSICAL_BUTTON_PROFILE
     return record
 
 
@@ -305,6 +332,7 @@ def main():
     parser.add_argument('--logo-ui-history', action='store_true', help='Require multiple startup UI snapshots')
     parser.add_argument('--buttons', action='store_true', help='Require the linked 24A446 physical button service')
     parser.add_argument('--button-delivery', action='store_true', help='Require the physical button delivery diagnostics')
+    parser.add_argument('--button-profile', action='store_true', help='Require the native physical button match and no-frame status')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -316,6 +344,8 @@ def main():
     report = verify(output / 'kernel.macho', json.loads((output / 'kernel.json').read_text()), build)
     if (args.buttons or args.button_delivery) and report.get('muyu_buttons27') is not True:
         raise SystemExit('The kernel has no verified 24A446 button service')
+    if args.button_profile and report.get('muyu_button_profile') != PHYSICAL_BUTTON_PROFILE:
+        raise SystemExit('The kernel has no verified 24A446 physical button profile')
     if args.button_delivery:
         try:
             report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')
