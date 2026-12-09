@@ -106,6 +106,13 @@ void nvt_frame_matrix(const uint8_t *frame, int16_t *matrix);
 unsigned nvt_frame_type(const uint8_t *frame);
 unsigned nvt_frame_counter(const uint8_t *frame);
 
+// Classify a validated THP header against the last consumed matrix.
+enum nvt_poll_result {
+    NVT_POLL_BUS, NVT_POLL_BAD_HEADER, NVT_POLL_REPEAT, NVT_POLL_OTHER_TYPE,
+    NVT_POLL_BAD_READ, NVT_POLL_MATRIX,
+};
+enum nvt_poll_result nvt_matrix_header(unsigned counter, unsigned type, unsigned last_counter);
+
 // After the download (mirrors the Linux boot flow): firmware info, idle-baseline update, doze delay, doze mode.
 #define NVT_EVENT_HOST_CMD 0x50
 #define NVT_EVENT_FWINFO 0x78

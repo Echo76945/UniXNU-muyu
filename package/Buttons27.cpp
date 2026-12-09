@@ -17,6 +17,7 @@
 #include "BootResetCore.h"
 #include "Touch27Report.h"
 #include "NvtTouchCore.h"
+#include "NvtProtocol.h"
 
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
@@ -55,6 +56,8 @@ Stat powerEdges{}, downEdges{}, hid{}, familyCode{-1}, driverCode{-1}, metaCode{
 Stat submits{}, submitOk{}, submitCode{-1};
 Stat touchStage{}, frames{}, spiErrors{}, idHi{}, idLo{}, rawX{}, rawY{}, contacts{};
 Stat touchHid{}, touchMatch{}, touchSent{}, touchOk{}, touchResult{}, downs{}, moves{}, ups{};
+Stat pollCount{}, badHeaders{}, repeats{}, otherTypes{}, badReads{}, peekCounter{}, peekType{};
+Stat baselineReady{}, baselineSamples{}, baselineType{}, contactFrames{};
 
 IOMemoryMap *mapWindow(uint64_t address, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(address, size);
@@ -305,6 +308,15 @@ void touchWorker(void *, wait_result_t) {
         touchHid.set(hid.get());
         if (!hidMetadataInitialized || metaCode.get()) touchStage.set(-12);
         else if (!native_novatek_touch_start() && touchStage.get() > 0) touchStage.set(-12);
+        // The device can match even before a finger is detected. Checking here
+        // also keeps registry traversal off the SPI thread's report path.
+        for (unsigned i = 0; touchDevice && i < 120; ++i) {
+            if (eventDriverMatched(touchDevice, 4)) {
+                __atomic_store_n(&touchMatch.value, 1, __ATOMIC_RELEASE);
+                break;
+            }
+            IOSleep(1000);
+        }
     } else touchStage.set(-11);
     thread_terminate_self();
 }
@@ -343,15 +355,31 @@ extern "C" void muyu_touch27_raw_frame(int valid) {
     else spiErrors.add();
 }
 
+extern "C" void muyu_touch27_poll(nvt_poll_result kind, unsigned counter, unsigned type) {
+    pollCount.add();
+    if (kind == NVT_POLL_BAD_HEADER) badHeaders.add();
+    if (kind == NVT_POLL_REPEAT) repeats.add();
+    if (kind == NVT_POLL_OTHER_TYPE) otherTypes.add();
+    if (kind == NVT_POLL_BAD_READ) badReads.add();
+    if (kind != NVT_POLL_BUS && kind != NVT_POLL_BAD_HEADER) {
+        peekCounter.set(counter);
+        peekType.set(type);
+    }
+}
+
+extern "C" void muyu_touch27_baseline(unsigned type, bool ready, unsigned samples) {
+    baselineType.set(type);
+    baselineReady.set(ready);
+    baselineSamples.set(samples);
+}
+
 extern "C" {
 volatile uint32_t native_touch_hid_reports;
 int native_touch_sink_ready() { return touchMatch.get(); }
 void native_touch_publish(const nvt_contact *points, unsigned count) {
     contacts.set(count);
-    if (count) { rawX.set(points[0].x); rawY.set(points[0].y); }
-    if (!touchDevice) return;
-    if (count && !touchMatch.get()) touchMatch.set(eventDriverMatched(touchDevice, 4));
-    if (!touchMatch.get()) return;
+    if (count) { contactFrames.add(); rawX.set(points[0].x); rawY.set(points[0].y); }
+    if (!__atomic_load_n(&touchMatch.value, __ATOMIC_ACQUIRE)) return;
     touchDevice->submitTouch(points, count);
     native_touch_hid_reports = touchOk.get();
 }
@@ -369,6 +397,15 @@ bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
         snprintf(row, capacity, "TOUCH HID st=%d match=%d ok=%d/%d rc=%x down/move/up=%d/%d/%d",
                  touchHid.get(), touchMatch.get(), touchOk.get(), touchSent.get(), unsigned(touchResult.get()),
                  downs.get(), moves.get(), ups.get());
+        break;
+    case 3:
+        snprintf(row, capacity, "TOUCH POLL n=%d bad=%d repeat=%d other=%d rd=%d seq=%d type=%d",
+                 pollCount.get(), badHeaders.get(), repeats.get(), otherTypes.get(), badReads.get(),
+                 peekCounter.get(), peekType.get());
+        break;
+    case 4:
+        snprintf(row, capacity, "TOUCH BASE ready=%d samples=%d type=%d contact-frames=%d",
+                 baselineReady.get(), baselineSamples.get(), baselineType.get(), contactFrames.get());
         break;
     default: return false;
     }

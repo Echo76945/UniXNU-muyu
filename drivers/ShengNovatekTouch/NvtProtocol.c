@@ -318,6 +318,10 @@ void nvt_frame_matrix(const uint8_t *frame, int16_t *matrix) {
 }
 unsigned nvt_frame_type(const uint8_t *frame) {return frame[NVT_THP_HEADER_LEN+24];}
 unsigned nvt_frame_counter(const uint8_t *frame) {return (unsigned)frame[NVT_THP_HEADER_LEN+2]|((unsigned)frame[NVT_THP_HEADER_LEN+3]<<8);}
+enum nvt_poll_result nvt_matrix_header(unsigned counter, unsigned type, unsigned last_counter) {
+    if (counter == last_counter) return NVT_POLL_REPEAT;
+    return type == 2 || type == 4 ? NVT_POLL_MATRIX : NVT_POLL_OTHER_TYPE;
+}
 
 int nvt_get_fw_info(struct nvt_chip *c, struct nvt_fw_info *info) {
     uint8_t b[38];

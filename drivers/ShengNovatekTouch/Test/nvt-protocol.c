@@ -131,6 +131,27 @@ int main(int argc,char **argv){
         h[4]=0x34;h[5]=0x12;h[12]=0xcb;h[13]=0xed;h[8]=0x4e;h[9]=0x54;h[10]=0x50;h[11]=0x31;h[16]=0xb1;h[17]=0xab;h[18]=0xaf;h[19]=0xce;
         assert(nvt_frame_header_valid(f));h[17]^=1;assert(!nvt_frame_header_valid(f));
     }
+    // The controller can publish a newer frame between the short peek and
+    // the full read. Only a valid matrix read consumes a counter.
+    {
+        uint8_t next[NVT_THP_FRAME_LEN]={0}, pk[NVT_THP_PEEK_LEN];
+        uint8_t *h=next+NVT_THP_HEADER_LEN;
+        memset(h+12,0xff,2);memset(h+16,0xff,4);  // integrity word complements
+        h[2]=0xff;h[3]=0xff;h[24]=2;
+        memcpy(mem+chip.map->event_buf,next+1,sizeof(next)-1);
+        assert(!nvt_peek_frame_header(&chip,pk)&&nvt_peek_valid(pk));
+        unsigned last=0xfffe;
+        assert(nvt_matrix_header(nvt_peek_counter(pk),nvt_peek_type(pk),last)==NVT_POLL_MATRIX);
+        h[2]=0;h[3]=0;h[24]=4; // wrap and change of matrix type during read
+        memcpy(mem+chip.map->event_buf,next+1,sizeof(next)-1);
+        assert(!nvt_read_frame(&chip,got)&&nvt_frame_header_valid(got));
+        assert(nvt_frame_type(got)==4&&nvt_frame_counter(got)==0);
+        assert(nvt_matrix_header(nvt_frame_counter(got),nvt_frame_type(got),last)==NVT_POLL_MATRIX);
+        last=nvt_frame_counter(got);
+        assert(nvt_matrix_header(nvt_frame_counter(got),nvt_frame_type(got),last)==NVT_POLL_REPEAT);
+        assert(nvt_matrix_header(1,3,last)==NVT_POLL_OTHER_TYPE);
+        assert(nvt_matrix_header(1,4,last)==NVT_POLL_MATRIX);
+    }
     // 4. Real firmware image, if available: parser, download into the model, and failure handling.
     const char *path=argc>1?argv[1]:getenv("NVT_FIRMWARE");
     if(!path||!*path){puts("PASS (framing/identify/frame tests); real-firmware tests skipped: pass the firmware path");return 0;}

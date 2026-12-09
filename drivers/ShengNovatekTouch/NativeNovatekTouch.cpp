@@ -65,11 +65,17 @@ extern const uint32_t native_touch_firmware_size __attribute__((weak_import));
 #ifdef MUYU_TOUCH27
 extern "C" void muyu_touch27_bus_status(int, const uint8_t *);
 extern "C" void muyu_touch27_raw_frame(int);
+extern "C" void muyu_touch27_poll(nvt_poll_result, unsigned, unsigned);
+extern "C" void muyu_touch27_baseline(unsigned, bool, unsigned);
 #define TOUCH_STAGE(n, id) muyu_touch27_bus_status(n, id)
 #define TOUCH_FRAME(ok) muyu_touch27_raw_frame(ok)
+#define TOUCH_POLL(kind, counter, type) muyu_touch27_poll(kind, counter, type)
+#define TOUCH_BASELINE(type, ready, samples) muyu_touch27_baseline(type, ready, samples)
 #else
 #define TOUCH_STAGE(n, id) ((void)0)
 #define TOUCH_FRAME(ok) ((void)0)
+#define TOUCH_POLL(kind, counter, type) ((void)0)
+#define TOUCH_BASELINE(type, ready, samples) ((void)0)
 #endif
 
 namespace {
@@ -337,7 +343,8 @@ void NativeNovatekTouch::pump() {
         return;
     }
     struct nvt_contact contacts[NVT_SLOTS];
-    unsigned lastCounter = 0xffffffffu, frames = 0, contactsSeen = 0, published = 0, errors = 0, lastLog = 0;
+    unsigned lastCounter = 0xffffffffu;
+    unsigned frames = 0, contactsSeen = 0, published = 0, errors = 0, lastLog = 0;
     bool down = false;
     NVT_LOG("pumping at %u kHz", TM_SPI_HZ / 1000);
     TOUCH_STAGE(9, nullptr);
@@ -346,24 +353,36 @@ void NativeNovatekTouch::pump() {
         if (nvt_peek_frame_header(&chip, header)) {
             ++errors;
             TOUCH_FRAME(0);
+            TOUCH_POLL(NVT_POLL_BUS, 0, 0);
             if (down) { native_touch_publish(nullptr, 0); down = false; }
             if (errors == 1) NVT_LOG("peek failed");
             IOSleep(10);
             continue;
         }
-        if (!nvt_peek_valid(header)) {IOSleep(2); continue;}
+        if (!nvt_peek_valid(header)) {TOUCH_POLL(NVT_POLL_BAD_HEADER, 0, 0); IOSleep(2); continue;}
         const unsigned counter = nvt_peek_counter(header);
-        if (counter == lastCounter) {IOSleep(2); continue;}
-        lastCounter = counter;
         const unsigned type = nvt_peek_type(header);
-        if (type != 2 && type != 4) { IOSleep(2); continue; }
-        if (nvt_read_frame(&chip, frame) || !nvt_frame_header_valid(frame)) {
-            ++errors; TOUCH_FRAME(0); IOSleep(2); continue;
+        const auto peekResult = nvt_matrix_header(counter, type, lastCounter);
+        if (peekResult != NVT_POLL_MATRIX) {
+            TOUCH_POLL(peekResult, counter, type); IOSleep(2); continue;
         }
+        if (nvt_read_frame(&chip, frame) || !nvt_frame_header_valid(frame)) {
+            ++errors; TOUCH_FRAME(0); TOUCH_POLL(NVT_POLL_BAD_READ, counter, type); IOSleep(2); continue;
+        }
+        // The controller may advance between the peek and the full read. Use
+        // the full frame's type for the matrix, and deduplicate that frame ID.
+        const unsigned readType = nvt_frame_type(frame), readCounter = nvt_frame_counter(frame);
+        const auto readResult = nvt_matrix_header(readCounter, readType, lastCounter);
+        if (readResult != NVT_POLL_MATRIX) {
+            TOUCH_POLL(readResult, readCounter, readType); IOSleep(2); continue;
+        }
+        lastCounter = readCounter;
+        TOUCH_POLL(NVT_POLL_MATRIX, readCounter, readType);
         TOUCH_FRAME(1);
         ++frames;
         nvt_frame_matrix(frame, matrix);
-        const int n = nvt_touch_process(core, matrix, type, contacts, NVT_SLOTS);
+        const int n = nvt_touch_process(core, matrix, readType, contacts, NVT_SLOTS);
+        TOUCH_BASELINE(readType, core->have_reference != 0, core->startup_count);
         if (n > 0) {
             ++contactsSeen;
             native_touch_publish(contacts, static_cast<unsigned>(n));
