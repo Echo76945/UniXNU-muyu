@@ -432,11 +432,11 @@ extern "C" void muyu_touch27_baseline(unsigned type, bool ready, unsigned sample
     baselineSamples.set(samples);
 }
 
-extern "C" void muyu_touch27_point_sample(int count) {
+extern "C" void muyu_touch27_point_sample(int count, unsigned invalid) {
     pointReads.add();
-    if (!count) pointEmpty.add();
-    else if (count == NVT_ERR_FW) pointInvalid.add();
-    else if (count < 0) pointErrors.add();
+    if (!count && !invalid) pointEmpty.add();
+    if (invalid) __atomic_add_fetch(&pointInvalid.value, static_cast<int32_t>(invalid), __ATOMIC_RELAXED);
+    if (count < 0) pointErrors.add();
 }
 
 extern "C" {

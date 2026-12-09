@@ -119,9 +119,9 @@ enum nvt_poll_result nvt_matrix_header(unsigned counter, unsigned type, unsigned
 #define NVT_POINT_SLOTS 10u
 struct nvt_point { uint16_t x, y; uint8_t id; };
 int nvt_read_points(struct nvt_chip *c, uint8_t *table);
-// Returns the number of contacts, or NVT_ERR_FW for an invalid active slot.
+// Returns valid contacts and reports active slots with out-of-range coordinates separately.
 int nvt_decode_points(const uint8_t *table, uint16_t max_x, uint16_t max_y,
-                      struct nvt_point out[NVT_POINT_SLOTS]);
+                      struct nvt_point out[NVT_POINT_SLOTS], unsigned *invalid);
 
 // After the download (mirrors the Linux boot flow): firmware info, idle-baseline update, doze delay, doze mode.
 #define NVT_EVENT_HOST_CMD 0x50

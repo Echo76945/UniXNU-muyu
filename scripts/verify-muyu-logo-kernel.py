@@ -339,7 +339,8 @@ def verify(kernel, prelink, build):
                         '__GLOBAL__sub_I_NativeNovatekTouch.cpp'}
             if 'sampling' in expected_touch:
                 required |= {'_nvt_read_points', '_nvt_decode_points', '_muyu_touch27_point_sample'}
-                for marker in (b'muyu-touch-points\0', b'TOUCH POINTS reads=', b'TOUCH SOURCE=native'):
+                for marker in (b'muyu-touch-points\0', b'TOUCH POINTS reads=', b'TOUCH SOURCE=native',
+                               b'_muyu_touch27_point_sample'):
                     if marker not in data:
                         raise ValueError(f'Missing native point table diagnostic: {marker!r}')
             if not required <= addresses.keys():

@@ -328,16 +328,17 @@ int nvt_read_points(struct nvt_chip *c, uint8_t *table) {
 }
 
 int nvt_decode_points(const uint8_t *table, uint16_t max_x, uint16_t max_y,
-                      struct nvt_point out[NVT_POINT_SLOTS]) {
-    unsigned count = 0;
+                      struct nvt_point out[NVT_POINT_SLOTS], unsigned *invalid) {
+    unsigned count = 0, bad = 0;
     for (unsigned slot = 0; slot < NVT_POINT_SLOTS; ++slot) {
         const uint8_t *record = table + 0x40u + slot * 0x4cu;
         if (!(record[0] & 7u)) continue;
         const uint16_t x = (uint16_t)(record[8] | (record[9] << 8));
         const uint16_t y = (uint16_t)(record[10] | (record[11] << 8));
-        if (x > max_x || y > max_y) return NVT_ERR_FW;
+        if (x > max_x || y > max_y) { ++bad; continue; }
         out[count++] = (struct nvt_point){x, y, (uint8_t)(slot + 1)};
     }
+    if (invalid) *invalid = bad;
     return (int)count;
 }
 
