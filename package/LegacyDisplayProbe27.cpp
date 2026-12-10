@@ -6,6 +6,7 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IOWorkLoop.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <libkern/c++/OSSerialize.h>
 #include <libkern/c++/OSData.h>
@@ -216,16 +217,14 @@ static int liveLogoProcess(int pid) {
     return live ? pid : 0;
 }
 
-static void logoStatusWorker(void *, wait_result_t) {
-    static bp_display panel;
+static bool bindLogoStatusPanel(bp_display &panel) {
     PE_Video video = {};
     if (PE_current_console(&video) || !video.v_width || !video.v_height || video.v_depth != 32 || video.v_rotate ||
         video.v_width != native_legacy_gop_width || video.v_height != native_legacy_gop_height ||
         video.v_baseAddr != native_legacy_gop_physical || video.v_rowBytes < video.v_width * 4 ||
         !native_legacy_gop_virtual || (native_legacy_gop_virtual & 3) || (video.v_rowBytes & 3) ||
         video.v_rowBytes > UINT32_MAX || native_legacy_gop_bytes / video.v_height != video.v_rowBytes) {
-        thread_terminate_self();
-        return;
+        return false;
     }
     panel.frame = native_legacy_gop_virtual;
     panel.width = (unsigned)video.v_width;
@@ -233,6 +232,49 @@ static void logoStatusWorker(void *, wait_result_t) {
     panel.stride = (unsigned)video.v_rowBytes;
     panel.scale = panel.width >= 2160 && panel.height >= 1400 ? 3 : 1;
     panel.bound = 1;
+    return true;
+}
+
+static bp_display touchStatusPanel;
+static IOWorkLoop *touchStatusLoop;
+static unsigned touchStatusFrame;
+
+// Both callers hold the display work-loop gate. A completed copy replaces
+// these rows even if their text has not changed.
+static void drawTouchStatus() {
+    const unsigned frame = __atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE);
+    if (!frame) return;
+    if (frame != touchStatusFrame) {
+        memset(touchStatusPanel.colors, 0, sizeof(touchStatusPanel.colors));
+        touchStatusFrame = frame;
+    }
+    char row[BP_COLS];
+    const bool started = muyu_touch27_status(row, sizeof(row), 7);
+    bp_line_bg(&touchStatusPanel, 0, started ? row : "TOUCH DIAGNOSTICS waiting for driver", 0x00ffffff, 0x00202020);
+    if (muyu_touch27_status(row, sizeof(row), 2))
+        bp_line_bg(&touchStatusPanel, 1, row, 0x00ffffff, 0x00202020);
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void touchStatusWorker(void *arg, wait_result_t) {
+    auto *display = static_cast<IOService *>(arg);
+    auto *loop = __atomic_load_n(&touchStatusLoop, __ATOMIC_ACQUIRE);
+    while (!display->isInactive()) {
+        loop->runAction([](OSObject *owner, void *, void *, void *, void *) -> IOReturn {
+            if (!static_cast<IOService *>(owner)->isInactive()) drawTouchStatus();
+            return kIOReturnSuccess;
+        }, display);
+        IOSleep(2000);
+    }
+    thread_terminate_self();
+}
+
+static void logoStatusWorker(void *, wait_result_t) {
+    static bp_display panel;
+    if (!bindLogoStatusPanel(panel)) {
+        thread_terminate_self();
+        return;
+    }
     unsigned previous = 0;
     unsigned quiet = 0;
     constexpr unsigned period = 5;
@@ -276,12 +318,7 @@ static void logoStatusWorker(void *, wait_result_t) {
         if (__atomic_load_n(&logoStatusFrames, __ATOMIC_ACQUIRE) != frames) continue;
         for (unsigned i = 0; i < 6; ++i) bp_line_bg(&panel, i, rows[i], 0x00ffffff, 0x00202020);
         char input[BP_COLS];
-        if (muyu_touch27_status(input, sizeof(input), 0)) {
-            bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
-            for (unsigned i = 1; muyu_touch27_status(input, sizeof(input), i); ++i) {
-                bp_line_bg(&panel, 6 + i, input, 0x00ffffff, 0x00202020);
-            }
-        } else if (muyu_buttons27_status(input, sizeof(input), 0)) {
+        if (muyu_buttons27_status(input, sizeof(input), 0)) {
             bp_line_bg(&panel, 6, input, 0x00ffffff, 0x00202020);
             for (unsigned i = 1; i < 3; ++i) {
                 if (muyu_buttons27_status(input, sizeof(input), i))
@@ -302,8 +339,22 @@ extern "C" unsigned muyu_touch27_display_frames(void) {
 static void startLogoStatus() {
     unsigned enabled = 0;
     if (!displayTrace || !PE_parse_boot_argn("muyu-logo-status", &enabled, sizeof(enabled)) || enabled != 1) return;
+    unsigned touch = 0;
     thread_t worker = nullptr;
-    if (kernel_thread_start(logoStatusWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
+    kern_return_t result;
+    if (PE_parse_boot_argn("muyu-touch-drv", &touch, sizeof(touch)) && touch == 1) {
+        auto *loop = activeLegacyDisplay->getWorkLoop();
+        if (!loop || !bindLogoStatusPanel(touchStatusPanel)) {
+            IOLog("Muyu display: touch status panel unavailable\n");
+            return;
+        }
+        if (touchStatusPanel.scale > 2) touchStatusPanel.scale = 2;
+        __atomic_store_n(&touchStatusLoop, loop, __ATOMIC_RELEASE);
+        result = kernel_thread_start(touchStatusWorker, activeLegacyDisplay, &worker);
+    } else {
+        result = kernel_thread_start(logoStatusWorker, nullptr, &worker);
+    }
+    if (result == KERN_SUCCESS) thread_deallocate(worker);
     else {
         IOLog("Muyu display: Logo status worker failed to start\n");
         return;
@@ -510,6 +561,8 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
         if (status == kIOReturnSuccess) {
             displayTransferSucceeded = true;
             __atomic_add_fetch(&logoStatusFrames, 1, __ATOMIC_RELEASE);
+            auto *loop = __atomic_load_n(&touchStatusLoop, __ATOMIC_ACQUIRE);
+            if (loop && loop->inGate()) drawTouchStatus();
         } else if (displayConsoleReleased && !displayTransferSucceeded) {
             // Preserve the diagnostic panel on failed transfers until the first successful swap.
             PE_initialize_console(nullptr, kPEEnableScreen);
