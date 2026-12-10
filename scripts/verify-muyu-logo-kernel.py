@@ -18,6 +18,7 @@ GOP_REVISIONS = {
 }
 ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
 HID_ABI = ABI.with_name('hid-device.json')
+HID_OBSERVER_ABI = ABI.with_name('hid-event-observer.json')
 HID_SOURCE_PIN = 'e31e90a24c27ad6cbe981650d12a1a4124065b03'
 PHYSICAL_BUTTON_PROFILE = 'telephony-phone'
 # Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
@@ -253,6 +254,11 @@ def verify(kernel, prelink, build):
                 or not {'com.apple.iokit.IOHIDFamily', 'com.apple.iokit.IOHIDEventDriver'} <= set(prelink['closure'])):
             raise ValueError('Missing pinned 24A446 button HID ABI or dependencies')
         expected = {name: int(addr, 16) + slide for name, addr in hid_abi['bindings'].items()}
+        if 'observer' in build.get('muyu_touch27', {}):
+            observer = json.loads(HID_OBSERVER_ABI.read_text())
+            if observer['kernelcache_sha256'] != abi['kernelcache_sha256']:
+                raise ValueError('Unexpected kernelcache for HID observer bindings')
+            expected.update({name: int(entry['target'], 16) + slide for name, entry in observer['bindings'].items()})
         for name, slot in buttons['slot_imports'].items():
             if '11IOHIDDevice' not in name or not isinstance(slot, int) or not 0 <= slot < len(slots) or name in expected:
                 raise ValueError(f'Invalid original HID slot: {name}')
@@ -330,6 +336,10 @@ def verify(kernel, prelink, build):
                             raise ValueError(f'Missing touchscreen diagnostic {marker!r}')
                 elif b'TOUCH CLASS ' not in data:
                     raise ValueError('Missing touchscreen event service classification diagnostic')
+            if 'observer' in build['muyu_touch27']:
+                expected_touch['observer'] = 'native-event-client'
+                if b'TOUCH EVENTS observer=' not in data:
+                    raise ValueError('Missing touchscreen event observer diagnostic')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}

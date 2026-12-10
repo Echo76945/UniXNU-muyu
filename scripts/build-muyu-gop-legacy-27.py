@@ -454,6 +454,10 @@ for name in sorted({n for n, _, k in hid_symbols if k == 1 and '11IOHIDDevice' i
     hid_slot_imports[name] = matches[0]
     hid_bindings[name] = hid_slots[matches[0]][0] + slide
 require('__ZN11IOHIDDevice10handleOpenEP9IOServicejPv' in hid_slot_imports, 'Missing original HID handleOpen')
+observer_fixture = ABI_PATH.with_name('hid-event-observer.json')
+observer_abi = json.loads(observer_fixture.read_text())
+require(observer_abi['kernelcache_sha256'] == abi['kernelcache_sha256'], 'HID observer fixture must match display collection')
+hid_bindings.update({name: int(entry['target'], 16) + slide for name, entry in observer_abi['bindings'].items()})
 hid_data = {'__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice'}
 hid_text, hid_addresses = '.text\n.p2align 2\n', ''
 for name, va in sorted(hid_bindings.items()):
@@ -486,7 +490,8 @@ sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in
 sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
 sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
 sources.extend((*process_sources, source.with_name('BootUiTraceCore.h'), source.with_name('BootUiTraceDetails.h')))
-sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), buttons_source.with_name('BootResetCore.h'), hid_fixture))
+sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), buttons_source.with_name('BootResetCore.h'),
+                hid_fixture, observer_fixture))
 sources.extend((*touch_c, nvt_dir / 'NativeNovatekTouch.cpp', nvt_dir / 'NativeNovatekTouch.h',
                 nvt_dir / 'NvtProtocol.h', nvt_dir / 'NvtTouchCore.h', geni_dir / 'GeniSpi.h',
                 *(source.with_name(name) for name in ('Touch27Report.h', 'TouchBoardMuyu.h', 'SmmuBypass.h'))))
@@ -501,6 +506,6 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
     muyu_buttons27=hid_report, muyu_touch27=dict(firmware_sha256=FIRMWARE_SHA256,
         firmware_bytes=FIRMWARE_BYTES, transport='geni-se4-poll', hid='keyboard-digitizer',
         sampling='native-point-table', event_service='integrated-touchscreen',
-        primary_usage='digitizer-first')), indent=2) + '\n')
+        primary_usage='digitizer-first', observer='native-event-client')), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

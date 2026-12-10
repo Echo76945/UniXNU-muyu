@@ -30,6 +30,10 @@ extern "C" void muyu_buttons27_static_init(void) __asm__("__GLOBAL__sub_I_Button
 extern "C" void muyu_novatek27_static_init(void) __asm__("__GLOBAL__sub_I_NativeNovatekTouch.cpp");
 extern "C" IOService *native_novatek_touch_start(void);
 extern "C" unsigned muyu_touch27_display_frames(void);
+// Qualified calls bound to the reviewed 24A446 kernel, without replacing a vtable.
+using TouchEventAction = void (*)(OSObject *, OSObject *, void *, OSObject *, IOOptionBits);
+extern "C" bool muyu_touch_event_open(IOService *, IOService *, IOOptionBits, void *, TouchEventAction);
+extern "C" unsigned muyu_touch_event_type(OSObject *);
 
 namespace {
 constexpr uint64_t kCore = 0xc400000, kCnfg = 0xc42d000, kObserver = 0xc440000;
@@ -65,6 +69,14 @@ Stat baselineReady{}, baselineSamples{}, baselineType{}, contactFrames{};
 Stat pointReads{}, pointEmpty{}, pointInvalid{}, pointErrors{};
 Stat touchServiceUsage{}, touchInterfaceUsage{}, touchServiceFlags{};
 Stat touchInterfaceOpen{-1}, touchTransducers{-1}, touchCollection{-1};
+Stat touchObserver{-1}, touchEvents{}, touchDigitizerEvents{};
+
+void observeTouchEvent(OSObject *, OSObject *sender, void *context, OSObject *event, IOOptionBits) {
+    if (sender != context || !event || !event->metaCast("IOHIDEvent")) return;
+    touchEvents.add();
+    constexpr unsigned kDigitizerEvent = 11; // IOHIDEventTypes.h
+    if (muyu_touch_event_type(event) == kDigitizerEvent) touchDigitizerEvents.add();
+}
 
 IOMemoryMap *mapWindow(uint64_t address, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(address, size);
@@ -370,6 +382,9 @@ void touchWorker(void *, wait_result_t) {
         for (unsigned i = 0; touchDevice && i < 120; ++i) {
             if (IOService *driver = copyEventDriver(touchDevice, 4, true)) {
                 sampleTouchService(driver);
+                // The device lives for the boot. Register once as a normal, non-seizing
+                // client of this touchscreen's own event service; never touch its other clients.
+                touchObserver.set(muyu_touch_event_open(driver, touchDevice, 0, driver, observeTouchEvent));
                 driver->release();
                 __atomic_store_n(&touchMatch.value, 1, __ATOMIC_RELEASE);
                 break;
@@ -491,6 +506,10 @@ bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
     case 6:
         snprintf(row, capacity, "TOUCH PARSE if-open=%d transducers=%d collection=%d",
                  touchInterfaceOpen.get(), touchTransducers.get(), touchCollection.get());
+        break;
+    case 7:
+        snprintf(row, capacity, "TOUCH EVENTS observer=%d digitizer=%d total=%d",
+                 touchObserver.get(), touchDigitizerEvents.get(), touchEvents.get());
         break;
     default: return false;
     }

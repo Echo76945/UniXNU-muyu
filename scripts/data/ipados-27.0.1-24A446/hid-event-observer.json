@@ -1,0 +1,15 @@
+{
+  "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
+  "bindings": {
+    "_muyu_touch_event_open": {
+      "method": "_ZN17IOHIDEventService4openEP9IOServicejPvPFvP8OSObjectS4_S2_S4_jE",
+      "vtable_entry": "0xfffffe000834ed80",
+      "target": "0xfffffe000a1df65c"
+    },
+    "_muyu_touch_event_type": {
+      "method": "_ZN10IOHIDEvent7getTypeEv",
+      "vtable_entry": "0xfffffe000834fd18",
+      "target": "0xfffffe000a1e89e8"
+    }
+  }
+}

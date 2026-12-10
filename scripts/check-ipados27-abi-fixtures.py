@@ -227,6 +227,17 @@ def main():
     hid = json.loads((FIXTURES / 'hid-device.json').read_text())
     both = (('display', display), ('hid', hid))
 
+    observer = json.loads((FIXTURES / 'hid-event-observer.json').read_text())
+    if observer['kernelcache_sha256'] != digest:
+        failures.append('HID observer fixture pins a different kernelcache')
+    for name, entry in observer['bindings'].items():
+        site, target = (int(entry[key], 16) for key in ('vtable_entry', 'target'))
+        expected = (target, True, 0, discriminator(entry['method']))
+        good = fixups.get(site) == expected and image.mapped(target) and function_entry(image, target)
+        rows.append((name, f'{site:#x} -> {target:#x}', 'OK' if good else 'FAIL'))
+        if not good:
+            failures.append(f'HID observer binding {name} differs from the original ABI')
+
     pins = {name: fixture['kernelcache_sha256'] for name, fixture in both}
     rows.append(('kernelcache', f'{len(raw):,} B  {digest[:16]}…',
                  'OK' if digest == display['kernelcache_sha256'] else 'FAIL'))
