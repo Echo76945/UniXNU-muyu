@@ -147,6 +147,33 @@ def with_vnode_budget(data):
     return data[:start] + add_property(data[start:], 'kern.maxvnodes', budget)
 
 
+def with_no_home_button(data):
+    parse_node = runpy.run_path(str(SCRIPTS / 'verify-m5-adt.py'))['parse_node']
+    root, end = parse_node(data, 0, 0, '')
+    if end != len(data) or root.name != 'device-tree':
+        raise ValueError('Expected a complete Muyu ADT')
+    board = tomllib.loads((SCRIPTS.parent / 'board.toml').read_text(encoding='utf-8'))
+    buttons = board['adt']['buttons']
+    names = buttons['strings']['button-names']
+    home_type = buttons['u32']['home-button-type']
+    if 'menu' in names or home_type != 2:
+        raise ValueError('The Muyu ADT must describe a device without a Home button')
+    properties = [
+        ('compatible', buttons['string']['compatible'].encode() + b'\0'),
+        ('device_type', buttons['string']['device_type'].encode() + b'\0'),
+        ('button-names', b''.join(name.encode() + b'\0' for name in names)),
+        ('home-button-type', struct.pack('<I', home_type)),
+    ]
+    existing = [child for child in root.children if child.name == 'buttons']
+    if existing:
+        actual = {prop.name: prop.value for prop in existing[0].properties if prop.name != 'name'}
+        if len(existing) != 1 or actual != dict(properties) or existing[0].children:
+            raise ValueError('Existing buttons node differs from the board profile')
+        return data
+    node = runpy.run_path(str(SCRIPTS / 'make-muyu-adt.py'))['node']
+    return data[:4] + struct.pack('<I', len(root.children) + 1) + data[8:] + node('buttons', properties)
+
+
 def verify_root_policy_pair(files, kernel):
     identity = runpy.run_path(str(SCRIPTS / 'gen-muyu-owner-identity.py'))
     adt = runpy.run_path(str(SCRIPTS / 'verify-m5-adt.py'))

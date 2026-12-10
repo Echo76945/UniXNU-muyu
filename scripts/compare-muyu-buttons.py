@@ -32,7 +32,9 @@ def inputs(directory, layout, fat_type):
     return report, payload, header, config
 
 
-def compare(lockscreen, candidate, *, touch=False):
+def compare(lockscreen, candidate, *, touch=False, no_home_button=False):
+    if no_home_button and not touch:
+        raise ValueError('The no-Home-button profile requires the touchscreen candidate')
     layout = runpy.run_path(str(SCRIPTS / 'prepare-muyu-display-v0.py'))
     fat_type = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))['Fat32']
     old, base_fat, base_header, expected = inputs(lockscreen, layout, fat_type)
@@ -40,7 +42,10 @@ def compare(lockscreen, candidate, *, touch=False):
     if old['boot_sha256'] != LOCKSCREEN_SHA256 or base_header != test_header:
         raise ValueError('The test must retain the observed lock-screen UEFI and boot envelope')
     for name in layout['SIDECARS']:
-        if base_fat.read_file(name) != test_fat.read_file(name):
+        original = base_fat.read_file(name)
+        if no_home_button and name == layout['KERNEL'] + '.adt':
+            original = layout['with_no_home_button'](original)
+        if original != test_fat.read_file(name):
             raise ValueError(f'Unexpected difference in {name}')
     entry, = [item for item in expected['entry'] if item['id'] == 'xnu-console']
     entry['args'] += ' ' + ('muyu-touch-drv=1' if touch else 'muyu-buttons=1')
@@ -62,8 +67,10 @@ if __name__ == '__main__':
     parser.add_argument('lockscreen', type=Path)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--touch', action='store_true', help='Compare the Novatek touch test entry')
+    parser.add_argument('--no-home-button', action='store_true', help='Allow the reviewed Muyu buttons node')
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.lockscreen, args.candidate, touch=args.touch), indent=2))
+        print(json.dumps(compare(args.lockscreen, args.candidate, touch=args.touch,
+                                 no_home_button=args.no_home_button), indent=2))
     except ValueError as exc:
         raise SystemExit(str(exc)) from None

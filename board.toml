@@ -747,6 +747,17 @@ props = [
 # XNU otherwise caps the BSD startup default at CONFIG_VNODES=1024.
 "kern.maxvnodes" = 78848
 
+# Match the Home-button profile of the stock iPad17,3 on the Muyu hardware.
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+"button-names" = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+"home-button-type" = 2
+
 # The hardware tree the ADT generator compiles (schema 2): memory, CPUs, PSCI, GIC and the UFS anchor.
 # Values are the ones the working iPadOS 17 image already declares (scripts/make-muyu-adt.py).
 [device_tree]

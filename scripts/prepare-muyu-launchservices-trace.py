@@ -33,6 +33,7 @@ def main():
                         help='Disable only liveactivitiesd in the UI history entry')
     parser.add_argument('--buttons', action='store_true', help='Enable the verified two-key driver in the diagnostic entry')
     parser.add_argument('--touch', action='store_true', help='Enable the verified Novatek touch driver in the diagnostic entry')
+    parser.add_argument('--no-home-button', action='store_true', help='Apply the Muyu buttons node to the diagnostic ADT')
     args = parser.parse_args()
     if args.isolate_liveactivities and not args.ui_history:
         parser.error('--isolate-liveactivities requires --ui-history')
@@ -40,6 +41,8 @@ def main():
         parser.error('--buttons requires --ui-history and --isolate-liveactivities')
     if args.touch and (args.buttons or not args.isolate_liveactivities):
         parser.error('--touch requires --isolate-liveactivities and cannot be combined with --buttons')
+    if args.no_home_button and not args.touch:
+        parser.error('--no-home-button requires --touch')
     baseline, output = args.baseline, args.output
     boot = (baseline / BOOT).read_bytes()
     if hashlib.sha256(boot).hexdigest() != args.expected_boot_sha256:
@@ -94,6 +97,11 @@ def main():
     if tomllib.loads(modified.decode()) != config or len(entry['args'].encode()) > 1000:
         raise SystemExit('Unreviewed menu or command-line length change')
     fat.write_file(menu, modified)
+    adt_path = display['KERNEL'] + '.adt'
+    if args.no_home_button:
+        original_adt = fat.read_file(adt_path)
+        updated_adt = display['with_no_home_button'](original_adt)
+        fat.write_file(adt_path, updated_adt)
     payload = output / 'payload.img'
     if args.check:
         with tempfile.TemporaryDirectory(prefix='muyu-lsd-check-') as stage:
@@ -108,8 +116,12 @@ def main():
     if readback.read_file(menu) != modified:
         raise SystemExit('Incorrect focus argument readback')
     readback.write_file(menu, raw)
+    if args.no_home_button:
+        if readback.read_file(adt_path) != updated_adt:
+            raise SystemExit('Incorrect buttons node readback')
+        readback.write_file(adt_path, original_adt)
     if readback.data != original:
-        raise SystemExit('Payload changed outside the diagnostic entry')
+        raise SystemExit('Unexpected change to the diagnostic payload')
     verify_focus = '--logo-ui-history' if args.ui_history else '--launchservices-trace'
     verify_isolation = ['--isolate-liveactivities'] if args.isolate_liveactivities else []
     verify_input = ['--touch'] if args.touch else ['--buttons'] if args.buttons else []
@@ -122,6 +134,8 @@ def main():
         raise SystemExit('Payload verification failed')
     report.update(status='offline-pass', baseline_boot_sha256=args.expected_boot_sha256, payload_sha256=verified['payload']['sha256'],
                   console_arg=focus, default_entry='xnu-console', console_kernel_args_bytes=len(entry['args'].encode()))
+    if args.no_home_button:
+        report.update(home_button_type=2, adt_sha256=display['sha'](updated_adt))
     if args.check:
         if (json.loads((output / 'comparison.json').read_bytes()) != report or
                 json.loads((output / 'verify-adt.json').read_bytes()) != verified):
