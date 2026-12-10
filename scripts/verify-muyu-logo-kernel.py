@@ -345,6 +345,11 @@ def verify(kernel, prelink, build):
                 for marker in (b'TOUCH QUEUE waiting for sample', b'TOUCH QUEUE clients=', b'enq/drop=n/a'):
                     if marker not in data:
                         raise ValueError(f'Missing touchscreen queue diagnostic {marker!r}')
+            if 'liveness' in build['muyu_touch27']:
+                expected_touch['liveness'] = 'point-and-hid-progress'
+                for marker in (b'TOUCH LIVE t=', b'TOUCH PIPE read='):
+                    if marker not in data:
+                        raise ValueError(f'Missing touchscreen progress diagnostic {marker!r}')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}
@@ -358,6 +363,8 @@ def verify(kernel, prelink, build):
                                b'_muyu_touch27_point_sample'):
                     if marker not in data:
                         raise ValueError(f'Missing native point table diagnostic: {marker!r}')
+            if 'liveness' in expected_touch:
+                required.add('_muyu_touch27_point_begin')
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))

@@ -67,6 +67,7 @@ extern "C" void muyu_touch27_bus_status(int, const uint8_t *);
 extern "C" void muyu_touch27_raw_frame(int);
 extern "C" void muyu_touch27_poll(nvt_poll_result, unsigned, unsigned);
 extern "C" void muyu_touch27_baseline(unsigned, bool, unsigned);
+extern "C" void muyu_touch27_point_begin();
 extern "C" void muyu_touch27_point_sample(int, unsigned);
 #define TOUCH_STAGE(n, id) muyu_touch27_bus_status(n, id)
 #define TOUCH_FRAME(ok) muyu_touch27_raw_frame(ok)
@@ -356,6 +357,7 @@ void NativeNovatekTouch::pumpPoints() {
     bool down = false;
     TOUCH_STAGE(10, nullptr);
     while (!__atomic_load_n(&quit, __ATOMIC_ACQUIRE)) {
+        muyu_touch27_point_begin();
         const int rc = nvt_read_points(&chip, table);
         unsigned invalid = 0;
         const int count = rc ? rc : nvt_decode_points(table, NVT_LONG_AXIS_MAX, NVT_SHORT_AXIS_MAX, points, &invalid);

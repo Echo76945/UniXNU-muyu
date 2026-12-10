@@ -238,6 +238,7 @@ static bool bindLogoStatusPanel(bp_display &panel) {
 static bp_display touchStatusPanel;
 static IOWorkLoop *touchStatusLoop;
 static unsigned touchStatusFrame;
+static unsigned touchStatusTick;
 
 // Both callers hold the display work-loop gate. A completed copy replaces
 // these rows even if their text has not changed.
@@ -249,12 +250,19 @@ static void drawTouchStatus() {
         touchStatusFrame = frame;
     }
     char row[BP_COLS];
+    uint64_t ns;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    snprintf(row, sizeof(row), "TOUCH LIVE t=%us draw=%u frames=%u",
+             unsigned(ns / 1000000000ULL), ++touchStatusTick, frame);
+    bp_line_bg(&touchStatusPanel, 3, row, 0x00ffffff, 0x00202020);
     const bool started = muyu_touch27_status(row, sizeof(row), 7);
     bp_line_bg(&touchStatusPanel, 0, started ? row : "TOUCH DIAGNOSTICS waiting for driver", 0x00ffffff, 0x00202020);
     if (muyu_touch27_status(row, sizeof(row), 2))
         bp_line_bg(&touchStatusPanel, 1, row, 0x00ffffff, 0x00202020);
     if (muyu_touch27_status(row, sizeof(row), 8))
         bp_line_bg(&touchStatusPanel, 2, row, 0x00ffffff, 0x00202020);
+    if (muyu_touch27_status(row, sizeof(row), 9))
+        bp_line_bg(&touchStatusPanel, 4, row, 0x00ffffff, 0x00202020);
     __asm__ volatile("dsb sy" ::: "memory");
 }
 

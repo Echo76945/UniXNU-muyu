@@ -62,6 +62,8 @@ struct Stat {
     void set(int32_t v) { __atomic_store_n(&value, v, __ATOMIC_RELAXED); }
     int32_t get() const { return __atomic_load_n(&value, __ATOMIC_RELAXED); }
     void add() { __atomic_add_fetch(&value, 1, __ATOMIC_RELAXED); }
+    void complete() { __atomic_add_fetch(&value, 1, __ATOMIC_RELEASE); }
+    unsigned completed() const { return unsigned(__atomic_load_n(&value, __ATOMIC_ACQUIRE)); }
 };
 Stat hardware{}, version{}, apid{-1}, reads{}, readErrors{}, readCode{-1}, raw{}, stable{};
 Stat powerEdges{}, downEdges{}, hid{}, familyCode{-1}, driverCode{-1}, metaCode{-1}, matched{};
@@ -71,6 +73,7 @@ Stat touchHid{}, touchMatch{}, touchSent{}, touchOk{}, touchResult{}, downs{}, m
 Stat pollCount{}, badHeaders{}, repeats{}, otherTypes{}, badReads{}, peekCounter{}, peekType{};
 Stat baselineReady{}, baselineSamples{}, baselineType{}, contactFrames{};
 Stat pointReads{}, pointEmpty{}, pointInvalid{}, pointErrors{};
+Stat pointBegin{}, touchSubmitBegin{}, touchSubmitDone{};
 Stat touchServiceUsage{}, touchInterfaceUsage{}, touchServiceFlags{};
 Stat touchInterfaceOpen{-1}, touchTransducers{-1}, touchCollection{-1};
 Stat touchObserver{-1}, touchEvents{}, touchDigitizerEvents{};
@@ -526,11 +529,13 @@ extern "C" void muyu_touch27_baseline(unsigned type, bool ready, unsigned sample
     baselineSamples.set(samples);
 }
 
+extern "C" void muyu_touch27_point_begin() { pointBegin.add(); }
+
 extern "C" void muyu_touch27_point_sample(int count, unsigned invalid) {
-    pointReads.add();
     if (!count && !invalid) pointEmpty.add();
     if (invalid) __atomic_add_fetch(&pointInvalid.value, static_cast<int32_t>(invalid), __ATOMIC_RELAXED);
     if (count < 0) pointErrors.add();
+    pointReads.complete();
 }
 
 extern "C" {
@@ -540,7 +545,9 @@ void native_touch_publish(const nvt_contact *points, unsigned count) {
     contacts.set(count);
     if (count) { contactFrames.add(); rawX.set(points[0].x); rawY.set(points[0].y); }
     if (!__atomic_load_n(&touchMatch.value, __ATOMIC_ACQUIRE)) return;
+    touchSubmitBegin.add();
     touchDevice->submitTouch(points, count);
+    touchSubmitDone.complete();
     native_touch_hid_reports = touchOk.get();
 }
 bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
@@ -603,6 +610,17 @@ bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
                      unsigned(touchBackboardEnqueue.get()), unsigned(touchBackboardDrop.get()),
                      touchBackboardHead.get(), touchBackboardTail.get(), done);
         }
+        break;
+    }
+    case 9: {
+        // Acquire the completion before reading its associated start counter.
+        const unsigned readDone = pointReads.completed();
+        const unsigned readBegin = unsigned(pointBegin.get());
+        const unsigned submitDone = touchSubmitDone.completed();
+        const unsigned submitBegin = unsigned(touchSubmitBegin.get());
+        snprintf(row, capacity, "TOUCH PIPE read=%u/%u hid=%u/%u empty=%u bad=%u err=%u st=%d",
+                 readDone, readBegin, submitDone, submitBegin, unsigned(pointEmpty.get()),
+                 unsigned(pointInvalid.get()), unsigned(pointErrors.get()), touchStage.get());
         break;
     }
     default: return false;
