@@ -340,6 +340,11 @@ def verify(kernel, prelink, build):
                 expected_touch['observer'] = 'native-event-client'
                 if b'TOUCH EVENTS observer=' not in data:
                     raise ValueError('Missing touchscreen event observer diagnostic')
+            if 'delivery' in build['muyu_touch27']:
+                expected_touch['delivery'] = 'backboard-queue-snapshot'
+                for marker in (b'TOUCH QUEUE waiting for sample', b'TOUCH QUEUE clients=', b'enq/drop=n/a'):
+                    if marker not in data:
+                        raise ValueError(f'Missing touchscreen queue diagnostic {marker!r}')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}

@@ -14,7 +14,11 @@
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSSerialize.h>
+#include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
+#include <libkern/c++/OSUnserialize.h>
+#include <libkern/libkern.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 #include "Buttons27Core.h"
@@ -70,6 +74,9 @@ Stat pointReads{}, pointEmpty{}, pointInvalid{}, pointErrors{};
 Stat touchServiceUsage{}, touchInterfaceUsage{}, touchServiceFlags{};
 Stat touchInterfaceOpen{-1}, touchTransducers{-1}, touchCollection{-1};
 Stat touchObserver{-1}, touchEvents{}, touchDigitizerEvents{};
+Stat touchClients{-1}, touchBackboardClients{-1}, touchBackboardQueues{-1};
+Stat touchBackboardEnqueue{}, touchBackboardDrop{}, touchBackboardHead{-1}, touchBackboardTail{-1};
+Stat touchDeliveryDone{};
 
 void observeTouchEvent(OSObject *, OSObject *sender, void *context, OSObject *event, IOOptionBits) {
     if (sender != context || !event || !event->metaCast("IOHIDEvent")) return;
@@ -150,6 +157,68 @@ void sampleTouchService(IOService *driver) {
         touchCollection.set(digitizer->getObject("collectionDispatch") == kOSBooleanTrue);
     }
     OSSafeReleaseNULL(property);
+}
+
+const OSNumber *queueNumber(const OSDictionary *dict, const char *key) {
+    return dict ? OSDynamicCast(OSNumber, dict->getObject(key)) : nullptr;
+}
+
+// Only inspect published diagnostics of open user clients of this touch service.
+// Do not run serializers from the report callback or the display workloop.
+void sampleTouchDelivery(IOService *driver) {
+    int clients = 0, backboard = 0, queues = 0, head = -1, tail = -1;
+    unsigned attempts = 0, drops = 0;
+    OSIterator *iter = driver->getClientIterator();
+    if (!iter) return;
+    while (OSObject *object = iter->getNextObject()) {
+        auto *client = OSDynamicCast(IOService, object);
+        if (!client || client->isInactive() || !client->metaCast("IOHIDEventServiceUserClient") ||
+            !driver->isOpen(client)) continue;
+        ++clients;
+        OSObject *creator = client->copyProperty("IOUserClientCreator");
+        const auto *name = OSDynamicCast(OSString, creator);
+        const char *process = name ? name->getCStringNoCopy() : nullptr;
+        const char *separator = process ? strchr(process, ',') : nullptr;
+        if (separator) {
+            process = separator + 1;
+            while (*process == ' ') ++process;
+        }
+        const bool isBackboard = process && !strcmp(process, "backboardd");
+        OSSafeReleaseNULL(creator);
+        if (!isBackboard) continue;
+        ++backboard;
+
+        OSObject *debug = client->copyProperty("DebugState");
+        OSSerialize *xml = debug ? OSSerialize::withCapacity(1024) : nullptr;
+        if (xml && debug->serialize(xml) && xml->getLength() <= 4096) {
+            OSObject *decoded = OSUnserializeXML(xml->text(), xml->getLength());
+            const auto *dict = OSDynamicCast(OSDictionary, decoded);
+            const auto *queue = dict ? OSDynamicCast(OSDictionary, dict->getObject("EventQueue")) : nullptr;
+            if (queue) {
+                ++queues;
+                // The stock serializer omits these keys when the values are zero.
+                const auto *enqueued = queueNumber(dict, "EnqueueEventCount");
+                const auto *dropped = queueNumber(dict, "DroppedEventCount");
+                attempts += enqueued ? enqueued->unsigned32BitValue() : 0;
+                drops += dropped ? dropped->unsigned32BitValue() : 0;
+                const auto *read = queueNumber(queue, "head");
+                const auto *write = queueNumber(queue, "tail");
+                head = read ? static_cast<int>(read->unsigned32BitValue()) : -1;
+                tail = write ? static_cast<int>(write->unsigned32BitValue()) : -1;
+            }
+            OSSafeReleaseNULL(decoded);
+        }
+        OSSafeReleaseNULL(xml);
+        OSSafeReleaseNULL(debug);
+    }
+    iter->release();
+    touchClients.set(clients);
+    touchBackboardClients.set(backboard);
+    touchBackboardEnqueue.set(attempts);
+    touchBackboardDrop.set(drops);
+    touchBackboardHead.set(queues == 1 ? head : -1);
+    touchBackboardTail.set(queues == 1 ? tail : -1);
+    touchBackboardQueues.set(queues);
 }
 } // namespace
 
@@ -385,8 +454,18 @@ void touchWorker(void *, wait_result_t) {
                 // The device lives for the boot. Register once as a normal, non-seizing
                 // client of this touchscreen's own event service; never touch its other clients.
                 touchObserver.set(muyu_touch_event_open(driver, touchDevice, 0, driver, observeTouchEvent));
-                driver->release();
                 __atomic_store_n(&touchMatch.value, 1, __ATOMIC_RELEASE);
+                // First gather live HID evidence without inspecting any user client.
+                while (!driver->isInactive() && touchObserver.get() == 1 && !touchDigitizerEvents.get())
+                    IOSleep(2000);
+                if (touchObserver.get() == 1 && touchDigitizerEvents.get()) {
+                    for (unsigned sample = 0; sample < 60 && !driver->isInactive(); ++sample) {
+                        sampleTouchDelivery(driver);
+                        IOSleep(2000);
+                    }
+                    touchDeliveryDone.set(1);
+                }
+                driver->release();
                 break;
             }
             IOSleep(1000);
@@ -511,6 +590,21 @@ bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
         snprintf(row, capacity, "TOUCH EVENTS observer=%d digitizer=%d total=%d",
                  touchObserver.get(), touchDigitizerEvents.get(), touchEvents.get());
         break;
+    case 8: {
+        const char *done = touchDeliveryDone.get() ? " end" : "";
+        if (touchClients.get() < 0) {
+            snprintf(row, capacity, "TOUCH QUEUE waiting for sample%s", done);
+        } else if (touchBackboardQueues.get() <= 0) {
+            snprintf(row, capacity, "TOUCH QUEUE clients=%d bb=%d q=%d enq/drop=n/a%s",
+                     touchClients.get(), touchBackboardClients.get(), touchBackboardQueues.get(), done);
+        } else {
+            snprintf(row, capacity, "TOUCH QUEUE clients=%d bb=%d q=%d enq/drop=%u/%u h/t=%d/%d%s",
+                     touchClients.get(), touchBackboardClients.get(), touchBackboardQueues.get(),
+                     unsigned(touchBackboardEnqueue.get()), unsigned(touchBackboardDrop.get()),
+                     touchBackboardHead.get(), touchBackboardTail.get(), done);
+        }
+        break;
+    }
     default: return false;
     }
     return true;

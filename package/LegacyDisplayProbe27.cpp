@@ -253,6 +253,8 @@ static void drawTouchStatus() {
     bp_line_bg(&touchStatusPanel, 0, started ? row : "TOUCH DIAGNOSTICS waiting for driver", 0x00ffffff, 0x00202020);
     if (muyu_touch27_status(row, sizeof(row), 2))
         bp_line_bg(&touchStatusPanel, 1, row, 0x00ffffff, 0x00202020);
+    if (muyu_touch27_status(row, sizeof(row), 8))
+        bp_line_bg(&touchStatusPanel, 2, row, 0x00ffffff, 0x00202020);
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
