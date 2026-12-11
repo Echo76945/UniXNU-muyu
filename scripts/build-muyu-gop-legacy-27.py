@@ -107,6 +107,7 @@ header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <IOKit/IOService.h>
 #include <libkern/libkern.h>
 extern "C" OSObject *native_legacy_default_surface_create(OSObject *,uint32_t,uint32_t);
+extern "C" void muyu_touch27_latency_retiring(const void *);
 struct OriginalLegacySwapRequest;
 struct OriginalLegacyStateRequest {{uint32_t skipRequested,requested,skipPowered,powered;uint8_t changed;uint8_t pad[11];}};
 static constexpr unsigned kLegacyCurrentSwap={D['current']},kLegacyPendingHead={D['head']};
@@ -164,6 +165,7 @@ public:
   memcpy(self+{D['current']},&request,8);
   if(next) {{memcpy(self+{D['head']},&next,8);}}
   else {{const void *empty=nullptr,*emptyTail=self+{D['head']};memcpy(self+{D['head']},&empty,8);memcpy(self+{D['tail']},&emptyTail,8);}}
+  muyu_touch27_latency_retiring(request);
   return true;
  }}
  void free() override;
@@ -510,6 +512,6 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
         sampling='native-point-table', event_service='integrated-touchscreen',
         primary_usage='digitizer-first', observer='native-event-client',
         delivery='backboard-queue-snapshot', liveness='point-and-hid-progress',
-        latency='windowed-stage-histograms')), indent=2) + '\n')
+        latency='windowed-stage-histograms', swap_timing='request-paired-copy-retire-timeout')), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

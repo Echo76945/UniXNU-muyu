@@ -25,4 +25,27 @@ int main() {
     longWait.record(21000001000ull);
     sample = longWait.summary();
     assert(sample.count == 1 && sample.meanMs == 21000 && sample.p95LimitMs == 21001 && sample.maxMs == 21001);
+
+    touch27_latency::SwapTiming swaps;
+    int requests[17]{};
+    assert(!swaps.remember(nullptr, 1) && !swaps.remember(&requests[0], 0));
+    assert(swaps.remember(&requests[0], 10) && swaps.remember(&requests[1], 20));
+    assert(swaps.remember(&requests[0], 30));
+    assert(swaps.markCopied(&requests[1], 19) == 0);
+    assert(swaps.markCopied(&requests[1], 21) == 20);
+    assert(swaps.markCopied(&requests[1], 22) == 0);
+    assert(swaps.markCopied(&requests[0], 23) == 10);
+    assert(swaps.takeCopied(&requests[0]) == 23);
+    swaps.sync(0);
+    assert(swaps.takeCopied(&requests[1]) == 21);
+    assert(swaps.takeCopied(&requests[1]) == 0);
+    for (unsigned i = 0; i < 16; ++i) assert(swaps.remember(&requests[i], i + 1));
+    assert(!swaps.remember(&requests[16], 30));
+    assert(swaps.markCopied(&requests[0], 32) == 1);
+    swaps.sync(1);
+    assert(swaps.takeCopied(&requests[0]) == 0 && swaps.markCopied(&requests[15], 35) == 0);
+    assert(swaps.remember(&requests[0], 40) && swaps.markCopied(&requests[0], 41) == 40);
+    assert(swaps.remember(&requests[0], 50) && swaps.takeCopied(&requests[0]) == 0);
+    assert(swaps.remember(&requests[0], 60) && swaps.markCopied(&requests[0], 61) == 60);
+    assert(swaps.takeCopied(&requests[0]) == 61);
 }

@@ -3,7 +3,8 @@
 #include <stdint.h>
 
 enum Touch27Stage : unsigned { Touch27Read, Touch27Decode, Touch27MatrixGap, Touch27Gate, Touch27Hid,
-                               Touch27Copy, Touch27FrameGap, Touch27StageCount };
+                               Touch27Copy, Touch27FrameGap, Touch27LiftToValidate, Touch27ValidateToCopy,
+                               Touch27CopyToRetire, Touch27StageCount };
 
 namespace touch27_latency {
 static constexpr uint32_t limits[] = {1, 2, 4, 8, 16, 32, 64, 128, 256,
@@ -13,6 +14,55 @@ constexpr uint64_t resultNs = 20ull * 1000000000ull;
 inline bool inWindow(uint64_t start, uint64_t now) {
     return start && now >= start && now - start < windowNs;
 }
+
+// Used under the display work-loop gate. Do not pair by order: more than one request can be pending.
+struct SwapTiming {
+    struct Entry { const void *request; uint64_t validated, copied; };
+    Entry pending[16]{};
+    uint64_t timeouts = 0;
+
+    void sync(uint64_t count) {
+        if (count == timeouts) return;
+        for (auto &entry : pending) entry = {};
+        timeouts = count;
+    }
+
+    bool remember(const void *request, uint64_t at) {
+        if (!request || !at) return false;
+        Entry *free = nullptr;
+        for (auto &entry : pending) {
+            if (entry.request == request) {
+                if (entry.copied) entry = {request, at, 0};
+                return true;
+            }
+            if (!entry.request && !free) free = &entry;
+        }
+        if (!free) return false;
+        *free = {request, at, 0};
+        return true;
+    }
+
+    uint64_t markCopied(const void *request, uint64_t at) {
+        if (!request || !at) return 0;
+        for (auto &entry : pending) {
+            if (entry.request != request || entry.copied || at < entry.validated) continue;
+            entry.copied = at;
+            return entry.validated;
+        }
+        return 0;
+    }
+
+    uint64_t takeCopied(const void *request) {
+        if (!request) return 0;
+        for (auto &entry : pending) {
+            if (entry.request != request) continue;
+            const uint64_t at = entry.copied;
+            entry = {};
+            return at;
+        }
+        return 0;
+    }
+};
 }
 
 // Fixed memory and no allocation on the input and display paths. The overlay
@@ -57,3 +107,4 @@ extern "C" void muyu_touch27_latency_arm();
 extern "C" uint64_t muyu_touch27_latency_clock();
 extern "C" uint64_t muyu_touch27_latency_now();
 extern "C" void muyu_touch27_latency_sample(Touch27Stage, uint64_t, uint64_t);
+extern "C" void muyu_touch27_latency_lift(uint64_t);
