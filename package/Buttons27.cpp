@@ -24,6 +24,7 @@
 #include "Buttons27Core.h"
 #include "BootResetCore.h"
 #include "Touch27Report.h"
+#include "Touch27Latency.h"
 #include "NvtTouchCore.h"
 #include "NvtProtocol.h"
 
@@ -239,10 +240,11 @@ class MuyuButtonsHID : public IOHIDDevice {
         OSSafeReleaseNULL(buffer);
         return result;
     }
-    struct TouchSample { const nvt_contact *points; unsigned count; };
+    struct TouchSample { const nvt_contact *points; unsigned count; uint64_t queued; };
     static IOReturn sendTouch(OSObject *owner, void *arg, void *, void *, void *) {
         auto *self = static_cast<MuyuButtonsHID *>(owner);
         const auto &sample = *static_cast<const TouchSample *>(arg);
+        if (sample.queued) muyu_touch27_latency_sample(Touch27Gate, sample.queued, muyu_touch27_latency_now());
         MuyuTouchFinger fingers[NVT_SLOTS]{};
         for (unsigned i = 0; i < sample.count; ++i) {
             const auto &p = sample.points[i];
@@ -252,9 +254,11 @@ class MuyuButtonsHID : public IOHIDDevice {
         MuyuTouchReport report;
         report.build(self->active, self->activeCount, fingers, sample.count);
         if (!report.downs && !report.moves && !report.ups) return kIOReturnSuccess;
+        const uint64_t reportStart = muyu_touch27_latency_clock();
         auto *buffer = IOBufferMemoryDescriptor::withBytes(report.bytes, sizeof(report.bytes), kIODirectionNone);
         const IOReturn rc = buffer ? self->handleReport(buffer, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
+        if (reportStart) muyu_touch27_latency_sample(Touch27Hid, reportStart, muyu_touch27_latency_now());
         touchSent.add();
         touchResult.set(rc);
         if (rc == kIOReturnSuccess) {
@@ -292,7 +296,8 @@ public:
         // Only the Novatek pump submits touches. An empty sample still needs
         // the gate while a previously delivered contact is awaiting release.
         if (!count && !activeCount) return;
-        TouchSample sample{points, count > NVT_SLOTS ? NVT_SLOTS : count};
+        if (count) muyu_touch27_latency_arm();
+        TouchSample sample{points, count > NVT_SLOTS ? NVT_SLOTS : count, muyu_touch27_latency_clock()};
         touchSubmitBegin.add();
         loop->runAction(sendTouch, this, &sample);
         touchSubmitDone.complete();

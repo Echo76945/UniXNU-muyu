@@ -496,7 +496,7 @@ sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), but
                 hid_fixture, observer_fixture))
 sources.extend((*touch_c, nvt_dir / 'NativeNovatekTouch.cpp', nvt_dir / 'NativeNovatekTouch.h',
                 nvt_dir / 'NvtProtocol.h', nvt_dir / 'NvtTouchCore.h', geni_dir / 'GeniSpi.h',
-                *(source.with_name(name) for name in ('Touch27Report.h', 'TouchBoardMuyu.h', 'SmmuBypass.h'))))
+                *(source.with_name(name) for name in ('Touch27Report.h', 'Touch27Latency.h', 'TouchBoardMuyu.h', 'SmmuBypass.h'))))
 revision = run(['git', '-C', ROOT / 'drivers/GopFramebuffer', 'rev-parse', 'HEAD'], text=True).strip()
 require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A446 GopFramebuffer revision')
 (OUT / 'build-report.json').write_text(json.dumps(dict(
@@ -509,6 +509,7 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
         firmware_bytes=FIRMWARE_BYTES, transport='geni-se4-poll', hid='keyboard-digitizer',
         sampling='native-point-table', event_service='integrated-touchscreen',
         primary_usage='digitizer-first', observer='native-event-client',
-        delivery='backboard-queue-snapshot', liveness='point-and-hid-progress')), indent=2) + '\n')
+        delivery='backboard-queue-snapshot', liveness='point-and-hid-progress',
+        latency='windowed-stage-histograms')), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

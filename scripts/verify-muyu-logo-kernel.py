@@ -350,6 +350,11 @@ def verify(kernel, prelink, build):
                 for marker in (b'TOUCH LIVE t=', b'TOUCH PIPE read='):
                     if marker not in data:
                         raise ValueError(f'Missing touchscreen progress diagnostic {marker!r}')
+            if 'latency' in build['muyu_touch27']:
+                expected_touch['latency'] = 'windowed-stage-histograms'
+                for marker in (b'muyu-touch-latency\0', b'MUYU LATENCY (ms):', b'HID gate\0', b'GOP copy\0'):
+                    if marker not in data:
+                        raise ValueError(f'Missing touchscreen latency diagnostic {marker!r}')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}
@@ -365,6 +370,8 @@ def verify(kernel, prelink, build):
                         raise ValueError(f'Missing native point table diagnostic: {marker!r}')
             if 'liveness' in expected_touch:
                 required.add('_muyu_touch27_point_begin')
+            if 'latency' in expected_touch:
+                required |= {'_muyu_touch27_latency_arm', '_muyu_touch27_latency_clock', '_muyu_touch27_latency_sample'}
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))
@@ -403,6 +410,7 @@ def main():
     parser.add_argument('--button-delivery', action='store_true', help='Require the physical button delivery diagnostics')
     parser.add_argument('--button-profile', action='store_true', help='Require the native physical button match and no-frame status')
     parser.add_argument('--touch', action='store_true', help='Require the verified Novatek transport and firmware')
+    parser.add_argument('--touch-latency', action='store_true', help='Require the linked touch and display stage telemetry')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -418,6 +426,8 @@ def main():
         raise SystemExit('The kernel has no verified 24A446 physical button profile')
     if args.touch and 'muyu_touch27' not in report:
         raise SystemExit('The kernel has no verified 24A446 touch driver')
+    if args.touch_latency and report.get('muyu_touch27', {}).get('latency') != 'windowed-stage-histograms':
+        raise SystemExit('The kernel has no verified touch latency telemetry')
     if args.button_delivery:
         try:
             report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')

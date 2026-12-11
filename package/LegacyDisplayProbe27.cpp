@@ -12,6 +12,7 @@
 #include <libkern/c++/OSData.h>
 #include <kern/task.h>
 #include "OriginalLegacyFramebufferABI.h"
+#include "Touch27Latency.h"
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
@@ -233,6 +234,81 @@ static bool bindLogoStatusPanel(bp_display &panel) {
     panel.scale = panel.width >= 2160 && panel.height >= 1400 ? 3 : 1;
     panel.bound = 1;
     return true;
+}
+
+static unsigned touchLatencyEnabled;
+static uint64_t touchLatencyStart;
+static Touch27Latency touchLatency[Touch27StageCount];
+static bp_display touchLatencyPanel;
+
+extern "C" uint64_t muyu_touch27_latency_now() {
+    uint64_t ns;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns;
+}
+
+extern "C" void muyu_touch27_latency_arm() {
+    if (!__atomic_load_n(&touchLatencyEnabled, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&touchLatencyStart, __ATOMIC_RELAXED)) return;
+    // Only the Novatek pump publishes touch samples.
+    __atomic_store_n(&touchLatencyStart, muyu_touch27_latency_now(), __ATOMIC_RELEASE);
+}
+
+extern "C" uint64_t muyu_touch27_latency_clock() {
+    const uint64_t start = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
+    if (!start) return 0;
+    const uint64_t now = muyu_touch27_latency_now();
+    return touch27_latency::inWindow(start, now) ? now : 0;
+}
+
+extern "C" void muyu_touch27_latency_sample(Touch27Stage stage, uint64_t start, uint64_t end) {
+    const uint64_t window = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
+    if (stage < Touch27StageCount && touch27_latency::inWindow(window, start) && end >= start)
+        touchLatency[stage].record(end - start);
+}
+
+static void startTouchLatency() {
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("muyu-touch-latency", &enabled, sizeof(enabled)) || enabled != 1 ||
+        !bindLogoStatusPanel(touchLatencyPanel)) return;
+    unsigned status = 0;
+    if (PE_parse_boot_argn("muyu-logo-status", &status, sizeof(status)) && status == 1) return;
+    // Limit stores to a small part of the mapped framebuffer. Keep the real stride.
+    if (touchLatencyPanel.width > 600) touchLatencyPanel.width = 600;
+    touchLatencyPanel.scale = 1;
+    __atomic_store_n(&touchLatencyEnabled, 1u, __ATOMIC_RELEASE);
+}
+
+static void touchLatencyPresent() {
+    const uint64_t start = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
+    if (!start) return;
+    const uint64_t now = muyu_touch27_latency_now();
+    static uint64_t previous;
+    muyu_touch27_latency_sample(Touch27FrameGap, previous, now);
+    previous = now;
+    // Do not draw during measurement, or run a worker that waits on the display gate.
+    // A subsequent swap overwrites these rows; repaint only during this result window.
+    if (now < start || now - start < touch27_latency::windowNs ||
+        now - start >= touch27_latency::windowNs + touch27_latency::resultNs) return;
+    const char *const names[] = {"SPI read", "Decode", "Matrix gap", "HID gate", "HID report", "GOP copy", "Frame gap"};
+    static_assert(sizeof(names) / sizeof(names[0]) == Touch27StageCount, "one label per latency stage");
+    memset(touchLatencyPanel.colors, 0, sizeof(touchLatencyPanel.colors));
+    bp_line_bg(&touchLatencyPanel, 0, "MUYU LATENCY (ms): samples / avg / P95 upper / max", 0xffffff, 0x202020);
+    for (unsigned i = 0; i < Touch27StageCount; ++i) {
+        const auto s = touchLatency[i].summary();
+        char row[BP_COLS];
+        if (s.count) snprintf(row, sizeof(row), "%s: %u / %u / %u / %u", names[i],
+                              s.count, s.meanMs, s.p95LimitMs, s.maxMs);
+        else snprintf(row, sizeof(row), "%s: no samples", names[i]);
+        bp_line_bg(&touchLatencyPanel, i + 1, row, 0xffffff, 0x202020);
+    }
+    const unsigned statusLines[] = {2, 7, 8};
+    for (unsigned i = 0; i < sizeof(statusLines) / sizeof(statusLines[0]); ++i) {
+        char row[BP_COLS];
+        if (muyu_touch27_status(row, sizeof(row), statusLines[i]))
+            bp_line_bg(&touchLatencyPanel, Touch27StageCount + 1 + i, row, 0xffffff, 0x202020);
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
 }
 
 static bp_display touchStatusPanel;
@@ -558,14 +634,21 @@ void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes) {
     native_legacy_copy_bytes_last=bytes;native_legacy_copy_bytes_sum=native_legacy_copy_bytes_sum+bytes;
     native_legacy_copy_n=native_legacy_copy_n+1;native_legacy_copy_last=ticks;native_legacy_copy_sum=native_legacy_copy_sum+ticks;
     if(ticks>native_legacy_copy_max)native_legacy_copy_max=ticks;
-    if(native_legacy_copy_n<=32) {
+    const bool measuring = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE) != 0;
+    if(native_legacy_copy_n<=32 || measuring) {
         uint64_t frequency;__asm__ volatile("mrs %0, cntfrq_el0":"=r"(frequency));
-        printf("muyu-fb: copy %u: %llu bytes in %llu us\n",(unsigned)native_legacy_copy_n,bytes,frequency?ticks*1000000/frequency:0);
+        if (measuring && frequency) {
+            const uint64_t now = muyu_touch27_latency_now();
+            const uint64_t elapsed = ticks / frequency * 1000000000ull + ticks % frequency * 1000000000ull / frequency;
+            if (elapsed <= now) muyu_touch27_latency_sample(Touch27Copy, now - elapsed, now);
+        }
+        if (native_legacy_copy_n <= 32)
+            printf("muyu-fb: copy %u: %llu bytes in %llu us\n",(unsigned)native_legacy_copy_n,bytes,frequency?ticks*1000000/frequency:0);
     }
 }
 __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,const void *request,uint64_t bytes) {
     native_legacy_transfer_calls=native_legacy_transfer_calls+1;
-    if(status==kIOReturnSuccess)native_legacy_swap_stage(2);
+    if(status==kIOReturnSuccess) { native_legacy_swap_stage(2); touchLatencyPresent(); }
     native_legacy_transfer_status=status;native_legacy_transfer_request=(uintptr_t)request;native_legacy_transfer_bytes=bytes;
     if (displayTrace) {
         if (status == kIOReturnSuccess) {
@@ -758,6 +841,7 @@ void native_legacy_display_late_probe(void) {
                           (unsigned long long)video.v_rowBytes);
                     muyu_buttons27_start();
                     startLogoStatus();
+                    startTouchLatency();
                     muyu_touch27_start();
                     return;
                 }

@@ -63,6 +63,7 @@ extern const uint32_t native_touch_firmware_size __attribute__((weak_import));
 
 #define NVT_LOG(...) do {IOLog("NATIVE-NVT " __VA_ARGS__); IOLog("\n");} while (0)
 #ifdef MUYU_TOUCH27
+#include "Touch27Latency.h"
 extern "C" void muyu_touch27_bus_status(int, const uint8_t *);
 extern "C" void muyu_touch27_raw_frame(int);
 extern "C" void muyu_touch27_poll(nvt_poll_result, unsigned, unsigned);
@@ -396,6 +397,9 @@ void NativeNovatekTouch::pump() {
     unsigned lastCounter = 0xffffffffu;
     unsigned frames = 0, contactsSeen = 0, published = 0, errors = 0, lastLog = 0;
     bool down = false;
+#ifdef MUYU_TOUCH27
+    uint64_t previousMatrix = 0;
+#endif
     NVT_LOG("pumping at %u kHz", TM_SPI_HZ / 1000);
     TOUCH_STAGE(9, nullptr);
     while (!__atomic_load_n(&quit, __ATOMIC_ACQUIRE)) {
@@ -416,7 +420,15 @@ void NativeNovatekTouch::pump() {
         if (peekResult != NVT_POLL_MATRIX) {
             TOUCH_POLL(peekResult, counter, type); IOSleep(2); continue;
         }
-        if (nvt_read_frame(&chip, frame) || !nvt_frame_header_valid(frame)) {
+#ifdef MUYU_TOUCH27
+        const uint64_t readStart = muyu_touch27_latency_clock();
+#endif
+        const int readError = nvt_read_frame(&chip, frame);
+#ifdef MUYU_TOUCH27
+        const uint64_t readEnd = (readStart || previousMatrix) ? muyu_touch27_latency_now() : 0;
+        if (readEnd) muyu_touch27_latency_sample(Touch27Read, readStart, readEnd);
+#endif
+        if (readError || !nvt_frame_header_valid(frame)) {
             ++errors; TOUCH_FRAME(0); TOUCH_POLL(NVT_POLL_BAD_READ, counter, type); IOSleep(2); continue;
         }
         // The controller may advance between the peek and the full read. Use
@@ -430,8 +442,18 @@ void NativeNovatekTouch::pump() {
         TOUCH_POLL(NVT_POLL_MATRIX, readCounter, readType);
         TOUCH_FRAME(1);
         ++frames;
+#ifdef MUYU_TOUCH27
+        const uint64_t decodeStart = muyu_touch27_latency_clock();
+        if (readEnd) {
+            muyu_touch27_latency_sample(Touch27MatrixGap, previousMatrix, readEnd);
+            previousMatrix = readStart ? readEnd : 0;
+        }
+#endif
         nvt_frame_matrix(frame, matrix);
         const int n = nvt_touch_process(core, matrix, readType, contacts, NVT_SLOTS);
+#ifdef MUYU_TOUCH27
+        if (decodeStart) muyu_touch27_latency_sample(Touch27Decode, decodeStart, muyu_touch27_latency_now());
+#endif
         TOUCH_BASELINE(readType, core->have_reference != 0, core->startup_count);
         if (n > 0) {
             ++contactsSeen;
