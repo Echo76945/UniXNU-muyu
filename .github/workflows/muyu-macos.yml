@@ -116,7 +116,7 @@ jobs:
       SOURCE_REF: 2c0b7ad6b07b9f64206991ee0647a29cb0ec7b0a
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: cdab482a3e4906f6e3e13d092000c7b8f14402f6
-      LOGO_DEVICE_REF: d2bb7cda345fd04951c8d91851a80cfd34b598a2
+      LOGO_DEVICE_REF: 87190b8ec209e6ba11f467ab196911b95c5fb739
       GOP_REF: f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
@@ -470,6 +470,8 @@ jobs:
           python3 device/scripts/muyu_touch27_input.py "$fw"
           clang++ -std=c++17 -Wall -Wextra -Werror device/scripts/test-muyu-touch27.cpp -o "$RUNNER_TEMP/muyu-touch27-test"
           "$RUNNER_TEMP/muyu-touch27-test"
+          clang++ -std=c++17 -Wall -Wextra -Werror device/scripts/test-muyu-touch27-latency.cpp -o "$RUNNER_TEMP/muyu-touch27-latency-test"
+          "$RUNNER_TEMP/muyu-touch27-latency-test"
           nvt=device/drivers/ShengNovatekTouch
           clang -std=c11 -Wall -Wextra -Werror "$nvt/NvtProtocol.c" "$nvt/Test/nvt-protocol.c" -o "$RUNNER_TEMP/muyu-nvt-protocol-test"
           "$RUNNER_TEMP/muyu-nvt-protocol-test" "$fw"
@@ -495,7 +497,7 @@ jobs:
         env:
           WORK: ${{ steps.check.outputs.work }}
         run: |
-          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report --userland --prelink-data --launch-policy --display-trace --gui-sigbus --logo-status --logo-receiver-workloop --logo-ui-history --button-profile --touch
+          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report --userland --prelink-data --launch-policy --display-trace --gui-sigbus --logo-status --logo-receiver-workloop --logo-ui-history --button-profile --touch --touch-latency
           python3 device/scripts/gen-muyu-owner-identity.py --check --kernel "$WORK/kernel/kernel.macho"
 
       - name: Build userdata
