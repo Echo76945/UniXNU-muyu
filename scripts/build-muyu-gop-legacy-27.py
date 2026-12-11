@@ -275,9 +275,11 @@ asm.write_text(text)
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', asm, '-o', OUT / 'original-bindings.o'])
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'original-addresses.S', '-o', OUT / 'original-addresses.o'])
-llvm = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin'
+objcopy = os.environ.get('MUYU_LLVM_OBJCOPY')
+if not objcopy:
+    objcopy = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin/llvm-objcopy'
 late = OUT / 'NativeLegacyDisplay.late.o'
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
+run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
 
 # The board probe and the owned support code, compiled with the kernel's own C++ flags.
 r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
@@ -365,7 +367,7 @@ for src, dst in zip(process_sources, process_objects):
 subprocess.run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeGOPPresenter'], check=True, timeout=300)
 gop = ROOT / 'build/native-gop-presenter'
 gop_late = gop / 'NativeGOPPresenter.late.o'
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
+run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
      gop / 'NativeGOPPresenter.o', gop_late])
 
 # Bind only the Muyu button service, without the old touch or synthetic-key device.
@@ -408,7 +410,7 @@ for src in touch_c:
 nvt_obj, nvt_late = OUT / 'NativeNovatekTouch.o', OUT / 'NativeNovatekTouch.late.o'
 compile_cpp(nvt_dir / 'NativeNovatekTouch.cpp', nvt_obj, '-DMUYU_TOUCH27=1', '-I', str(geni_dir),
             '-I', str(source.parent), '-Wno-deprecated-declarations')
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeNovatekTouch.cpp',
+run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeNovatekTouch.cpp',
      nvt_obj, nvt_late])
 touch_objects.append(nvt_late)
 compile_cpp(buttons_source, buttons_obj, '-Wno-deprecated-declarations', '-I', str(hid_include),
@@ -473,7 +475,7 @@ for stem, contents in (('hid-bindings', hid_text), ('hid-addresses', hid_address
     hid_objects.append(OUT / (stem + '.o'))
     run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', hid_asm, '-o', hid_objects[-1]])
 buttons_late = OUT / 'Buttons27.late.o'
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_Buttons27.cpp',
+run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_Buttons27.cpp',
      buttons_obj, buttons_late])
 hid_report = dict(source_pin=hid_pin, fixture_sha256=sha(hid_fixture), object_sha256=sha(buttons_obj),
                   button_profile='telephony-phone',
