@@ -116,7 +116,7 @@ jobs:
       SOURCE_REF: 2c0b7ad6b07b9f64206991ee0647a29cb0ec7b0a
       DEVICE_REPOSITORY: Echo76945/UniXNU-muyu
       DEVICE_REF: cdab482a3e4906f6e3e13d092000c7b8f14402f6
-      LOGO_DEVICE_REF: df23c6dee6ce4470a1a4cff78a47bd88c73999d1
+      LOGO_DEVICE_REF: d2bb7cda345fd04951c8d91851a80cfd34b598a2
       GOP_REF: f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa
       DATA_SEED_REPOSITORY: ${{ github.repository }}
     steps:
@@ -252,7 +252,13 @@ jobs:
               out.write(f'work={ctx.work}\n')
           PY
 
+      - name: Resolve host tools for the Muyu Logo kernel
+        if: inputs.defconfig == 'muyu-logo_defconfig' && inputs.steps == 'kernel'
+        timeout-minutes: 10
+        run: bash device/scripts/setup-muyu-logo-host-tools.sh
+
       - name: Install host tools
+        if: inputs.defconfig != 'muyu-logo_defconfig' || inputs.steps != 'kernel'
         run: |
           # cmake and ninja come with the image. Homebrew LLVM is keg-only and stays off PATH: the driver finds it for
           # the archive builders, and everything else uses Xcode's clang. LLD is a separate formula since LLVM 23;
@@ -315,10 +321,17 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk iphoneos --find mig
           clang --version | head -n 1
-          "$(brew --prefix llvm)/bin/clang" --version | head -n 1
           python3 --version
           missing=0
-          for tool in git make clang cmake ninja unifdef ld.lld mformat mcopy dtc xcodebuild openssl; do
+          tools=(git make clang cmake ninja unifdef xcodebuild openssl)
+          if [ "$DEFCONFIG" = muyu-logo_defconfig ] && [ "$STEPS" = kernel ]; then
+            test -x "$MUYU_LLVM_OBJCOPY"
+            tools+=(llvm-objcopy)
+          else
+            "$(brew --prefix llvm)/bin/clang" --version | head -n 1
+            tools+=(ld.lld mformat mcopy dtc)
+          fi
+          for tool in "${tools[@]}"; do
             path=$(command -v "$tool" || true)
             printf '%-10s %s\n' "$tool" "${path:-MISSING}"
             [ -n "$path" ] || missing=1
