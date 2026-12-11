@@ -258,7 +258,11 @@ class MuyuButtonsHID : public IOHIDDevice {
         auto *buffer = IOBufferMemoryDescriptor::withBytes(report.bytes, sizeof(report.bytes), kIODirectionNone);
         const IOReturn rc = buffer ? self->handleReport(buffer, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
-        if (reportStart) muyu_touch27_latency_sample(Touch27Hid, reportStart, muyu_touch27_latency_now());
+        if (reportStart) {
+            const auto done = muyu_touch27_latency_now();
+            muyu_touch27_latency_sample(Touch27Hid, reportStart, done);
+            if (rc == kIOReturnSuccess && report.ups && !report.count) muyu_touch27_latency_lift(done);
+        }
         touchSent.add();
         touchResult.set(rc);
         if (rc == kIOReturnSuccess) {

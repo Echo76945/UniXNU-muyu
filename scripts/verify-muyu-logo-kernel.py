@@ -355,6 +355,12 @@ def verify(kernel, prelink, build):
                 for marker in (b'muyu-touch-latency\0', b'MUYU LATENCY (ms):', b'HID gate\0', b'GOP copy\0'):
                     if marker not in data:
                         raise ValueError(f'Missing touchscreen latency diagnostic {marker!r}')
+                if 'swap_timing' in build['muyu_touch27']:
+                    expected_touch['swap_timing'] = 'request-paired-copy-retire-timeout'
+                    for marker in (b'Lift to next validate\0', b'Validate to copy\0', b'Copy to retire\0',
+                                   b'SWAP timeouts='):
+                        if marker not in data:
+                            raise ValueError(f'Missing swap timing diagnostic {marker!r}')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}
@@ -372,6 +378,9 @@ def verify(kernel, prelink, build):
                 required.add('_muyu_touch27_point_begin')
             if 'latency' in expected_touch:
                 required |= {'_muyu_touch27_latency_arm', '_muyu_touch27_latency_clock', '_muyu_touch27_latency_sample'}
+            if 'swap_timing' in expected_touch:
+                required |= {'_muyu_touch27_latency_lift', '_muyu_touch27_latency_retiring',
+                             '_native_legacy_swap_timeouts'}
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))
@@ -411,6 +420,7 @@ def main():
     parser.add_argument('--button-profile', action='store_true', help='Require the native physical button match and no-frame status')
     parser.add_argument('--touch', action='store_true', help='Require the verified Novatek transport and firmware')
     parser.add_argument('--touch-latency', action='store_true', help='Require the linked touch and display stage telemetry')
+    parser.add_argument('--swap-timing', action='store_true', help='Require M6-D request-paired display telemetry')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -428,6 +438,8 @@ def main():
         raise SystemExit('The kernel has no verified 24A446 touch driver')
     if args.touch_latency and report.get('muyu_touch27', {}).get('latency') != 'windowed-stage-histograms':
         raise SystemExit('The kernel has no verified touch latency telemetry')
+    if args.swap_timing and report.get('muyu_touch27', {}).get('swap_timing') != 'request-paired-copy-retire-timeout':
+        raise SystemExit('The kernel has no verified request-paired swap telemetry')
     if args.button_delivery:
         try:
             report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')
