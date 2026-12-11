@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a firmware-only O81 Tianma test from the verified 24A446 boot."""
+"""Package an O81 Tianma test from a verified 24A446 boot or kernel build."""
 import argparse
 import json
 from pathlib import Path
@@ -16,6 +16,8 @@ SCRIPTS = Path(__file__).resolve().parent
 BOOT = 'muyu-m5-24A446-gop-v0.img'
 BASE_BOOT = '7337ccac5f801193628c11f6ada83e3e10d4d0a0a01ec976eabf5b0a89845fa4'
 BASE_KERNEL = 'ee1093757a6fb168bd9d374f30762470a527809d49526f899520892f432f988f'
+QUIET_BOOT = '6245997760e88e487915973bbff52cd9876a2f279b4bb215f3045fb25a1314ee'
+QUIET_KERNEL = 'd3d73c693f1676ff78c51b86dc8a97ccfde75eede5a8b72dbe5cacdcd8bcff36'
 TM_FIRMWARE = '24aea6aef2970b641ec716522cebdc81500594cb53574b6c3587b2f061913084'
 
 
@@ -38,22 +40,39 @@ def main():
     parser.add_argument('firmware', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--seal-script', type=Path, required=True)
+    parser.add_argument('--verified-work', type=Path,
+                        help='Use the verified CI kernel with the quiet Tianma boot as the template')
     args = parser.parse_args()
     display = runpy.run_path(str(SCRIPTS / 'prepare-muyu-display-v0.py'))
     entry = runpy.run_path(str(SCRIPTS / 'prepare-m5-entry-probe.py'))
     sha = display['sha']
     boot = (args.baseline / BOOT).read_bytes()
     firmware = args.firmware.read_bytes()
-    if sha(boot) != BASE_BOOT or len(firmware) != FIRMWARE_BYTES or sha(firmware) != TM_FIRMWARE:
+    baseline_boot = QUIET_BOOT if args.verified_work else BASE_BOOT
+    baseline_kernel = QUIET_KERNEL if args.verified_work else BASE_KERNEL
+    if sha(boot) != baseline_boot or len(firmware) != FIRMWARE_BYTES or sha(firmware) != TM_FIRMWARE:
         raise ValueError('Expected the pinned 24A446 boot and O81 Tianma firmware')
 
     fat = entry['Fat32'](args.baseline / 'payload.img')
     original = bytes(fat.data)
     kernel_path, seal_path = display['KERNEL'], display['HMAC_FILE']
-    kernel = fat.read_file(kernel_path)
+    original_kernel = fat.read_file(kernel_path)
     original_seal = fat.read_file(seal_path)
-    if sha(kernel) != BASE_KERNEL or json.loads(original_seal)['kernel_sha256'] != BASE_KERNEL:
+    if sha(original_kernel) != baseline_kernel or json.loads(original_seal)['kernel_sha256'] != baseline_kernel:
         raise ValueError('Expected the verified touchscreen liveness kernel')
+    kernel = original_kernel
+    if args.verified_work:
+        verify = runpy.run_path(str(SCRIPTS / 'verify-muyu-logo-kernel.py'))['verify']
+        source = args.verified_work / 'kernel'
+        linked = source / 'kernel.macho'
+        report = verify(linked, json.loads((source / 'kernel.json').read_bytes()),
+                        json.loads((source / 'gop-build-report.json').read_bytes()))
+        exported = json.loads((source / 'muyu-logo-verification.json').read_bytes())
+        if ('muyu_touch27' not in report or any(exported.get(key) != value for key, value in report.items())):
+            raise ValueError('Verified CI report does not match the linked touchscreen kernel')
+        kernel = linked.read_bytes()
+        if sha(kernel) != report['kernel_sha256']:
+            raise ValueError('The linked kernel changed after verification')
     start = firmware_offset(kernel, FIRMWARE_SHA256, sha)
     end = start + FIRMWARE_BYTES
     menu = tomllib.loads(fat.read_file(display['CONFIG']).decode())
@@ -61,8 +80,9 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         candidate, seal = display['seal'](kernel[:start] + firmware + kernel[end:],
                                           args.seal_script, console['args'], Path(directory))
-    if (candidate[:start] != kernel[:start] or candidate[end:] != kernel[end:]
-            or firmware_offset(candidate, TM_FIRMWARE, sha) != start):
+    if firmware_offset(candidate, TM_FIRMWARE, sha) != start:
+        raise ValueError('Unexpected change to the linked firmware location')
+    if not args.verified_work and (candidate[:start] != kernel[:start] or candidate[end:] != kernel[end:]):
         raise ValueError('Unexpected change outside the firmware data')
 
     fat.write_file(kernel_path, candidate)
@@ -74,7 +94,7 @@ def main():
     checked = entry['Fat32'](payload_path)
     if checked.read_file(kernel_path) != candidate or checked.read_file(seal_path) != seal:
         raise ValueError('Packed firmware or integrity record did not round-trip')
-    checked.write_file(kernel_path, kernel)
+    checked.write_file(kernel_path, original_kernel)
     checked.write_file(seal_path, original_seal)
     if checked.data != original:
         raise ValueError('Unexpected FAT change outside the kernel and integrity record')
@@ -85,7 +105,7 @@ def main():
     if (packed[:576] != boot[:576] or packed[596:ramdisk] != boot[596:ramdisk]
             or packed[ramdisk:] != payload):
         raise ValueError('Unexpected boot change outside the image ID and payload')
-    report.update(baseline_boot_sha256=BASE_BOOT, kernel_sha256=sha(candidate),
+    report.update(baseline_boot_sha256=baseline_boot, linked_kernel_sha256=sha(kernel), kernel_sha256=sha(candidate),
                   payload_sha256=sha(payload), firmware_sha256=TM_FIRMWARE,
                   firmware_file_offset=hex(start), firmware_bytes=len(firmware))
     text = json.dumps(report, indent=2) + '\n'
