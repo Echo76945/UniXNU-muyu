@@ -361,6 +361,11 @@ def verify(kernel, prelink, build):
                                    b'SWAP timeouts='):
                         if marker not in data:
                             raise ValueError(f'Missing swap timing diagnostic {marker!r}')
+                    if 'lift_trace' in build['muyu_touch27']:
+                        expected_touch['lift_trace'] = 'bounded-queue-and-display-milestones'
+                        for marker in (b'Arm to first copy:', b'Lift timeline (ms after release;', b'Q busy/empty='):
+                            if marker not in data:
+                                raise ValueError(f'Missing lift timeline diagnostic {marker!r}')
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}
@@ -381,6 +386,8 @@ def verify(kernel, prelink, build):
             if 'swap_timing' in expected_touch:
                 required |= {'_muyu_touch27_latency_lift', '_muyu_touch27_latency_retiring',
                              '_native_legacy_swap_timeouts'}
+            if 'lift_trace' in expected_touch:
+                required.add('_muyu_touch27_latency_queue')
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))
@@ -421,6 +428,7 @@ def main():
     parser.add_argument('--touch', action='store_true', help='Require the verified Novatek transport and firmware')
     parser.add_argument('--touch-latency', action='store_true', help='Require the linked touch and display stage telemetry')
     parser.add_argument('--swap-timing', action='store_true', help='Require M6-D request-paired display telemetry')
+    parser.add_argument('--lift-trace', action='store_true', help='Require the bounded input and display timeline')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -440,6 +448,8 @@ def main():
         raise SystemExit('The kernel has no verified touch latency telemetry')
     if args.swap_timing and report.get('muyu_touch27', {}).get('swap_timing') != 'request-paired-copy-retire-timeout':
         raise SystemExit('The kernel has no verified request-paired swap telemetry')
+    if args.lift_trace and report.get('muyu_touch27', {}).get('lift_trace') != 'bounded-queue-and-display-milestones':
+        raise SystemExit('The kernel has no verified lift timeline')
     if args.button_delivery:
         try:
             report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')

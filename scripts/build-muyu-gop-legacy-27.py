@@ -512,6 +512,7 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
         sampling='native-point-table', event_service='integrated-touchscreen',
         primary_usage='digitizer-first', observer='native-event-client',
         delivery='backboard-queue-snapshot', liveness='point-and-hid-progress',
-        latency='windowed-stage-histograms', swap_timing='request-paired-copy-retire-timeout')), indent=2) + '\n')
+        latency='windowed-stage-histograms', swap_timing='request-paired-copy-retire-timeout',
+        lift_trace='bounded-queue-and-display-milestones')), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

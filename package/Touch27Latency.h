@@ -15,6 +15,47 @@ inline bool inWindow(uint64_t start, uint64_t now) {
     return start && now >= start && now - start < windowNs;
 }
 
+enum Milestone : unsigned { QueuePending, QueueEmpty, MethodIn, MethodOut, ValidateIn, ValidateOK, CopyOK, MilestoneCount };
+
+// One HID producer publishes immutable lift timestamps; independent observers record only times, not input contents.
+struct LiftTrace {
+    static constexpr unsigned capacity = 4;
+    struct Row { uint64_t lift, first[MilestoneCount]; };
+    Row rows[capacity]{};
+    unsigned published = 0;
+
+    unsigned count() const { return __atomic_load_n(&published, __ATOMIC_ACQUIRE); }
+
+    void lift(uint64_t at) {
+        const unsigned n = __atomic_load_n(&published, __ATOMIC_RELAXED);
+        if (!at || n > capacity) return;
+        if (n < capacity) rows[n].lift = at;
+        __atomic_store_n(&published, n + 1, __ATOMIC_RELEASE);
+    }
+
+    // A queue snapshot spans [begin,end]. Do not attribute a snapshot begun before this lift to it.
+    void mark(Milestone stage, uint64_t begin, uint64_t end) {
+        const unsigned n = count();
+        if (!n || n > capacity || stage >= MilestoneCount || end < begin) return;
+        auto &row = rows[n - 1];
+        if (begin < row.lift) return;
+        auto &cell = row.first[stage];
+        uint64_t before = __atomic_load_n(&cell, __ATOMIC_RELAXED);
+        while ((!before || end < before) &&
+               !__atomic_compare_exchange_n(&cell, &before, end, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    }
+
+    Row read(unsigned index) const {
+        if (index >= capacity || index >= count()) return {};
+        const auto &row = rows[index];
+        Row snapshot{};
+        snapshot.lift = row.lift;
+        for (unsigned i = 0; i < MilestoneCount; ++i)
+            snapshot.first[i] = __atomic_load_n(&row.first[i], __ATOMIC_RELAXED);
+        return snapshot;
+    }
+};
+
 // Used under the display work-loop gate. Do not pair by order: more than one request can be pending.
 struct SwapTiming {
     struct Entry { const void *request; uint64_t validated, copied; };
@@ -108,3 +149,4 @@ extern "C" uint64_t muyu_touch27_latency_clock();
 extern "C" uint64_t muyu_touch27_latency_now();
 extern "C" void muyu_touch27_latency_sample(Touch27Stage, uint64_t, uint64_t);
 extern "C" void muyu_touch27_latency_lift(uint64_t);
+extern "C" void muyu_touch27_latency_queue(uint64_t, int, int);
