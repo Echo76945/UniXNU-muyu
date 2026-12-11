@@ -43,8 +43,9 @@ class Volume:
         self.root_cluster = struct.unpack_from('<I', bpb, 0x2C)[0]
         self.cluster_bytes = self.bytes_per_sector * self.sectors_per_cluster
         self.fat_at = base + self.reserved * self.bytes_per_sector
-        self.data_at = base + (self.reserved + self.fats * self.fat_sectors) * self.bytes_per_sector
-        self.root_at = self.data_at + (self.root_entries * 32 + self.bytes_per_sector - 1) // self.bytes_per_sector * self.bytes_per_sector
+        self.root_at = base + (self.reserved + self.fats * self.fat_sectors) * self.bytes_per_sector
+        root_sectors = (self.root_entries * 32 + self.bytes_per_sector - 1) // self.bytes_per_sector
+        self.data_at = self.root_at + root_sectors * self.bytes_per_sector
         self.bits = 32 if self.fat_sectors == struct.unpack_from('<I', bpb, 0x24)[0] and struct.unpack_from('<I', bpb, 0x24)[0] else 16
 
     def sane(self):

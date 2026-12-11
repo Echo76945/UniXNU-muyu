@@ -23,6 +23,33 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def verify_boot_v0(boot, payload):
+    transport = load_script('compose-m5-v0-transport.py')
+    page = transport.PAGE_SIZE
+    if len(boot) < page or boot[:8] != b'ANDROID!':
+        raise SystemExit('Missing v0 Android boot header')
+    kernel_size = struct.unpack_from('<I', boot, 8)[0]
+    expected_header = (
+        kernel_size, transport.KERNEL_ADDRESS, len(payload), transport.RAMDISK_ADDRESS,
+        0, 0, transport.TAGS_ADDRESS, page, 0, 0,
+    )
+    if struct.unpack_from('<10I', boot, 8) != expected_header:
+        raise SystemExit('Unexpected M5 v0 boot header fields')
+    kernel_end = page + kernel_size
+    ramdisk_offset = transport.align(kernel_end)
+    kernel = boot[page:kernel_end]
+    if len(kernel) != transport.EXPECTED_KERNEL_BYTES or sha256(kernel) != transport.EXPECTED_KERNEL_SHA256:
+        raise SystemExit('v0 boot kernel does not match the known-good UEFI field')
+    if (any(boot[48:576]) or any(boot[596:page]) or any(boot[kernel_end:ramdisk_offset])
+            or len(boot) != ramdisk_offset + transport.align(len(payload))):
+        raise SystemExit('Unexpected v0 boot padding, text, or length')
+    ramdisk_end = ramdisk_offset + len(payload)
+    if boot[ramdisk_offset:ramdisk_end] != payload or any(boot[ramdisk_end:]):
+        raise SystemExit('v0 boot ramdisk does not round-trip')
+    if boot[576:596] != transport.boot_image_id(kernel, payload):
+        raise SystemExit('v0 boot image ID does not match the kernel and ramdisk')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--payload', required=True, type=Path)
@@ -46,12 +73,15 @@ def main():
         raise SystemExit('Boot image has no Android magic')
     kernel_size, ramdisk_size = struct.unpack_from('<II', boot, 8)
     header_size, header_version = struct.unpack_from('<II', boot, 20)[0], struct.unpack_from('<I', boot, 40)[0]
-    if (header_version, header_size) != (4, 1584):
+    if header_version == 0:
+        verify_boot_v0(boot, payload)
+    elif (header_version, header_size) == (4, 1584):
+        kernel_offset = prepare.align(header_size, 4096)
+        ramdisk_offset = prepare.align(kernel_offset + kernel_size, 4096)
+        if boot[ramdisk_offset:ramdisk_offset + ramdisk_size] != payload:
+            raise SystemExit('Boot ramdisk is not byte-identical to the payload')
+    else:
         raise SystemExit(f'Unexpected boot header v{header_version}/{header_size}')
-    kernel_offset = prepare.align(header_size, 4096)
-    ramdisk_offset = prepare.align(kernel_offset + kernel_size, 4096)
-    if boot[ramdisk_offset:ramdisk_offset + ramdisk_size] != payload:
-        raise SystemExit('Boot ramdisk is not byte-identical to the payload')
 
     data = bytearray(kernel)
     patch.load_segments(data)

@@ -88,6 +88,7 @@ class Fat32:
         return base + ('.' + extension if extension else '')
 
     def entries(self, cluster):
+        chain = self.chain(cluster)
         raw = self.read_chain(cluster)
         long_name = ''
         result = {}
@@ -113,7 +114,7 @@ class Fat32:
                 'attributes': attributes,
                 'cluster': high << 16 | low,
                 'size': struct.unpack_from('<I', entry, 28)[0],
-                'entry_offset': self.cluster_offset(cluster) + offset % self.cluster_bytes,
+                'entry_offset': self.cluster_offset(chain[offset // self.cluster_bytes]) + offset % self.cluster_bytes,
             }
         return result
 

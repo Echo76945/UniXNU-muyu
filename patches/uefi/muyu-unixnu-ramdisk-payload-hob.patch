@@ -1,0 +1,64 @@
+diff --git a/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c b/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
+--- a/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
++++ b/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
+@@ -212,6 +212,8 @@ PublishInitrd (
+   UINT64      Start;
+   UINT64      End;
+   EFI_HANDLE  Handle;
++  EFI_HOB_GUID_TYPE  *EntryHob;
++  CONST UINT64       *EntryArgs;
+
+   Chosen = FdtPathOffset (Fdt, "/chosen");
+   if (Chosen < 0) {
+     DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: no /chosen\n"));
+     return;
+   }
+
+-  StartProp = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
+-  EndProp   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
+-  if ((StartProp == NULL) || (EndProp == NULL) ||
+-      ((StartLength != 4) && (StartLength != 8)) || ((EndLength != 4) && (EndLength != 8)))
+-  {
+-    DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: no initrd in /chosen\n"));
+-    return;
+-  }
+-
+-  Start = ReadCells (StartProp, StartLength / 4);
+-  End   = ReadCells (EndProp, EndLength / 4);
++  EntryHob = GetFirstGuidHob (&mEntryArgHobGuid);
++  if ((EntryHob != NULL) && (GET_GUID_HOB_DATA_SIZE (EntryHob) >= 3 * sizeof (UINT64))) {
++    EntryArgs = (CONST UINT64 *)GET_GUID_HOB_DATA (EntryHob);
++    if ((EntryArgs[1] != 0) && (EntryArgs[2] != 0)) {
++      if ((EntryArgs[2] > 94ULL * 1024 * 1024) ||
++          (EntryArgs[1] > MAX_UINT64 - EntryArgs[2]) ||
++          (EntryArgs[1] < 0xA8000000) ||
++          (EntryArgs[1] + EntryArgs[2] > 0xAE000000) ||
++          ((EntryArgs[1] & 0xFFF) != 0) || ((EntryArgs[2] & 0xFFF) != 0)) {
++        DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: payload HOB range rejected\n"));
++        return;
++      }
++      Start = EntryArgs[1];
++      End   = Start + EntryArgs[2];
++    } else {
++      StartProp = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
++      EndProp   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
++      if ((StartProp == NULL) || (EndProp == NULL) ||
++          ((StartLength != 4) && (StartLength != 8)) || ((EndLength != 4) && (EndLength != 8))) {
++        DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: no initrd in /chosen\n"));
++        return;
++      }
++      Start = ReadCells (StartProp, StartLength / 4);
++      End   = ReadCells (EndProp, EndLength / 4);
++    }
++  } else {
++    StartProp = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
++    EndProp   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
++    if ((StartProp == NULL) || (EndProp == NULL) ||
++        ((StartLength != 4) && (StartLength != 8)) || ((EndLength != 4) && (EndLength != 8))) {
++      DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: no initrd in /chosen\n"));
++      return;
++    }
++    Start = ReadCells (StartProp, StartLength / 4);
++    End   = ReadCells (EndProp, EndLength / 4);
++  }
+   if (End <= Start) {

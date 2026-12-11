@@ -1,0 +1,43 @@
+diff --git a/scripts/unixnu/bootimg.py b/scripts/unixnu/bootimg.py
+--- a/scripts/unixnu/bootimg.py
++++ b/scripts/unixnu/bootimg.py
+@@ -8,6 +8,7 @@ import gzip
+ import hashlib
+ import json
++import os
+ import shutil
+ import struct
+ import tempfile
+@@ -24,6 +25,9 @@ DEFAULTS = {'header_version': 0, 'base': 0, 'kernel_offset': 0x8000, 'tags_offset': 0x1e00000, 'pagesize': 4096}
+ MKBOOTIMG_FLAGS = ('base', 'kernel_offset', 'tags_offset', 'pagesize', 'header_version', 'os_version',
+                    'os_patch_level', 'ramdisk_offset', 'second_offset', 'cmdline')
++M5_PAYLOAD_BASE = 0xA8000000
++M5_PAYLOAD_MAX = 94 * 1024 * 1024
++M5_FD_BASE = 0xA7100000
+
+
+@@ -28,11 +32,23 @@ def compile_shim(uefi, base, size, requires_header, scratch):
+     if not source.is_file():
+         raise Error(f'{source} missing: --uefi must be a Mu-Silicium checkout')
+     obj = scratch / 'shim.o'
++    payload_size = int(os.environ.get('UNIXNU_MUYU_PAYLOAD_SIZE', '0'))
++    payload_base = int(os.environ.get('UNIXNU_MUYU_PAYLOAD_BASE', hex(M5_PAYLOAD_BASE)), 0)
++    if payload_size < 0 or payload_size > M5_PAYLOAD_MAX or payload_size % 4096:
++        raise Error(f'Muyu payload size must be page-aligned and <= {M5_PAYLOAD_MAX} bytes')
++    if payload_size and (payload_base != M5_PAYLOAD_BASE or payload_base + payload_size > 0xAE000000):
++        raise Error('Muyu payload destination is outside the statically reserved payload window')
+     run([clang, '--target=aarch64-none-elf', '-c', f'-DFD_BASE={base}', f'-DFD_SIZE={size}',
++         f'-DPAYLOAD_BASE={payload_base}', f'-DPAYLOAD_SIZE={payload_size}',
+          f'-DREQUIRES_KERNEL_HEADER={int(requires_header)}', source, '-o', obj], capture=True)
+@@ -41,8 +57,9 @@ def compile_shim(uefi, base, size, requires_header, scratch):
+     offset = next((int(line.split()[0], 16) for line in symbols.splitlines() if line.endswith(' _Payload')), None)
+     if offset != len(shim):
+         raise Error('a literal pool or padding separates the _Payload label from the appended firmware volume')
+-    if requires_header and (shim[56:60] != b'ARMd' or struct.unpack_from('<QQ', shim, 8) != (base, len(shim) + size)):
++    if requires_header and (shim[56:60] != b'ARMd' or struct.unpack_from('<QQ', shim, 8) != (base, len(shim) + size + payload_size)):
+         raise Error('the ARM64 image header does not describe the shim plus the firmware volume')
+     return shim
+@@ -106,7 +123,8 @@ def build(ctx, uefi, fd, dtb, ramdisk=None, output=None):
+-        combined = shim + firmware
++        payload_size = int(os.environ.get('UNIXNU_MUYU_PAYLOAD_SIZE', '0'))
++        combined = shim + firmware + (bytes(payload_size) if payload_size else b'')
