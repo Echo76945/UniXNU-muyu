@@ -12,6 +12,7 @@
 #include <libkern/c++/OSData.h>
 #include <kern/task.h>
 #include "OriginalLegacyFramebufferABI.h"
+#include "SmpS0Probe.h"
 #include "Touch27Latency.h"
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
@@ -239,6 +240,85 @@ static bool bindLogoStatusPanel(bp_display &panel) {
     return true;
 }
 
+static bp_display s0Panel;
+static IOWorkLoop *s0Loop;
+static unsigned s0Enabled;
+static bool s0CopyObserved;
+static uint64_t s0FirstAt, s0TouchAt;
+static MuyuS0Window s0Window;
+static muyu_s0_cpu_snapshot s0Samples[2];
+
+static void startS0Observation() {
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("muyu-s0-diag", &enabled, sizeof(enabled)) || enabled != 1 ||
+        !bindLogoStatusPanel(s0Panel)) return;
+    unsigned logoStatus = 0;
+    if (PE_parse_boot_argn("muyu-logo-status", &logoStatus, sizeof(logoStatus)) && logoStatus == 1) return;
+    auto *loop = activeLegacyDisplay->getWorkLoop();
+    if (!loop) return;
+    s0Panel.width = s0Panel.width > 594 ? 594 : s0Panel.width;
+    s0Panel.scale = 1;
+    if (s0Panel.width < 570 || s0Panel.height <= 36 * 14) return;
+    s0Loop = loop;
+    __atomic_store_n(&s0Enabled, 1u, __ATOMIC_RELEASE);
+}
+
+static void drawS0Sample(const muyu_s0_cpu_snapshot &s, unsigned row, char label, uint64_t elapsedMs) {
+    char text[BP_COLS];
+    snprintf(text, sizeof(text), "%c +%llu ms online=%u boot/cpu=%d/%d ArmCpu/GIC=%u/%u SMP/secondary=%u/%u",
+             label, (unsigned long long)elapsedMs, s.online, s.boot_cpu, s.current_cpu,
+             s.armcpu_registered, s.gic_ready, s.smp_requested, s.secondary_started);
+    bp_line_bg(&s0Panel, row++, text, 0xffffff, 0x202020);
+    snprintf(text, sizeof(text), "IRQ phase=%u max-drain=%u long=%llu unhandled=%llu IPI tx/rx=%llu/%llu",
+             s.irq_phase, s.longest_drain, (unsigned long long)s.long_drains, (unsigned long long)s.unhandled_spi,
+             (unsigned long long)s.ipi_sent, (unsigned long long)s.ipi_received);
+    bp_line_bg(&s0Panel, row++, text, 0xffffff, 0x202020);
+    if (!s.cpu_context_valid) {
+        bp_line_bg(&s0Panel, row, "Boot CPU register and stack snapshot unavailable", 0xffffff, 0x202020);
+        return;
+    }
+    snprintf(text, sizeof(text), "MPIDR=%016llx VBAR=%016llx TTBR1=%016llx DAIF=%llx",
+             (unsigned long long)s.mpidr, (unsigned long long)s.vbar, (unsigned long long)s.ttbr1,
+             (unsigned long long)s.daif);
+    bp_line_bg(&s0Panel, row++, text, 0xffffff, 0x202020);
+    snprintf(text, sizeof(text), "CPU data=%016llx IRQ stack=%016llx EXC stack=%016llx",
+             (unsigned long long)s.cpu_data, (unsigned long long)s.irq_stack_top,
+             (unsigned long long)s.exception_stack_top);
+    bp_line_bg(&s0Panel, row++, text, 0xffffff, 0x202020);
+    snprintf(text, sizeof(text), "CNTVCT=%llu CNTFRQ=%llu boot Timer IRQ=%u",
+             (unsigned long long)s.cntvct, (unsigned long long)s.cntfrq, s.timer_on_boot_cpu);
+    bp_line_bg(&s0Panel, row++, text, 0xffffff, 0x202020);
+    snprintf(text, sizeof(text), "CNTV_CTL=%llx CNTV_CVAL=%llu", (unsigned long long)s.cntv_ctl,
+             (unsigned long long)s.cntv_cval);
+    bp_line_bg(&s0Panel, row, text, 0xffffff, 0x202020);
+}
+
+// A successful swap replaces the pixels. Sample twice on the existing
+// display gate and repaint only during the bounded result window.
+extern "C" __attribute__((noinline)) void muyu_s0_cpu_present(void) {
+    if (!__atomic_load_n(&s0Enabled, __ATOMIC_ACQUIRE) || !s0Loop->inGate() || !s0CopyObserved) return;
+    s0CopyObserved = false;
+    const uint64_t touch = __atomic_load_n(&s0TouchAt, __ATOMIC_ACQUIRE);
+    if (s0Window.first && !touch) return;
+    const uint64_t now = muyu_touch27_latency_now();
+    switch (s0Window.frame(now, touch)) {
+        case MuyuS0Window::Wait: return;
+        case MuyuS0Window::First:
+            muyu_s0_cpu_sample(&s0Samples[0]);
+            __atomic_store_n(&s0FirstAt, now, __ATOMIC_RELEASE);
+            return;
+        case MuyuS0Window::Done: __atomic_store_n(&s0Enabled, 0u, __ATOMIC_RELEASE); return;
+        case MuyuS0Window::LastAndPaint: muyu_s0_cpu_sample(&s0Samples[1]); break;
+        case MuyuS0Window::Paint: break;
+    }
+    // Below the existing touch latency panel (rows 0-20).
+    memset(s0Panel.colors, 0, sizeof(s0Panel.colors));
+    bp_line_bg(&s0Panel, 23, "MUYU S0 CPU - two post-copy samples", 0xffffff, 0x202020);
+    drawS0Sample(s0Samples[0], 24, 'A', 0);
+    drawS0Sample(s0Samples[1], 30, 'B', (s0Window.last - s0Window.first) / 1000000);
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
 static unsigned touchLatencyEnabled;
 static uint64_t touchLatencyStart;
 static uint64_t touchLatencyLastLift;
@@ -258,6 +338,14 @@ extern "C" uint64_t muyu_touch27_latency_now() {
 }
 
 extern "C" void muyu_touch27_latency_arm() {
+    if (__atomic_load_n(&s0Enabled, __ATOMIC_ACQUIRE) && !__atomic_load_n(&s0TouchAt, __ATOMIC_RELAXED)) {
+        const uint64_t first = __atomic_load_n(&s0FirstAt, __ATOMIC_ACQUIRE);
+        if (first) {
+            const uint64_t at = muyu_touch27_latency_now();
+            if (MuyuS0Window::afterIdle(first, at))
+                __atomic_store_n(&s0TouchAt, at, __ATOMIC_RELEASE);
+        }
+    }
     if (!__atomic_load_n(&touchLatencyEnabled, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&touchLatencyStart, __ATOMIC_RELAXED)) return;
     // Only the Novatek pump publishes touch samples.
@@ -750,11 +838,13 @@ void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes) {
         if (native_legacy_copy_n <= 32)
             printf("muyu-fb: copy %u: %llu bytes in %llu us\n",(unsigned)native_legacy_copy_n,bytes,frequency?ticks*1000000/frequency:0);
     }
+    // The pinned GOP backend does not issue this callback for a black fill.
+    if (bytes && __atomic_load_n(&s0Enabled, __ATOMIC_ACQUIRE) && s0Loop->inGate()) s0CopyObserved = true;
 }
 __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,const void *request,uint64_t bytes) {
     native_legacy_transfer_calls=native_legacy_transfer_calls+1;
     touchLatencyTransfer(status,request);
-    if(status==kIOReturnSuccess) { native_legacy_swap_stage(2); touchLatencyPresent(); }
+    if(status==kIOReturnSuccess) { native_legacy_swap_stage(2); touchLatencyPresent(); muyu_s0_cpu_present(); }
     native_legacy_transfer_status=status;native_legacy_transfer_request=(uintptr_t)request;native_legacy_transfer_bytes=bytes;
     if (displayTrace) {
         if (status == kIOReturnSuccess) {
@@ -949,6 +1039,7 @@ void native_legacy_display_late_probe(void) {
                     muyu_buttons27_start();
                     startLogoStatus();
                     startTouchLatency();
+                    startS0Observation();
                     muyu_touch27_start();
                     return;
                 }

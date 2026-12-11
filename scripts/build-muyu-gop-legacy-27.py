@@ -366,6 +366,8 @@ process_sources = [source.with_name(name) for name in ('BootProcessProbe.c', 'Bo
 process_objects = [OUT / src.with_suffix('.o').name for src in process_sources]
 for src, dst in zip(process_sources, process_objects):
     compile_probe(process_record, src, dst, ['-mgeneral-regs-only', '-DMUYU_LINK_BOOT_UI_TRACE=1'])
+s0_object = OUT / 'SmpS0Probe.o'
+compile_probe(process_record, source.with_name('SmpS0Probe.c'), s0_object, ['-mgeneral-regs-only'])
 subprocess.run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeGOPPresenter'], check=True, timeout=300)
 gop = ROOT / 'build/native-gop-presenter'
 gop_late = gop / 'NativeGOPPresenter.late.o'
@@ -487,13 +489,14 @@ hid_report = dict(source_pin=hid_pin, fixture_sha256=sha(hid_fixture), object_sh
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
-     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late, *hid_objects, *touch_objects])
-for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, buttons_late, *touch_objects):
+     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, s0_object, buttons_late, *hid_objects, *touch_objects])
+for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, s0_object, buttons_late, *touch_objects):
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
 sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
 sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
 sources.extend((*process_sources, source.with_name('BootUiTraceCore.h'), source.with_name('BootUiTraceDetails.h')))
+sources.extend(source.with_name(name) for name in ('SmpS0Probe.c', 'SmpS0Probe.h'))
 sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), buttons_source.with_name('BootResetCore.h'),
                 hid_fixture, observer_fixture))
 sources.extend((*touch_c, nvt_dir / 'NativeNovatekTouch.cpp', nvt_dir / 'NativeNovatekTouch.h',

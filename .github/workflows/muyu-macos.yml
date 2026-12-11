@@ -472,6 +472,8 @@ jobs:
           "$RUNNER_TEMP/muyu-touch27-test"
           clang++ -std=c++17 -Wall -Wextra -Werror device/scripts/test-muyu-touch27-latency.cpp -o "$RUNNER_TEMP/muyu-touch27-latency-test"
           "$RUNNER_TEMP/muyu-touch27-latency-test"
+          clang++ -std=c++17 -Wall -Wextra -Werror device/scripts/test-muyu-s0-window.cpp -o "$RUNNER_TEMP/muyu-s0-window-test"
+          "$RUNNER_TEMP/muyu-s0-window-test"
           nvt=device/drivers/ShengNovatekTouch
           clang -std=c11 -Wall -Wextra -Werror "$nvt/NvtProtocol.c" "$nvt/Test/nvt-protocol.c" -o "$RUNNER_TEMP/muyu-nvt-protocol-test"
           "$RUNNER_TEMP/muyu-nvt-protocol-test" "$fw"
@@ -497,7 +499,7 @@ jobs:
         env:
           WORK: ${{ steps.check.outputs.work }}
         run: |
-          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report --userland --prelink-data --launch-policy --display-trace --gui-sigbus --logo-status --logo-receiver-workloop --logo-ui-history --button-profile --touch --touch-latency --swap-timing --lift-trace
+          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report --userland --prelink-data --launch-policy --display-trace --gui-sigbus --logo-status --logo-receiver-workloop --logo-ui-history --button-profile --touch --touch-latency --swap-timing --lift-trace --s0-cpu-probe
           python3 device/scripts/gen-muyu-owner-identity.py --check --kernel "$WORK/kernel/kernel.macho"
 
       - name: Build userdata

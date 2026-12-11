@@ -408,6 +408,35 @@ def verify_button_delivery(kernel):
     return True
 
 
+def verify_s0_cpu_probe(data):
+    from kc_image import Image, scan
+
+    collection = Image(data)
+    _, off = collection.entries['com.apple.kernel']
+    native = Image(data, off)
+    symbols = native.symbols()
+    addresses = {name: address for address, names in symbols.items() for name in names}
+    pipeline = ('_native_legacy_transfer_observed', '_muyu_s0_cpu_present', '_muyu_s0_cpu_sample')
+    for name in (*pipeline, '_cpu_datap', '_processor_avail_count', '_armcpu_core_timer'):
+        if name not in addresses:
+            raise ValueError(f'S0 linked kernel omits {name}')
+    for caller, callee in zip(pipeline, pipeline[1:]):
+        start = addresses[caller]
+        section = native.section(start)
+        if section is None or section['segment'] != '__TEXT_EXEC':
+            raise ValueError(f'S0 {caller} is not executable kernel text')
+        end = min((address for address in symbols if start < address < section['va'] + section['size']),
+                  default=section['va'] + section['size'])
+        calls, _, _ = scan(native.read(start, min(end - start, 4096)), start)
+        if not any(target == addresses[callee] for _, target, _ in calls):
+            raise ValueError(f'S0 {caller} does not call {callee}')
+    for marker in (b'muyu-s0-diag\0', b'MUYU S0 CPU - two post-copy samples\0'):
+        if marker not in data:
+            raise ValueError(f'S0 linked kernel omits {marker!r}')
+    return {'profile': 'single-core-post-copy-observation',
+            'present': hex(addresses[pipeline[1]]), 'sample': hex(addresses[pipeline[2]])}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path)
@@ -429,6 +458,7 @@ def main():
     parser.add_argument('--touch-latency', action='store_true', help='Require the linked touch and display stage telemetry')
     parser.add_argument('--swap-timing', action='store_true', help='Require M6-D request-paired display telemetry')
     parser.add_argument('--lift-trace', action='store_true', help='Require the bounded input and display timeline')
+    parser.add_argument('--s0-cpu-probe', action='store_true', help='Require the opt-in single-core CPU observation')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
     output = args.work / 'kernel'
@@ -457,8 +487,11 @@ def main():
             raise SystemExit(str(exc)) from None
     dependencies = args.logo_wait_dependencies or args.logo_receiver_workloop
     if (args.userland or args.prelink_data or args.launch_policy or args.display_trace or args.gui_sigbus
-            or args.logo_status or args.logo_ui_trace or args.logo_workloops or dependencies or args.logo_ui_history):
+            or args.logo_status or args.logo_ui_trace or args.logo_workloops or dependencies or args.logo_ui_history
+            or args.s0_cpu_probe):
         data = (output / 'kernel.macho').read_bytes()
+        if args.s0_cpu_probe:
+            report['muyu_s0_cpu_probe'] = verify_s0_cpu_probe(data)
         if args.userland:
             report.update(verify_userland(data))
         if args.prelink_data:
