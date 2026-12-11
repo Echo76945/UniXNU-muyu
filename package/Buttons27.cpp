@@ -289,8 +289,13 @@ public:
         return loop->runAction(send, this, reinterpret_cast<void *>(uintptr_t(bits)));
     }
     void submitTouch(const nvt_contact *points, unsigned count) {
+        // Only the Novatek pump submits touches. An empty sample still needs
+        // the gate while a previously delivered contact is awaiting release.
+        if (!count && !activeCount) return;
         TouchSample sample{points, count > NVT_SLOTS ? NVT_SLOTS : count};
+        touchSubmitBegin.add();
         loop->runAction(sendTouch, this, &sample);
+        touchSubmitDone.complete();
     }
 };
 OSDefineMetaClassAndStructors(MuyuButtonsHID, IOHIDDevice)
@@ -545,9 +550,7 @@ void native_touch_publish(const nvt_contact *points, unsigned count) {
     contacts.set(count);
     if (count) { contactFrames.add(); rawX.set(points[0].x); rawY.set(points[0].y); }
     if (!__atomic_load_n(&touchMatch.value, __ATOMIC_ACQUIRE)) return;
-    touchSubmitBegin.add();
     touchDevice->submitTouch(points, count);
-    touchSubmitDone.complete();
     native_touch_hid_reports = touchOk.get();
 }
 bool muyu_touch27_status(char *row, size_t capacity, unsigned line) {
