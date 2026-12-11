@@ -48,4 +48,30 @@ int main() {
     assert(swaps.remember(&requests[0], 50) && swaps.takeCopied(&requests[0]) == 0);
     assert(swaps.remember(&requests[0], 60) && swaps.markCopied(&requests[0], 61) == 60);
     assert(swaps.takeCopied(&requests[0]) == 61);
+
+    using namespace touch27_latency;
+    LiftTrace lifts;
+    lifts.mark(QueueEmpty, 1, 2);
+    assert(lifts.read(0).lift == 0);
+    lifts.lift(10);
+    lifts.mark(QueueEmpty, 9, 11); // snapshot started before release
+    lifts.mark(QueueEmpty, 18, 17); // invalid clock order
+    assert(lifts.read(0).first[QueueEmpty] == 0);
+    lifts.mark(QueuePending, 13, 16);
+    lifts.mark(QueuePending, 11, 14); // earlier completion published later
+    lifts.mark(QueuePending, 18, 20);
+    lifts.mark(QueueEmpty, 21, 23);
+    lifts.mark(MethodIn, 25, 25);
+    lifts.mark(ValidateOK, 27, 27);
+    assert(lifts.read(0).first[QueuePending] == 14 && lifts.read(0).first[QueueEmpty] == 23);
+    assert(lifts.read(0).first[MethodIn] == 25 && lifts.read(0).first[ValidateOK] == 27);
+    lifts.lift(30);
+    lifts.mark(CopyOK, 28, 28); // late observation from before the second release
+    assert(lifts.read(1).first[CopyOK] == 0 && lifts.read(0).first[CopyOK] == 0);
+    lifts.mark(CopyOK, 32, 32);
+    assert(lifts.read(1).first[CopyOK] == 32);
+    for (unsigned i = 2; i <= LiftTrace::capacity; ++i) lifts.lift(30 + i * 10);
+    lifts.mark(CopyOK, 100, 100);
+    assert(lifts.read(LiftTrace::capacity - 1).first[CopyOK] == 0);
+    assert(lifts.read(LiftTrace::capacity).lift == 0);
 }

@@ -170,6 +170,7 @@ const OSNumber *queueNumber(const OSDictionary *dict, const char *key) {
 // Only inspect published diagnostics of open user clients of this touch service.
 // Do not run serializers from the report callback or the display workloop.
 void sampleTouchDelivery(IOService *driver) {
+    const uint64_t started = muyu_touch27_latency_clock();
     int clients = 0, backboard = 0, queues = 0, head = -1, tail = -1;
     unsigned attempts = 0, drops = 0;
     OSIterator *iter = driver->getClientIterator();
@@ -223,6 +224,7 @@ void sampleTouchDelivery(IOService *driver) {
     touchBackboardHead.set(queues == 1 ? head : -1);
     touchBackboardTail.set(queues == 1 ? tail : -1);
     touchBackboardQueues.set(queues);
+    if (started && backboard == 1 && queues == 1) muyu_touch27_latency_queue(started, head, tail);
 }
 } // namespace
 

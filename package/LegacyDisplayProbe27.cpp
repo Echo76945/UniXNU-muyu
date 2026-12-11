@@ -106,6 +106,7 @@ extern volatile unsigned boot_process_passes, boot_process_busy;
 
 // Uke's 24A446 trace observes these selectors on either side of the client lock.
 static constexpr unsigned displaySelectors[] = {3, 4, 5, 6, 72};
+static void touchLatencyDisplayMethod(bool returned);
 void muyu_set_display_method_trace(void (*)(IOUserClient *, uint32_t, uint32_t, bool));
 static struct {
     unsigned entered, returned, failed, lastError;
@@ -116,6 +117,7 @@ __attribute__((noinline)) void muyu_display_method_trace(IOUserClient *client, u
     if (!displayTrace || !client->metaCast("IOMobileFramebufferUserClient")) return;
     for (unsigned i = 0; i < sizeof(displaySelectors) / sizeof(displaySelectors[0]); ++i) {
         if (selector != displaySelectors[i]) continue;
+        if (selector == 5) touchLatencyDisplayMethod(returned);
         auto &method = displayMethods[i];
         if (!returned) {
             __atomic_add_fetch(&method.entered, 1, __ATOMIC_RELAXED);
@@ -241,6 +243,8 @@ static unsigned touchLatencyEnabled;
 static uint64_t touchLatencyStart;
 static uint64_t touchLatencyLastLift;
 static uint64_t touchLatencyTimeoutBase;
+static uint64_t touchLatencyFirstCopy;
+static touch27_latency::LiftTrace touchLatencyLifts;
 static touch27_latency::SwapTiming touchLatencySwaps;
 static const void *touchLatencyRetiring;
 static unsigned touchLatencyUntracked, touchLatencyUnmatched, touchLatencyFailed, touchLatencyRetireMiss;
@@ -275,13 +279,30 @@ extern "C" void muyu_touch27_latency_sample(Touch27Stage stage, uint64_t start, 
 }
 
 extern "C" void muyu_touch27_latency_lift(uint64_t at) {
-    if (touch27_latency::inWindow(__atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE), at))
+    if (touch27_latency::inWindow(__atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE), at)) {
+        touchLatencyLifts.lift(at);
         __atomic_store_n(&touchLatencyLastLift, at, __ATOMIC_RELEASE);
+    }
 }
 
-static void touchLatencyValidate(const void *request) {
+extern "C" void muyu_touch27_latency_queue(uint64_t started, int head, int tail) {
+    if (!started || head < 0 || tail < 0) return;
+    const auto now = muyu_touch27_latency_clock();
+    if (now) touchLatencyLifts.mark(head == tail ? touch27_latency::QueueEmpty : touch27_latency::QueuePending,
+                                    started, now);
+}
+
+static void touchLatencyDisplayMethod(bool returned) {
+    const auto now = muyu_touch27_latency_clock();
+    if (now) touchLatencyLifts.mark(returned ? touch27_latency::MethodOut : touch27_latency::MethodIn, now, now);
+}
+
+static void touchLatencyValidate(bool accepted, const void *request) {
     const auto now = muyu_touch27_latency_clock();
     if (!now) return;
+    touchLatencyLifts.mark(touch27_latency::ValidateIn, now, now);
+    if (!accepted) return;
+    touchLatencyLifts.mark(touch27_latency::ValidateOK, now, now);
     touchLatencySwaps.sync(native_legacy_swap_timeouts);
     if (!touchLatencySwaps.remember(request, now)) ++touchLatencyUntracked;
     auto lift = __atomic_load_n(&touchLatencyLastLift, __ATOMIC_ACQUIRE);
@@ -299,6 +320,8 @@ static void touchLatencyTransfer(IOReturn status, const void *request) {
         ++touchLatencyFailed;
         return;
     }
+    if (!touchLatencyFirstCopy) touchLatencyFirstCopy = now;
+    touchLatencyLifts.mark(touch27_latency::CopyOK, now, now);
     const auto validated = touchLatencySwaps.markCopied(request, now);
     if (validated) muyu_touch27_latency_sample(Touch27ValidateToCopy, validated, now);
     else ++touchLatencyUnmatched;
@@ -328,6 +351,29 @@ static void startTouchLatency() {
     if (touchLatencyPanel.width > 600) touchLatencyPanel.width = 600;
     touchLatencyPanel.scale = 1;
     __atomic_store_n(&touchLatencyEnabled, 1u, __ATOMIC_RELEASE);
+}
+
+static void drawTouchLatencyTimeline(unsigned row, uint64_t start) {
+    using namespace touch27_latency;
+    char text[BP_COLS];
+    if (touchLatencyFirstCopy >= start)
+        snprintf(text, sizeof(text), "Arm to first copy: %u ms", unsigned((touchLatencyFirstCopy - start) / 1000000));
+    else strlcpy(text, "Arm to first copy: no sample", sizeof(text));
+    bp_line_bg(&touchLatencyPanel, row++, text, 0xffffff, 0x202020);
+    bp_line_bg(&touchLatencyPanel, row++, "Lift timeline (ms after release; - = not seen)", 0xffffff, 0x202020);
+    for (unsigned i = 0; i < LiftTrace::capacity; ++i) {
+        const auto trace = touchLatencyLifts.read(i);
+        if (!trace.lift) break;
+        char value[MilestoneCount][8];
+        for (unsigned m = 0; m < MilestoneCount; ++m) {
+            if (trace.first[m] < trace.lift) strlcpy(value[m], "-", sizeof(value[m]));
+            else snprintf(value[m], sizeof(value[m]), "%u", unsigned((trace.first[m] - trace.lift) / 1000000));
+        }
+        snprintf(text, sizeof(text), "L%u +%ums Q busy/empty=%s/%s S5 in/out=%s/%s V any/ok=%s/%s copy=%s",
+                 i + 1, unsigned((trace.lift - start) / 1000000), value[QueuePending], value[QueueEmpty],
+                 value[MethodIn], value[MethodOut], value[ValidateIn], value[ValidateOK], value[CopyOK]);
+        bp_line_bg(&touchLatencyPanel, row++, text, 0xffffff, 0x202020);
+    }
 }
 
 static void touchLatencyPresent() {
@@ -365,6 +411,7 @@ static void touchLatencyPresent() {
         if (muyu_touch27_status(row, sizeof(row), statusLines[i]))
             bp_line_bg(&touchLatencyPanel, Touch27StageCount + 2 + i, row, 0xffffff, 0x202020);
     }
+    drawTouchLatencyTimeline(Touch27StageCount + 5, start);
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
@@ -673,7 +720,8 @@ bool native_adreno_fences(uint32_t *submitted, uint32_t *retired) {
 }
 }
 void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const void *request,const void *surface) {
-    if(accepted) { touchLatencyValidate(request); native_legacy_swap_stage(0); }
+    touchLatencyValidate(accepted, request);
+    if(accepted)native_legacy_swap_stage(0);
     if(accepted)native_legacy_swap_accepted_count=native_legacy_swap_accepted_count+1;
     else {native_legacy_swap_rejected_count=native_legacy_swap_rejected_count+1;recordRejectedSwap(reason,request,surface);}
     native_legacy_swap_validation_calls=native_legacy_swap_validation_calls+1;
