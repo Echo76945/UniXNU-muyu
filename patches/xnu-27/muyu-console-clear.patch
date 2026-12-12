@@ -1,6 +1,6 @@
 --- a/osfmk/console/video_console.c	2026-11-06 18:55:23
 +++ b/osfmk/console/video_console.c	2026-11-06 18:55:23
-@@ -2779,6 +2779,22 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+@@ -2779,6 +2779,25 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
  	simple_unlock(&vc_progress_lock);
  }
  
@@ -15,15 +15,18 @@
 +		return;
 +	}
 +
-+	for (const char *line = "\r\nMUYU S0 XNU: text console ready\r\n"; *line; ++line) {
-+		vcputc(*line);
++	/* Keep the bytes used for output in the object for linked-kernel verification. */
++	static const char message[] = "\r\nMUYU S0 XNU: text console ready\r\n";
++	const volatile char *line = message;
++	for (size_t i = 0; i < sizeof(message) - 1; ++i) {
++		vcputc(line[i]);
 +	}
 +}
 +
  static void
  vc_initialize(__unused struct vc_info * vinfo_p)
  {
-@@ -2969,6 +2985,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -2969,6 +2988,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  		gc_enable( !graphics_now );
  		gc_acquired = TRUE;
  		gc_desire_text = FALSE;
@@ -31,7 +34,7 @@
  		break;
  
  	case kPEDisableScreen:
-@@ -3001,6 +3018,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+@@ -3001,6 +3021,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
  		vc_enable_progressmeter( FALSE );
  #endif
  		gc_enable( TRUE );
@@ -39,7 +42,7 @@
  		break;
  
  	case kPEReleaseScreen:
-@@ -3056,6 +3074,18 @@
+@@ -3056,6 +3077,18 @@
  vcattach(void)
  {
  	vm_initialized = TRUE;
@@ -58,7 +61,7 @@
  
  #if defined(CONFIG_VC_PROGRESS_METER_SUPPORT)
  	const boot_args * bootargs  = (typeof(bootargs))PE_state.bootArgs;
-@@ -3099,7 +3129,14 @@ vcattach(void)
+@@ -3099,7 +3132,14 @@ vcattach(void)
  				vcputc( '\r' );
  			}
  		}
