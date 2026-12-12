@@ -9,6 +9,7 @@ import unittest
 
 
 module = runpy.run_path(str(Path(__file__).with_name('prepare-muyu-s0-observe.py')))
+control = runpy.run_path(str(Path(__file__).with_name('prepare-muyu-s0-disabled.py')))
 FLAGS = ('sheng-smp=0 armcpu-spi-ipi=0 sheng-data-persist=0 sheng-log=0 native-ufs-root=1 '
          'native-ufs-allow-unverified=0 muyu-root-partition=unixnu')
 CONSOLE = FLAGS + ' muyu-panic-console=1 muyu-touch-drv=1 muyu-touch-latency=1'
@@ -49,6 +50,31 @@ class S0MenuTests(unittest.TestCase):
     def test_rejects_truncated_boot_arguments(self):
         with self.assertRaisesRegex(ValueError, '1000-byte'):
             module['s0_menu'](menu(console=f'{CONSOLE} x={"a" * 1000}'))
+
+
+class S0DisabledControlTests(unittest.TestCase):
+    def test_disables_probe_in_only_the_default_entry(self):
+        enabled, _ = module['s0_menu'](menu())
+        disabled, offset = control['disabled_menu'](enabled)
+        control['require_only_flag_change'](enabled, disabled, offset)
+        expected = tomllib.loads(menu().decode())
+        expected['entry'][1]['args'] += ' muyu-s0-diag=0'
+        self.assertEqual(tomllib.loads(disabled.decode()), expected)
+
+    def test_rejects_missing_misplaced_or_duplicate_switch(self):
+        arg = module['ARG']
+        for raw in (menu(), menu(normal=f'{FLAGS} {arg}'),
+                    menu(console=f'{CONSOLE} {arg} {arg}'),
+                    menu(console=f'{CONSOLE} {arg}', normal=f'{FLAGS} {arg}')):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                control['disabled_menu'](raw)
+
+    def test_rejects_an_extra_payload_change(self):
+        check = control['require_only_flag_change']
+        check(b'a1b', b'a0b', 1)
+        for after, offset in ((b'a0c', 1), (b'a0', 1), (b'a1b', 1), (b'a0b', -1)):
+            with self.subTest(after=after, offset=offset), self.assertRaises(ValueError):
+                check(b'a1b', after, offset)
 
 
 class S0KernelReportTests(unittest.TestCase):
