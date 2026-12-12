@@ -247,6 +247,7 @@ static bool s0CopyObserved;
 static uint64_t s0FirstAt, s0TouchAt;
 static MuyuS0Window s0Window;
 static muyu_s0_cpu_snapshot s0Samples[2];
+static constexpr unsigned s0HeaderRow = 23; // Below the touch latency panel.
 
 static void startS0Observation() {
     unsigned enabled = 0;
@@ -294,26 +295,32 @@ static void drawS0Sample(const muyu_s0_cpu_snapshot &s, unsigned row, char label
 }
 
 // A successful swap replaces the pixels. Sample twice on the existing
-// display gate and repaint only during the bounded result window.
+// display gate and repaint only during the bounded notice and result windows.
 extern "C" __attribute__((noinline)) void muyu_s0_cpu_present(void) {
     if (!__atomic_load_n(&s0Enabled, __ATOMIC_ACQUIRE) || !s0Loop->inGate() || !s0CopyObserved) return;
     s0CopyObserved = false;
     const uint64_t touch = __atomic_load_n(&s0TouchAt, __ATOMIC_ACQUIRE);
-    if (s0Window.first && !touch) return;
+    if (s0Window.first && !s0Window.firstPaintsLeft && !touch) return;
     const uint64_t now = muyu_touch27_latency_now();
-    switch (s0Window.frame(now, touch)) {
+    const auto action = s0Window.frame(now, touch);
+    switch (action) {
         case MuyuS0Window::Wait: return;
-        case MuyuS0Window::First:
-            muyu_s0_cpu_sample(&s0Samples[0]);
-            __atomic_store_n(&s0FirstAt, now, __ATOMIC_RELEASE);
+        case MuyuS0Window::FirstAndPaint:
+        case MuyuS0Window::PaintFirst:
+            if (action == MuyuS0Window::FirstAndPaint) {
+                muyu_s0_cpu_sample(&s0Samples[0]);
+                __atomic_store_n(&s0FirstAt, now, __ATOMIC_RELEASE);
+            }
+            s0Panel.colors[s0HeaderRow][0] = 0;
+            bp_line_bg(&s0Panel, s0HeaderRow, "MUYU S0 A: first observed GOP copy, waiting for B", 0xffffff, 0x202020);
+            __asm__ volatile("dsb sy" ::: "memory");
             return;
         case MuyuS0Window::Done: __atomic_store_n(&s0Enabled, 0u, __ATOMIC_RELEASE); return;
         case MuyuS0Window::LastAndPaint: muyu_s0_cpu_sample(&s0Samples[1]); break;
         case MuyuS0Window::Paint: break;
     }
-    // Below the existing touch latency panel (rows 0-20).
     memset(s0Panel.colors, 0, sizeof(s0Panel.colors));
-    bp_line_bg(&s0Panel, 23, "MUYU S0 CPU - two post-copy samples", 0xffffff, 0x202020);
+    bp_line_bg(&s0Panel, s0HeaderRow, "MUYU S0 CPU - two post-copy samples", 0xffffff, 0x202020);
     drawS0Sample(s0Samples[0], 24, 'A', 0);
     drawS0Sample(s0Samples[1], 30, 'B', (s0Window.last - s0Window.first) / 1000000);
     __asm__ volatile("dsb sy" ::: "memory");

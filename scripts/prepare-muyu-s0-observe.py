@@ -10,7 +10,7 @@ import tomllib
 
 SCRIPTS = Path(__file__).resolve().parent
 BASE_BOOT = 'smp-s0-base-m6e-48787710953.img'
-OUTPUT_BOOT = 'smp-s0-observe-24A446.img'
+OUTPUT_BOOT = 'smp-s0-stages-24A446.img'
 BOOT_SHA = '1e3fcbd02b5fad5fa88208a2b18817e3b0319edd9553cbe8755591d8970836c9'
 PAYLOAD_SHA = 'df58dd124086696468a2b04fbd975c71c8258339568acb7e1fe8518e89271210'
 KERNEL_SHA = 'fc95622c6f0c6592bac1b6447f026b478bc0a4a901209f8324cd0b43b30b62ec'

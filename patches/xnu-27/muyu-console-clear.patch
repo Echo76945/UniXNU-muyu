@@ -1,6 +1,45 @@
 --- a/osfmk/console/video_console.c	2026-11-06 18:55:23
 +++ b/osfmk/console/video_console.c	2026-11-06 18:55:23
-@@ -3065,6 +3065,20 @@
+@@ -2779,6 +2779,22 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+ 	simple_unlock(&vc_progress_lock);
+ }
+ 
++static unsigned int muyu_s0_console_pending;
++
++static void
++muyu_s0_console_ready(void)
++{
++	if (!__atomic_load_n(&muyu_s0_console_pending, __ATOMIC_RELAXED) ||
++	    !gc_initialized || !gc_enabled || !vinfo.v_baseaddr || !vinfo.v_depth ||
++	    !__atomic_exchange_n(&muyu_s0_console_pending, 0u, __ATOMIC_RELAXED)) {
++		return;
++	}
++
++	for (const char *line = "\r\nMUYU S0 XNU: text console ready\r\n"; *line; ++line) {
++		vcputc(*line);
++	}
++}
++
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+@@ -2969,6 +2985,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 		gc_enable( !graphics_now );
+ 		gc_acquired = TRUE;
+ 		gc_desire_text = FALSE;
++		muyu_s0_console_ready();
+ 		break;
+ 
+ 	case kPEDisableScreen:
+@@ -3001,6 +3018,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 		vc_enable_progressmeter( FALSE );
+ #endif
+ 		gc_enable( TRUE );
++		muyu_s0_console_ready();
+ 		break;
+ 
+ 	case kPEReleaseScreen:
+@@ -3056,6 +3074,18 @@
  vcattach(void)
  {
  	vm_initialized = TRUE;
@@ -10,14 +49,27 @@
 +	 * large leftover glyphs and reads as garbage. Clear once, using the console's own geometry, so
 +	 * the text console starts on black. Gated on the same boot argument the port already uses for
 +	 * the text console, so a normal graphics boot is unchanged. */
-+	{
-+		boolean_t muyu_text_console = FALSE;
-+		if (PE_parse_boot_argn("-bravearktextconsole", &muyu_text_console, sizeof(muyu_text_console)) &&
-+		    muyu_text_console) {
-+			initialize_screen(NULL, kPETextScreen);
-+			vc_clear_screen(0, 0, 0, vinfo.v_rows, 2);
-+		}
++	boolean_t muyu_text_console = FALSE;
++	if (PE_parse_boot_argn("-bravearktextconsole", &muyu_text_console, sizeof(muyu_text_console)) &&
++	    muyu_text_console) {
++		initialize_screen(NULL, kPETextScreen);
++		vc_clear_screen(0, 0, 0, vinfo.v_rows, 2);
 +	}
  
  #if defined(CONFIG_VC_PROGRESS_METER_SUPPORT)
  	const boot_args * bootargs  = (typeof(bootargs))PE_state.bootArgs;
+@@ -3099,7 +3129,14 @@ vcattach(void)
+ 				vcputc( '\r' );
+ 			}
+ 		}
+ 	}
++
++	unsigned int s0_diag = 0;
++	if (muyu_text_console &&
++	    PE_parse_boot_argn("muyu-s0-diag", &s0_diag, sizeof(s0_diag)) && s0_diag == 1) {
++		__atomic_store_n(&muyu_s0_console_pending, 1u, __ATOMIC_RELAXED);
++		muyu_s0_console_ready();
++	}
+ }
+ 
+ #if defined(XNU_TARGET_OS_OSX)

@@ -22,12 +22,14 @@ void muyu_s0_cpu_sample(struct muyu_s0_cpu_snapshot *out);
 
 struct MuyuS0Window {
     static constexpr uint64_t sampleDelayNs = 180000000000ULL;
+    static constexpr uint64_t firstNoticeNs = 2000000000ULL;
     static constexpr uint64_t resultWindowNs = 12000000000ULL;
+    static constexpr unsigned maxFirstPaints = 8;
     static constexpr unsigned maxPaints = 48;
-    enum Action { Wait, First, LastAndPaint, Paint, Done };
+    enum Action { Wait, FirstAndPaint, PaintFirst, LastAndPaint, Paint, Done };
 
     uint64_t first = 0, last = 0;
-    unsigned paints = 0;
+    unsigned firstPaintsLeft = 0, paints = 0;
 
     static bool afterIdle(uint64_t start, uint64_t now) {
         return start && now >= start && now - start >= sampleDelayNs;
@@ -37,13 +39,22 @@ struct MuyuS0Window {
         if (!now) return Wait;
         if (!first) {
             first = now;
-            return First;
+            firstPaintsLeft = maxFirstPaints - 1;
+            return FirstAndPaint;
         }
         if (!last) {
-            if (touch > now || !afterIdle(first, touch)) return Wait;
-            last = now;
-            paints = 1;
-            return LastAndPaint;
+            if (touch <= now && afterIdle(first, touch)) {
+                last = now;
+                paints = 1;
+                return LastAndPaint;
+            }
+            if (!firstPaintsLeft || now < first) return Wait;
+            if (now - first >= firstNoticeNs) {
+                firstPaintsLeft = 0;
+                return Wait;
+            }
+            --firstPaintsLeft;
+            return PaintFirst;
         }
         if (now < last || now - last >= resultWindowNs || paints >= maxPaints) return Done;
         ++paints;

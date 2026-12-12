@@ -430,10 +430,12 @@ def verify_s0_cpu_probe(data):
         calls, _, _ = scan(native.read(start, min(end - start, 4096)), start)
         if not any(target == addresses[callee] for _, target, _ in calls):
             raise ValueError(f'S0 {caller} does not call {callee}')
-    for marker in (b'muyu-s0-diag\0', b'MUYU S0 CPU - two post-copy samples\0'):
+    for marker in (b'muyu-s0-diag\0', b'MUYU S0 CPU - two post-copy samples\0',
+                   b'MUYU S0 XNU: text console ready', b'MUYU S0 A: first observed GOP copy, waiting for B\0'):
         if marker not in data:
             raise ValueError(f'S0 linked kernel omits {marker!r}')
     return {'profile': 'single-core-post-copy-observation',
+            'boot_stages': ['xnu-text-console', 'first-observed-gop-cpu-copy'],
             'present': hex(addresses[pipeline[1]]), 'sample': hex(addresses[pipeline[2]])}
 
 

@@ -7,6 +7,7 @@ import runpy
 
 
 S0 = runpy.run_path(str(Path(__file__).resolve().with_name('prepare-muyu-s0-observe.py')))
+SOURCE_BOOT = 'smp-s0-observe-24A446.img'
 SOURCE_SHA = 'ddbf79fa6eca5f7759790042bfca2d615ff9189ec6b14ebff28848f76e90668a'
 OUTPUT_BOOT = 'smp-s0-disabled-24A446.img'
 ENABLED = S0['ARG']
@@ -40,7 +41,7 @@ def main():
     display = S0['load']('prepare-muyu-display-v0.py')
     fat_type = S0['load']('prepare-m5-entry-probe.py')['Fat32']
     sha = display['sha']
-    boot = (args.candidate / S0['OUTPUT_BOOT']).read_bytes()
+    boot = (args.candidate / SOURCE_BOOT).read_bytes()
     if sha(boot) != SOURCE_SHA:
         raise ValueError('Expected the verified S0 observation image')
     fat = fat_type(args.candidate / 'payload.img')
