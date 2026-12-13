@@ -18,6 +18,7 @@
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
+#include <stdarg.h>
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "BootProgressCore.h"
@@ -107,7 +108,6 @@ extern volatile unsigned boot_process_passes, boot_process_busy;
 
 // Uke's 24A446 trace observes these selectors on either side of the client lock.
 static constexpr unsigned displaySelectors[] = {3, 4, 5, 6, 72};
-static void touchLatencyDisplayMethod(bool returned);
 void muyu_set_display_method_trace(void (*)(IOUserClient *, uint32_t, uint32_t, bool));
 static struct {
     unsigned entered, returned, failed, lastError;
@@ -118,7 +118,6 @@ __attribute__((noinline)) void muyu_display_method_trace(IOUserClient *client, u
     if (!displayTrace || !client->metaCast("IOMobileFramebufferUserClient")) return;
     for (unsigned i = 0; i < sizeof(displaySelectors) / sizeof(displaySelectors[0]); ++i) {
         if (selector != displaySelectors[i]) continue;
-        if (selector == 5) touchLatencyDisplayMethod(returned);
         auto &method = displayMethods[i];
         if (!returned) {
             __atomic_add_fetch(&method.entered, 1, __ATOMIC_RELAXED);
@@ -328,12 +327,10 @@ extern "C" __attribute__((noinline)) void muyu_s0_cpu_present(void) {
 
 static unsigned touchLatencyEnabled;
 static uint64_t touchLatencyStart;
-static uint64_t touchLatencyLastLift;
 static uint64_t touchLatencyTimeoutBase;
 static uint64_t touchLatencyFirstCopy;
-static touch27_latency::LiftTrace touchLatencyLifts;
+static touch27_latency::Trace touchLatencyTrace;
 static touch27_latency::SwapTiming touchLatencySwaps;
-static const void *touchLatencyRetiring;
 static unsigned touchLatencyUntracked, touchLatencyUnmatched, touchLatencyFailed, touchLatencyRetireMiss;
 static Touch27Latency touchLatency[Touch27StageCount];
 static bp_display touchLatencyPanel;
@@ -369,71 +366,114 @@ extern "C" uint64_t muyu_touch27_latency_clock() {
 
 extern "C" void muyu_touch27_latency_sample(Touch27Stage stage, uint64_t start, uint64_t end) {
     const uint64_t window = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
-    if (stage < Touch27StageCount && touch27_latency::inWindow(window, start) && end >= start)
+    if (stage < Touch27StageCount && touch27_latency::spanInWindow(window, start, end))
         touchLatency[stage].record(end - start);
 }
 
-extern "C" void muyu_touch27_latency_lift(uint64_t at) {
-    if (touch27_latency::inWindow(__atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE), at)) {
-        touchLatencyLifts.lift(at);
-        __atomic_store_n(&touchLatencyLastLift, at, __ATOMIC_RELEASE);
-    }
+extern "C" uint64_t muyu_touch27_latency_hid_submit(uint64_t id, uint64_t at, bool down, bool move, bool up) {
+    if (!touch27_latency::inWindow(__atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE), at)) return id;
+    return touchLatencyTrace.submitGesture(id, down, move, up, at);
+}
+
+extern "C" void muyu_touch27_latency_hid_result(uint64_t id, int success, int lift) {
+    const auto at = muyu_touch27_latency_clock();
+    if (!at) return;
+    touchLatencyTrace.finishGesture(id, success != 0, lift != 0, at);
+}
+
+extern "C" void muyu_touch27_latency_hid_cancel(uint64_t id) {
+    const auto at = muyu_touch27_latency_clock();
+    if (at) touchLatencyTrace.cancelGesture(id, at);
 }
 
 extern "C" void muyu_touch27_latency_queue(uint64_t started, int head, int tail) {
-    if (!started || head < 0 || tail < 0) return;
+    if (head < 0 || tail < 0) return;
     const auto now = muyu_touch27_latency_clock();
-    if (now) touchLatencyLifts.mark(head == tail ? touch27_latency::QueueEmpty : touch27_latency::QueuePending,
-                                    started, now);
+    if (touch27_latency::spanInWindow(__atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE), started, now))
+        touchLatencyTrace.accountQueue(started, now, head, tail);
 }
 
-static void touchLatencyDisplayMethod(bool returned) {
-    const auto now = muyu_touch27_latency_clock();
-    if (now) touchLatencyLifts.mark(returned ? touch27_latency::MethodOut : touch27_latency::MethodIn, now, now);
+static void touchLatencySync(uint64_t at) {
+    const auto count = native_legacy_swap_timeouts;
+    touchLatencyTrace.syncTimeouts(count, at);
+    touchLatencySwaps.sync(count);
+}
+
+extern "C" void muyu_touch27_latency_validate_begin(const void *request) {
+    const auto at = muyu_touch27_latency_clock();
+    touchLatencySync(at);
+    if (at) touchLatencyTrace.observe(request, touch27_latency::Trace::ValidateBegin, at);
+}
+
+extern "C" void muyu_touch27_latency_selected(const void *request) {
+    const auto at = muyu_touch27_latency_clock();
+    touchLatencySync(at);
+    if (at) touchLatencyTrace.observe(request, touch27_latency::Trace::Selected, at);
+}
+
+extern "C" void muyu_touch27_latency_copy_stage(const void *request, bool completed) {
+    const auto at = muyu_touch27_latency_clock();
+    touchLatencySync(at);
+    if (!at) return;
+    using Trace = touch27_latency::Trace;
+    const auto id = touchLatencyTrace.requestId(request);
+    if (!touchLatencyTrace.observeId(id, completed ? Trace::CopyEnd : Trace::CopyBegin, at)) return;
+    if (completed) {
+        const auto row = touchLatencyTrace.readRequestId(id);
+        muyu_touch27_latency_sample(Touch27Copy, row.time[Trace::CopyBegin], at);
+        if (!touchLatencyFirstCopy) __atomic_store_n(&touchLatencyFirstCopy, at, __ATOMIC_RELAXED);
+        const auto validated = touchLatencySwaps.markCopied(request, at);
+        if (validated) muyu_touch27_latency_sample(Touch27ValidateToCopy, validated, at);
+        else __atomic_add_fetch(&touchLatencyUnmatched, 1u, __ATOMIC_RELAXED);
+    }
 }
 
 static void touchLatencyValidate(bool accepted, const void *request) {
     const auto now = muyu_touch27_latency_clock();
+    touchLatencySync(now);
     if (!now) return;
-    touchLatencyLifts.mark(touch27_latency::ValidateIn, now, now);
-    if (!accepted) return;
-    touchLatencyLifts.mark(touch27_latency::ValidateOK, now, now);
-    touchLatencySwaps.sync(native_legacy_swap_timeouts);
-    if (!touchLatencySwaps.remember(request, now)) ++touchLatencyUntracked;
-    auto lift = __atomic_load_n(&touchLatencyLastLift, __ATOMIC_ACQUIRE);
-    // Temporal ordering only; a subsequent swap may come from an unrelated UI update.
-    if (lift && lift <= now && __atomic_compare_exchange_n(&touchLatencyLastLift, &lift, uint64_t{0}, false,
-                                                           __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-        muyu_touch27_latency_sample(Touch27LiftToValidate, lift, now);
+    if (!accepted) {
+        touchLatencyTrace.observe(request, touch27_latency::Trace::Rejected, now);
+        return;
+    }
+    touchLatencyTrace.observe(request, touch27_latency::Trace::ValidateEnd, now);
+    if (!touchLatencySwaps.remember(request, now)) __atomic_add_fetch(&touchLatencyUntracked, 1u, __ATOMIC_RELAXED);
 }
 
 static void touchLatencyTransfer(IOReturn status, const void *request) {
     const auto now = muyu_touch27_latency_clock();
+    touchLatencySync(now);
     if (!now) return;
-    touchLatencySwaps.sync(native_legacy_swap_timeouts);
     if (status != kIOReturnSuccess) {
-        ++touchLatencyFailed;
+        __atomic_add_fetch(&touchLatencyFailed, 1u, __ATOMIC_RELAXED);
+        touchLatencyTrace.observe(request, touch27_latency::Trace::TransferFail, now);
         return;
     }
-    if (!touchLatencyFirstCopy) touchLatencyFirstCopy = now;
-    touchLatencyLifts.mark(touch27_latency::CopyOK, now, now);
-    const auto validated = touchLatencySwaps.markCopied(request, now);
-    if (validated) muyu_touch27_latency_sample(Touch27ValidateToCopy, validated, now);
-    else ++touchLatencyUnmatched;
+    touchLatencyTrace.observe(request, touch27_latency::Trace::TransferDone, now);
 }
 
-extern "C" void muyu_touch27_latency_retiring(const void *request) {
-    if (muyu_touch27_latency_clock()) touchLatencyRetiring = request;
-}
-
-static void touchLatencyRetired() {
+extern "C" uint64_t muyu_touch27_latency_retiring(const void *request) {
     const auto now = muyu_touch27_latency_clock();
-    if (!now) return;
-    touchLatencySwaps.sync(native_legacy_swap_timeouts);
-    const auto copied = touchLatencySwaps.takeCopied(touchLatencyRetiring);
-    touchLatencyRetiring = nullptr;
-    if (copied) muyu_touch27_latency_sample(Touch27CopyToRetire, copied, now);
-    else ++touchLatencyRetireMiss;
+    touchLatencySync(now);
+    const auto timing = touchLatencySwaps.beginRetire(request);
+    if (!now) return 0;
+    if (!timing.copied) __atomic_add_fetch(&touchLatencyRetireMiss, 1u, __ATOMIC_RELAXED);
+    return touchLatencyTrace.beginRetire(request, now);
+}
+
+static void touchLatencyDrawResult();
+
+extern "C" void muyu_touch27_latency_retire_end(uint64_t id) {
+    const auto now = muyu_touch27_latency_clock();
+    touchLatencySync(now);
+    if (now) {
+        using Trace = touch27_latency::Trace;
+        const auto row = touchLatencyTrace.readRequestId(id);
+        if (touchLatencyTrace.observeId(id, Trace::RetireEnd, now))
+            muyu_touch27_latency_sample(Touch27CopyToRetire, row.time[Trace::CopyEnd], now);
+    }
+    // Draw after the original completion has returned and its end is recorded.
+    touchLatencyDrawResult();
 }
 
 static void startTouchLatency() {
@@ -445,48 +485,181 @@ static void startTouchLatency() {
     // Limit stores to a small part of the mapped framebuffer. Keep the real stride.
     if (touchLatencyPanel.width > 600) touchLatencyPanel.width = 600;
     touchLatencyPanel.scale = 1;
+    if (touchLatencyPanel.width < 600 || touchLatencyPanel.height <= 23 * 14) return;
     __atomic_store_n(&touchLatencyEnabled, 1u, __ATOMIC_RELEASE);
 }
 
-static void drawTouchLatencyTimeline(unsigned row, uint64_t start) {
-    using namespace touch27_latency;
-    char text[BP_COLS];
-    if (touchLatencyFirstCopy >= start)
-        snprintf(text, sizeof(text), "Arm to first copy: %u ms", unsigned((touchLatencyFirstCopy - start) / 1000000));
-    else strlcpy(text, "Arm to first copy: no sample", sizeof(text));
-    bp_line_bg(&touchLatencyPanel, row++, text, 0xffffff, 0x202020);
-    bp_line_bg(&touchLatencyPanel, row++, "Lift timeline (ms after release; - = not seen)", 0xffffff, 0x202020);
-    for (unsigned i = 0; i < LiftTrace::capacity; ++i) {
-        const auto trace = touchLatencyLifts.read(i);
-        if (!trace.lift) break;
-        char value[MilestoneCount][8];
-        for (unsigned m = 0; m < MilestoneCount; ++m) {
-            if (trace.first[m] < trace.lift) strlcpy(value[m], "-", sizeof(value[m]));
-            else snprintf(value[m], sizeof(value[m]), "%u", unsigned((trace.first[m] - trace.lift) / 1000000));
-        }
-        snprintf(text, sizeof(text), "L%u +%ums Q busy/empty=%s/%s S5 in/out=%s/%s V any/ok=%s/%s copy=%s",
-                 i + 1, unsigned((trace.lift - start) / 1000000), value[QueuePending], value[QueueEmpty],
-                 value[MethodIn], value[MethodOut], value[ValidateIn], value[ValidateOK], value[CopyOK]);
-        bp_line_bg(&touchLatencyPanel, row++, text, 0xffffff, 0x202020);
+static void touchLatencyTime(char *out, size_t cap, uint64_t at, uint64_t start) {
+    if (!touch27_latency::inWindow(start, at)) strlcpy(out, "not_observed", cap);
+    else snprintf(out, cap, "+%llums", (unsigned long long)((at - start) / 1000000));
+}
+
+struct TouchLatencyText {
+    char *out;
+    unsigned capacity, used = 0;
+    void append(const char *format, ...) {
+        if (used >= capacity - 1) return;
+        va_list args;
+        va_start(args, format);
+        const int written = vsnprintf(out + used, capacity - used, format, args);
+        va_end(args);
+        if (written < 0) return;
+        const unsigned remaining = capacity - used - 1;
+        used += unsigned(written) > remaining ? remaining : unsigned(written);
     }
+    void event(const char *name, uint64_t at, uint64_t start) {
+        char time[24];
+        touchLatencyTime(time, sizeof(time), at, start);
+        append("  %s %s\n", name, time);
+    }
+};
+
+extern "C" __attribute__((used, noinline)) unsigned muyu_touch27_latency_report(char *out, unsigned capacity) {
+    if (!out || !capacity) return 0;
+    out[0] = 0;
+    TouchLatencyText text{out, capacity};
+    const auto start = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
+    text.append("M6-F clock=mach_absolute_time_ns arm=%llu window_ms=45000\n", (unsigned long long)start);
+    text.append("Queue snapshots=%u pending=%u event_consumed=not_observed\n",
+                __atomic_load_n(&touchLatencyTrace.queueSnapshots, __ATOMIC_RELAXED),
+                __atomic_load_n(&touchLatencyTrace.queuePending, __ATOMIC_RELAXED));
+    const auto queue = touchLatencyTrace.readQueue();
+    text.event("queue_snapshot_begin", queue.begin, start);
+    text.event("queue_snapshot_end", queue.end, start);
+    if (queue.begin)
+        text.append("  queue_snapshot_head=%d tail=%d\n", queue.head, queue.tail);
+    else
+        text.append("  queue_snapshot_head=not_observed tail=not_observed\n");
+    using Trace = touch27_latency::Trace;
+    const char *const gestureNames[] = {"report_down", "hid_submit", "hid_first_success", "report_move",
+                                       "report_up", "hid_up_success", "abandoned_before_success"};
+    for (unsigned i = 0; i < Trace::gestures; ++i) {
+        const auto row = touchLatencyTrace.readGesture(i);
+        if (!row.id) continue;
+        text.append("GESTURE id=%llu\n", (unsigned long long)row.id);
+        for (unsigned stage = 0; stage < Trace::GestureStageCount; ++stage)
+            text.event(gestureNames[stage], row.time[stage], start);
+        text.append("  event_consumed=not_observed gesture_complete=not_observed ui_transition=not_observed\n");
+    }
+    const char *const requestNames[] = {"validate_begin", "validate_end", "pending_head_selected", "copy_begin", "copy_end",
+                                       "transfer_done", "retire_begin", "retire_end", "rejected", "transfer_failed", "timed_out"};
+    for (unsigned i = 0; i < Trace::requests; ++i) {
+        const auto row = touchLatencyTrace.readRequest(i);
+        if (!row.id) continue;
+        text.append("DISPLAY request=%llu relation=unconfirmed copy_attempts=%u retry_pending=%u closed=%u\n",
+                    (unsigned long long)row.id, row.copyAttempts, row.retryPending, row.closed);
+        for (unsigned stage = 0; stage < Trace::RequestStageCount; ++stage)
+            text.event(requestNames[stage], row.time[stage], start);
+    }
+    text.append("request_enqueue=not_observed request_dequeue=not_observed next_frame_notify=not_observed\n");
+    text.append("worker_wait_begin=not_observed worker_wake=not_observed run_begin=not_observed run_end=not_observed\n");
+    text.append("lock_wait=not_observed lock_owner=not_observed condition_wait=not_observed timer_wake=not_observed\n");
+    text.append("uncorrelated=%u gesture_capacity=%u request_capacity=%u total_gestures=%llu total_requests=%llu\n",
+                __atomic_load_n(&touchLatencyTrace.uncorrelated, __ATOMIC_RELAXED), Trace::gestures, Trace::requests,
+                (unsigned long long)touchLatencyTrace.gestureTotal(), (unsigned long long)touchLatencyTrace.requestTotal());
+    text.append("overflow_gesture=%u overflow_request=%u duplicate_request=%u invalid_events=%u\n",
+                __atomic_load_n(&touchLatencyTrace.gestureOverflow, __ATOMIC_RELAXED),
+                __atomic_load_n(&touchLatencyTrace.requestOverflow, __ATOMIC_RELAXED),
+                __atomic_load_n(&touchLatencyTrace.duplicateRequests, __ATOMIC_RELAXED),
+                __atomic_load_n(&touchLatencyTrace.invalidEvents, __ATOMIC_RELAXED));
+    text.append("END M6-F\n");
+    return text.used;
+}
+
+extern "C" void muyu_touch27_latency_publish() {
+    // Only the existing delivery sampler publishes, after the measured window.
+    static bool published;
+    static char report[16384];
+    const auto start = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
+    if (published || !start) return;
+    const auto now = muyu_touch27_latency_now();
+    if (now < start || now - start < touch27_latency::windowNs) return;
+    const auto length = muyu_touch27_latency_report(report, sizeof(report));
+    if (!length || length == sizeof(report) - 1) return;
+    published = activeLegacyDisplay->setProperty("MuyuTouch27Latency", report);
+}
+
+static void drawTouchLatencyTimeline(uint64_t start, unsigned page) {
+    using Trace = touch27_latency::Trace;
+    touch27_latency::Trace::GestureRow gesture{};
+    touch27_latency::Trace::RequestRow request{};
+    for (unsigned i = 0; i < Trace::gestures; ++i) {
+        const auto row = touchLatencyTrace.readGesture((page + i) % Trace::gestures);
+        if (row.id) { gesture = row; break; }
+    }
+    for (unsigned i = 0; i < Trace::requests; ++i) {
+        const auto row = touchLatencyTrace.readRequest((page + i) % Trace::requests);
+        if (row.id) { request = row; break; }
+    }
+    char text[BP_COLS], a[24], b[24], c[24];
+    if (gesture.id)
+        snprintf(text, sizeof(text), "GESTURE id=%llu  all times from arm", (unsigned long long)gesture.id);
+    else
+        strlcpy(text, "GESTURE not_observed", sizeof(text));
+    bp_line_bg(&touchLatencyPanel, 14, text, 0xffffff, 0x202020);
+    touchLatencyTime(a, sizeof(a), gesture.time[Trace::HidSubmit], start);
+    touchLatencyTime(b, sizeof(b), gesture.time[Trace::HidSuccess], start);
+    touchLatencyTime(c, sizeof(c), gesture.time[Trace::HidUp], start);
+    snprintf(text, sizeof(text), "HID submit=%s first_ok=%s up_ok=%s", a, b, c);
+    bp_line_bg(&touchLatencyPanel, 15, text, 0xffffff, 0x202020);
+    touchLatencyTime(a, sizeof(a), gesture.time[Trace::ReportDown], start);
+    touchLatencyTime(b, sizeof(b), gesture.time[Trace::ReportMove], start);
+    touchLatencyTime(c, sizeof(c), gesture.time[Trace::ReportUp], start);
+    snprintf(text, sizeof(text), "Report down=%s move=%s up=%s", a, b, c);
+    bp_line_bg(&touchLatencyPanel, 16, text, 0xffffff, 0x202020);
+    if (request.id)
+        snprintf(text, sizeof(text), "DISPLAY request=%llu relation=unconfirmed copy_attempts=%u",
+                 (unsigned long long)request.id, request.copyAttempts);
+    else
+        strlcpy(text, "DISPLAY not_observed relation=unconfirmed", sizeof(text));
+    bp_line_bg(&touchLatencyPanel, 17, text, 0xffffff, 0x202020);
+    touchLatencyTime(a, sizeof(a), request.time[Trace::ValidateBegin], start);
+    touchLatencyTime(b, sizeof(b), request.time[Trace::ValidateEnd], start);
+    touchLatencyTime(c, sizeof(c), request.time[Trace::Selected], start);
+    snprintf(text, sizeof(text), "Validate begin=%s end=%s selected=%s", a, b, c);
+    bp_line_bg(&touchLatencyPanel, 18, text, 0xffffff, 0x202020);
+    touchLatencyTime(a, sizeof(a), request.time[Trace::CopyBegin], start);
+    touchLatencyTime(b, sizeof(b), request.time[Trace::CopyEnd], start);
+    touchLatencyTime(c, sizeof(c), request.time[Trace::TransferDone], start);
+    snprintf(text, sizeof(text), "Copy begin=%s end=%s transfer=%s", a, b, c);
+    bp_line_bg(&touchLatencyPanel, 19, text, 0xffffff, 0x202020);
+    touchLatencyTime(a, sizeof(a), request.time[Trace::RetireBegin], start);
+    touchLatencyTime(b, sizeof(b), request.time[Trace::RetireEnd], start);
+    snprintf(text, sizeof(text), "Retire begin=%s end=%s", a, b);
+    bp_line_bg(&touchLatencyPanel, 20, text, 0xffffff, 0x202020);
+    bp_line_bg(&touchLatencyPanel, 21,
+        "event_consumed=not_observed gesture_complete=not_observed ui_transition=not_observed", 0xffffff, 0x202020);
+    const char *const missing[] = {
+        "request_enqueue=not_observed request_dequeue=not_observed next_frame_notify=not_observed",
+        "worker_wait_begin=not_observed worker_wake=not_observed run_begin/end=not_observed",
+        "lock_wait=not_observed condition_wait=not_observed timer_wake=not_observed",
+        "lock_owner=not_observed full_report=MuyuTouch27Latency (IORegistry)"
+    };
+    bp_line_bg(&touchLatencyPanel, 22, missing[page % 4], 0xffffff, 0x202020);
 }
 
 static void touchLatencyPresent() {
-    const uint64_t start = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
-    if (!start) return;
+    if (!__atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE)) return;
     const uint64_t now = muyu_touch27_latency_now();
     static uint64_t previous;
     muyu_touch27_latency_sample(Touch27FrameGap, previous, now);
     previous = now;
-    // Do not draw during measurement, or run a worker that waits on the display gate.
-    // A subsequent swap overwrites these rows; repaint only during this result window.
+}
+
+static void touchLatencyDrawResult() {
+    const uint64_t start = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE);
+    if (!start) return;
+    const uint64_t now = muyu_touch27_latency_now();
     if (now < start || now - start < touch27_latency::windowNs ||
         now - start >= touch27_latency::windowNs + touch27_latency::resultNs) return;
+    const unsigned page = unsigned((now - start - touch27_latency::windowNs) / 1000000000ull);
     const char *const names[] = {"SPI read", "Decode", "Matrix gap", "HID gate", "HID report", "GOP copy", "Frame gap",
-                                 "Lift to next validate", "Validate to copy", "Copy to retire"};
+                                 "Validate to copy", "Copy to retire"};
     static_assert(sizeof(names) / sizeof(names[0]) == Touch27StageCount, "one label per latency stage");
     memset(touchLatencyPanel.colors, 0, sizeof(touchLatencyPanel.colors));
-    bp_line_bg(&touchLatencyPanel, 0, "MUYU LATENCY (ms): samples / avg / P95 upper / max", 0xffffff, 0x202020);
+    char heading[BP_COLS];
+    snprintf(heading, sizeof(heading), "MUYU LATENCY (ms): samples / avg / P95 upper / max  page=%u", page);
+    bp_line_bg(&touchLatencyPanel, 0, heading, 0xffffff, 0x202020);
     for (unsigned i = 0; i < Touch27StageCount; ++i) {
         const auto s = touchLatency[i].summary();
         char row[BP_COLS];
@@ -498,15 +671,23 @@ static void touchLatencyPresent() {
     char swaps[BP_COLS];
     snprintf(swaps, sizeof(swaps), "SWAP timeouts=%llu fail/full=%u/%u miss copy/retire=%u/%u",
              static_cast<unsigned long long>(native_legacy_swap_timeouts - touchLatencyTimeoutBase),
-             touchLatencyFailed, touchLatencyUntracked, touchLatencyUnmatched, touchLatencyRetireMiss);
+             __atomic_load_n(&touchLatencyFailed, __ATOMIC_RELAXED), __atomic_load_n(&touchLatencyUntracked, __ATOMIC_RELAXED),
+             __atomic_load_n(&touchLatencyUnmatched, __ATOMIC_RELAXED), __atomic_load_n(&touchLatencyRetireMiss, __ATOMIC_RELAXED));
     bp_line_bg(&touchLatencyPanel, Touch27StageCount + 1, swaps, 0xffffff, 0x202020);
-    const unsigned statusLines[] = {2, 7, 8};
+    const unsigned statusLines[] = {2, 8};
     for (unsigned i = 0; i < sizeof(statusLines) / sizeof(statusLines[0]); ++i) {
         char row[BP_COLS];
         if (muyu_touch27_status(row, sizeof(row), statusLines[i]))
             bp_line_bg(&touchLatencyPanel, Touch27StageCount + 2 + i, row, 0xffffff, 0x202020);
     }
-    drawTouchLatencyTimeline(Touch27StageCount + 5, start);
+    char firstCopy[24];
+    touchLatencyTime(firstCopy, sizeof(firstCopy), __atomic_load_n(&touchLatencyFirstCopy, __ATOMIC_RELAXED), start);
+    snprintf(heading, sizeof(heading), "Arm to first copy: %s uncorrelated=%u full g/r=%u/%u", firstCopy,
+             __atomic_load_n(&touchLatencyTrace.uncorrelated, __ATOMIC_RELAXED),
+             __atomic_load_n(&touchLatencyTrace.gestureOverflow, __ATOMIC_RELAXED),
+             __atomic_load_n(&touchLatencyTrace.requestOverflow, __ATOMIC_RELAXED));
+    bp_line_bg(&touchLatencyPanel, 13, heading, 0xffffff, 0x202020);
+    drawTouchLatencyTimeline(start, page);
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
@@ -834,16 +1015,9 @@ void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes) {
     native_legacy_copy_bytes_last=bytes;native_legacy_copy_bytes_sum=native_legacy_copy_bytes_sum+bytes;
     native_legacy_copy_n=native_legacy_copy_n+1;native_legacy_copy_last=ticks;native_legacy_copy_sum=native_legacy_copy_sum+ticks;
     if(ticks>native_legacy_copy_max)native_legacy_copy_max=ticks;
-    const bool measuring = __atomic_load_n(&touchLatencyStart, __ATOMIC_ACQUIRE) != 0;
-    if(native_legacy_copy_n<=32 || measuring) {
+    if(native_legacy_copy_n<=32) {
         uint64_t frequency;__asm__ volatile("mrs %0, cntfrq_el0":"=r"(frequency));
-        if (measuring && frequency) {
-            const uint64_t now = muyu_touch27_latency_now();
-            const uint64_t elapsed = ticks / frequency * 1000000000ull + ticks % frequency * 1000000000ull / frequency;
-            if (elapsed <= now) muyu_touch27_latency_sample(Touch27Copy, now - elapsed, now);
-        }
-        if (native_legacy_copy_n <= 32)
-            printf("muyu-fb: copy %u: %llu bytes in %llu us\n",(unsigned)native_legacy_copy_n,bytes,frequency?ticks*1000000/frequency:0);
+        printf("muyu-fb: copy %u: %llu bytes in %llu us\n",(unsigned)native_legacy_copy_n,bytes,frequency?ticks*1000000/frequency:0);
     }
     // The pinned GOP backend does not issue this callback for a black fill.
     if (bytes && __atomic_load_n(&s0Enabled, __ATOMIC_ACQUIRE) && s0Loop->inGate()) s0CopyObserved = true;
@@ -873,7 +1047,6 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
 bool native_legacy_gpu_offer(void *,IOMemoryDescriptor *,uint64_t,uint32_t,uint32_t,uint32_t) {return false;}
 void native_legacy_gpu_fallback_observed(int) {}
 __attribute__((noinline)) void native_legacy_retirement_observed(IOService *display) {
-    touchLatencyRetired();
     const unsigned char *bytes=reinterpret_cast<const unsigned char *>(display);
     uint64_t current=0,pending=0;
     memcpy(&current,bytes+kLegacyCurrentSwap,8);memcpy(&pending,bytes+kLegacyPendingHead,8);

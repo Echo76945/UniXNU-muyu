@@ -41,6 +41,9 @@ struct MuyuTouchReport {
     unsigned count = 0;
     unsigned downs = 0, moves = 0, ups = 0;
 
+    bool startsContact(unsigned previousCount) const { return !previousCount && count; }
+    bool endsContact() const { return ups && !count; }
+
     void put(unsigned slot, MuyuTouchFinger finger, uint8_t flags) {
         uint8_t *p = bytes + 1 + slot * 6;
         p[0] = flags; p[1] = finger.id;

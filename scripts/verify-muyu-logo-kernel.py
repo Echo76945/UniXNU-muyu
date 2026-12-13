@@ -21,6 +21,7 @@ HID_ABI = ABI.with_name('hid-device.json')
 HID_OBSERVER_ABI = ABI.with_name('hid-event-observer.json')
 HID_SOURCE_PIN = 'e31e90a24c27ad6cbe981650d12a1a4124065b03'
 PHYSICAL_BUTTON_PROFILE = 'telephony-phone'
+TOUCH_REQUEST_TRACE = 'uncorrelated-input-and-request-stages'
 # Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
 AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
 
@@ -28,6 +29,53 @@ AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
 def sha(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_gop_touch_trace(build):
+    from muyu_gop_touch_trace import (GOP_REVISION, GOP_SOURCE, GOP_SOURCE_SHA256,
+                                      STAGED_SOURCE, STAGED_SOURCE_SHA256, STAGING_HELPER)
+
+    expected = dict(revision=GOP_REVISION, source=GOP_SOURCE.as_posix(), source_sha256=GOP_SOURCE_SHA256,
+                    staged_source=STAGED_SOURCE.as_posix(), staged_sha256=STAGED_SOURCE_SHA256,
+                    helper_sha256=sha(Path(__file__).resolve().parents[1] / STAGING_HELPER))
+    if build.get('gop_revision') != GOP_REVISION or build.get('gop_touch_trace') != expected:
+        raise ValueError('M6-F GOP trace provenance differs from the reviewed official source and staging patch')
+    sources = build.get('source_sha256', {})
+    for path, digest in ((GOP_SOURCE, GOP_SOURCE_SHA256), (STAGED_SOURCE, STAGED_SOURCE_SHA256),
+                         (STAGING_HELPER, expected['helper_sha256'])):
+        if sources.get(path.as_posix()) != digest:
+            raise ValueError(f'M6-F build source hash differs for {path.as_posix()}')
+    return expected
+
+
+def verify_touch_swap_timing(data, symbols, build):
+    report = {'swap_timing': 'request-paired-copy-retire-timeout'}
+    markers = (b'Validate to copy\0', b'Copy to retire\0', b'SWAP timeouts=')
+    required = {'_muyu_touch27_latency_retiring', '_native_legacy_swap_timeouts'}
+    old_metric = b'Lift to next validate'
+    if 'touch_request_trace' in build:
+        if 'lift_trace' in build or old_metric in data:
+            raise ValueError('Request timeline still contains the legacy lift metric')
+        report['touch_request_trace'] = TOUCH_REQUEST_TRACE
+        markers += (b'GESTURE id=', b'DISPLAY request=', b'relation=unconfirmed',
+                    b'event_consumed=not_observed', b'uncorrelated=', b'MuyuTouch27Latency\0', b'END M6-F\n')
+        required |= {'_muyu_touch27_latency_report', '_muyu_touch27_latency_queue',
+                     '_muyu_touch27_latency_publish',
+                     '_muyu_touch27_latency_validate_begin', '_muyu_touch27_latency_selected',
+                     '_muyu_touch27_latency_copy_stage', '_muyu_touch27_latency_retire_end'}
+    else:
+        markers += (old_metric + b'\0',)
+        required.add('_muyu_touch27_latency_lift')
+        if 'lift_trace' in build:
+            report['lift_trace'] = 'bounded-queue-and-display-milestones'
+            markers += (b'Arm to first copy:', b'Lift timeline (ms after release;', b'Q busy/empty=')
+            required.add('_muyu_touch27_latency_queue')
+    for marker in markers:
+        if marker not in data:
+            raise ValueError(f'Missing swap timing diagnostic {marker!r}')
+    if missing := required - symbols:
+        raise ValueError('Missing linked swap timing symbols: ' + ', '.join(sorted(missing)))
+    return report
 
 
 def verify_userland(data):
@@ -229,6 +277,9 @@ def verify_logo_ui_trace(data, *, workloops=False, dependencies=False, receiver_
 def verify(kernel, prelink, build):
     abi = json.loads(ABI.read_text())
     digest = sha(kernel)
+    gop_trace = None
+    if 'touch_request_trace' in build.get('muyu_touch27', {}):
+        gop_trace = verify_gop_touch_trace(build)
     if build['gop_revision'] not in GOP_REVISIONS or build['kernelcache_sha256'] != abi['kernelcache_sha256']:
         raise ValueError('Display source or original kernelcache revision differs')
     if build['virtual_entries'] != len(abi['slots']) or build['original_instructions_modified'] is not False:
@@ -294,6 +345,8 @@ def verify(kernel, prelink, build):
     record = {'kernel_sha256': digest, 'kernel_bytes': kernel.stat().st_size, 'archive_sha256': build['archive_sha256'],
             'gop_revision': build['gop_revision'], 'virtual_entries': build['virtual_entries'], 'original_branches_verified': len(functions),
             'constructor': branches[CONSTRUCTOR], 'hid_deferred': not buttons, 'device_tested': False}
+    if gop_trace:
+        record['gop_touch_trace'] = gop_trace
     if buttons:
         from kc_image import Image
 
@@ -356,16 +409,7 @@ def verify(kernel, prelink, build):
                     if marker not in data:
                         raise ValueError(f'Missing touchscreen latency diagnostic {marker!r}')
                 if 'swap_timing' in build['muyu_touch27']:
-                    expected_touch['swap_timing'] = 'request-paired-copy-retire-timeout'
-                    for marker in (b'Lift to next validate\0', b'Validate to copy\0', b'Copy to retire\0',
-                                   b'SWAP timeouts='):
-                        if marker not in data:
-                            raise ValueError(f'Missing swap timing diagnostic {marker!r}')
-                    if 'lift_trace' in build['muyu_touch27']:
-                        expected_touch['lift_trace'] = 'bounded-queue-and-display-milestones'
-                        for marker in (b'Arm to first copy:', b'Lift timeline (ms after release;', b'Q busy/empty='):
-                            if marker not in data:
-                                raise ValueError(f'Missing lift timeline diagnostic {marker!r}')
+                    expected_touch.update(verify_touch_swap_timing(data, symbols, build['muyu_touch27']))
             if build['muyu_touch27'] != expected_touch:
                 raise ValueError('Unexpected touch build inputs')
             addresses = {name: address for address, choices in native.symbols().items() for name in choices}
@@ -383,11 +427,6 @@ def verify(kernel, prelink, build):
                 required.add('_muyu_touch27_point_begin')
             if 'latency' in expected_touch:
                 required |= {'_muyu_touch27_latency_arm', '_muyu_touch27_latency_clock', '_muyu_touch27_latency_sample'}
-            if 'swap_timing' in expected_touch:
-                required |= {'_muyu_touch27_latency_lift', '_muyu_touch27_latency_retiring',
-                             '_native_legacy_swap_timeouts'}
-            if 'lift_trace' in expected_touch:
-                required.add('_muyu_touch27_latency_queue')
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))
@@ -459,7 +498,9 @@ def main():
     parser.add_argument('--touch', action='store_true', help='Require the verified Novatek transport and firmware')
     parser.add_argument('--touch-latency', action='store_true', help='Require the linked touch and display stage telemetry')
     parser.add_argument('--swap-timing', action='store_true', help='Require M6-D request-paired display telemetry')
-    parser.add_argument('--lift-trace', action='store_true', help='Require the bounded input and display timeline')
+    touch_trace = parser.add_mutually_exclusive_group()
+    touch_trace.add_argument('--lift-trace', action='store_true', help='Require the legacy M6E lift timeline')
+    touch_trace.add_argument('--touch-request-trace', action='store_true', help='Require the M6-F input and display request timelines')
     parser.add_argument('--s0-cpu-probe', action='store_true', help='Require the opt-in single-core CPU observation')
     parser.add_argument('--gui-sigbus', action='store_true', help='Require the fatal GUI signal trace')
     args = parser.parse_args()
@@ -482,6 +523,8 @@ def main():
         raise SystemExit('The kernel has no verified request-paired swap telemetry')
     if args.lift_trace and report.get('muyu_touch27', {}).get('lift_trace') != 'bounded-queue-and-display-milestones':
         raise SystemExit('The kernel has no verified lift timeline')
+    if args.touch_request_trace and report.get('muyu_touch27', {}).get('touch_request_trace') != TOUCH_REQUEST_TRACE:
+        raise SystemExit('The kernel has no verified M6-F touch and display request timelines')
     if args.button_delivery:
         try:
             report['muyu_button_delivery'] = verify_button_delivery(output / 'kernel.macho')

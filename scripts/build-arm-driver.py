@@ -15,6 +15,8 @@ parser.add_argument('--verified-root', action='store_true', help='Authenticate a
 parser.add_argument('--verified-root-bundle', action='store_true', help='Select exactly one capacity-matching policy per device, then independently authenticate it')
 parser.add_argument('--negative-verified-block', action='store_true', help='Negative own-buffer control: corrupt only the completed DMA snapshot')
 parser.add_argument('--unverified', action='store_true', help='ShengUfs: compile the bring-up transport without the verified-root policy bundle')
+parser.add_argument('--native-legacy-display-source', type=Path,
+                    help='NativeLegacyDisplay: compile an explicitly staged source instead of the vendored source')
 args = parser.parse_args()
 if args.verified_root_bundle and not args.verified_root:
     parser.error('A policy bundle requires verified block mode')
@@ -27,9 +29,25 @@ if args.negative_verified_block and not args.verified_root:
 if args.unverified and args.component != 'ShengUfs':
     parser.error('--unverified currently applies to the ShengUfs bring-up transport only')
 component = args.component
+if args.native_legacy_display_source:
+    import hashlib
+    from muyu_gop_touch_trace import STAGED_SOURCE, STAGED_SOURCE_SHA256
+
+    stage_target = tuple(os.environ.get(key) for key in (
+        'UNIXNU_XNU_ARCH', 'UNIXNU_IOS_VERSION', 'UNIXNU_IPSW_BUILD', 'UNIXNU_XNU_TARGET'))
+    if component != 'NativeLegacyDisplay' or stage_target != ('arm64e', '27.0', '24A446', 'ios'):
+        parser.error('The staged GOP source requires NativeLegacyDisplay for arm64e iPadOS 27.0.1 (24A446)')
+    staged_source = args.native_legacy_display_source.resolve()
+    if staged_source != ROOT / STAGED_SOURCE or not staged_source.is_file():
+        parser.error(f'Expected the staged NativeLegacyDisplay source at {STAGED_SOURCE}')
+    with staged_source.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != STAGED_SOURCE_SHA256:
+            parser.error('Staged NativeLegacyDisplay source differs from the reviewed observation patch')
 recipe = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
 record = json.loads(recipe.read_text().strip().rstrip(','))
 source = ROOT / 'drivers' / ('GopFramebuffer' if component in ('NativeLegacyDisplay','NativeGOPPresenter') else 'AdrenoMetal' if component in ('NativeOfflineGPU','NativeOfflineAccelerator','NativeIOGPUProviderProbe') else component) / {'Adreno740':'NativeAdrenoService.cpp','SoftwareAES':'NativeAES.cpp','RamBlock':'NativeRamBlock.cpp','VirtioMmioBlock':'NativeVirtioBlock.cpp','VirtioMmioConsole':'NativeVirtioConsole.cpp','ShengUfs':'NativeUfs.cpp','AppleKeyStoreState':'NativeKeyStoreEvents.cpp','ShengHidInput':'NativeHidInput.cpp'}.get(component, component + '.cpp')
+if args.native_legacy_display_source:
+    source = staged_source
 out = ROOT / 'build' / {'ArmVirtPlatform': 'armvirt-platform', 'ArmDTPlatform': 'armdt-platform', 'ArmCpu': 'armcpu', 'SoftwareAES': 'native-aes',
                         'VirtioMmioBlock': 'native-virtio-block', 'RamBlock': 'native-ram-block',
                         'GopFramebuffer': 'native-mobile-display', 'VirtioMmioConsole': 'native-virtio-console',
@@ -87,6 +105,8 @@ if component=='NativeOfflineGPU':
     command += ['-I',str(ROOT/'drivers/VirtioMmioConsole')]
 if component in ('NativeLegacyDisplay','ShengHidInput'):
     command += ['-I', str(out)]
+if component == 'NativeLegacyDisplay' and args.native_legacy_display_source:
+    command += ['-iquote', str(ROOT / 'drivers/GopFramebuffer'), '-iquote', str(ROOT / 'kits/muyu')]
 if component == 'Adreno740':
     command += ['-I', str(ROOT / 'kits/ArmSmmu4K'), '-I', str(ROOT / 'kits/AdrenoPM4'),
                 '-I', str(ROOT / 'kits/braveark'), '-I', str(ROOT / 'kits/AdrenoFirmware'),
@@ -131,4 +151,4 @@ if deployment != wanted_deployment:
 archive = out / ('lib' + component + '.a')
 archive.unlink(missing_ok=True)
 subprocess.run(['xcrun', 'ar', 'rcs', archive, destination], check=True)
-print(f'{component}: -Werror build and actual ARM64/iOS 17 object audit passed')
+print(f'{component}: -Werror build and actual {os.environ.get("UNIXNU_XNU_ARCH", "arm64")}/iOS {minimum} object audit passed')

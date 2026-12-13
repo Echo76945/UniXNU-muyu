@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a verified CPU observation kernel over the pinned M6E rollback image."""
+"""Package a verified S0 or M6-F diagnostic kernel over the pinned M6E rollback image."""
 import argparse
 import json
 from pathlib import Path
@@ -11,6 +11,7 @@ import tomllib
 SCRIPTS = Path(__file__).resolve().parent
 BASE_BOOT = 'smp-s0-base-m6e-48787710953.img'
 OUTPUT_BOOT = 'smp-s0-stages-24A446.img'
+TOUCH_REQUEST_BOOT = 'm6f-touch-frame-24A446.img'
 BOOT_SHA = '1e3fcbd02b5fad5fa88208a2b18817e3b0319edd9553cbe8755591d8970836c9'
 PAYLOAD_SHA = 'df58dd124086696468a2b04fbd975c71c8258339568acb7e1fe8518e89271210'
 KERNEL_SHA = 'fc95622c6f0c6592bac1b6447f026b478bc0a4a901209f8324cd0b43b30b62ec'
@@ -77,16 +78,21 @@ def check_inventory(fat, files):
                 raise ValueError(f'Unexpected FAT entry type: {full}')
 
 
-def verified_kernel(work, verifier, sha):
+def verified_kernel(work, verifier, sha, *, touch_request_trace=False):
     folder = work / 'kernel'
     linked = folder / 'kernel.macho'
     report = verifier['verify'](linked, json.loads((folder / 'kernel.json').read_bytes()),
                                 json.loads((folder / 'gop-build-report.json').read_bytes()))
     exported = json.loads((folder / 'muyu-logo-verification.json').read_bytes())
     if (report['gop_revision'] != GOP_REF
-            or report.get('muyu_touch27', {}).get('lift_trace') != 'bounded-queue-and-display-milestones'
             or any(exported.get(key) != value for key, value in report.items())):
-        raise ValueError('CI report does not describe a pinned M6E-compatible kernel')
+        raise ValueError('CI report does not match the verified kernel and pinned GOP revision')
+    trace = report.get('muyu_touch27', {})
+    if touch_request_trace:
+        if trace.get('touch_request_trace') != verifier['TOUCH_REQUEST_TRACE'] or 'lift_trace' in trace:
+            raise ValueError('The linked kernel has no verified M6-F touch and display request timelines')
+    elif trace.get('lift_trace') != 'bounded-queue-and-display-milestones' or 'touch_request_trace' in trace:
+        raise ValueError('The linked kernel has no verified legacy S0 lift timeline; M6-F requires --touch-request-trace')
     kernel = linked.read_bytes()
     if sha(kernel) != report['kernel_sha256']:
         raise ValueError('Linked kernel changed during verification')
@@ -124,9 +130,11 @@ def write_payload(fat, original, files, changed, path, fat_type, reformat):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path, help='Archived SMP-S0-BASE M6E directory')
-    parser.add_argument('verified_work', type=Path, help='Verified S0 CI directory containing kernel/')
+    parser.add_argument('verified_work', type=Path, help='Verified diagnostic CI directory containing kernel/')
     parser.add_argument('output', type=Path, help='A new output directory; never overwrite an existing image')
     parser.add_argument('--seal-script', type=Path, required=True)
+    parser.add_argument('--touch-request-trace', action='store_true',
+                        help='Require the verified M6-F trace and write the separate M6-F image')
     args = parser.parse_args()
     display = load('prepare-muyu-display-v0.py')
     touch = load('prepare-muyu-o81-tm-test.py')
@@ -146,7 +154,7 @@ def main():
         raise ValueError('The baseline kernel, integrity record or Data seed is not M6E')
 
     verifier = load('verify-muyu-logo-kernel.py')
-    kernel, probe = verified_kernel(args.verified_work, verifier, sha)
+    kernel, probe = verified_kernel(args.verified_work, verifier, sha, touch_request_trace=args.touch_request_trace)
     display['verify_root_policy_pair'](files, kernel)
     fw_offset, fw_bytes, tianma = touch['firmware_offset'], touch['FIRMWARE_BYTES'], touch['TM_FIRMWARE']
     old_start = fw_offset(files[kernel_path], tianma, sha)
@@ -166,7 +174,7 @@ def main():
     args.output.mkdir(exist_ok=False)
     payload, layout = write_payload(fat, original, files, changed, args.output / 'payload.img',
                                     fat_type, display['reformat'])
-    boot_path = args.output / OUTPUT_BOOT
+    boot_path = args.output / (TOUCH_REQUEST_BOOT if args.touch_request_trace else OUTPUT_BOOT)
     report = display['compose'](boot, original, payload, boot_path)
     packed = boot_path.read_bytes()
     ramdisk = len(boot) - len(original)
@@ -179,6 +187,8 @@ def main():
                   firmware_file_offset=hex(start), added_argument=ARG, fat_layout=layout,
                   sidecars_sha256={name: sha(files[name]) for name in display['SIDECARS']},
                   muyu_s0_cpu_probe=probe, status='offline-pass', device_tested=False)
+    if args.touch_request_trace:
+        report['touch_request_trace'] = verifier['TOUCH_REQUEST_TRACE']
     text = json.dumps(report, indent=2) + '\n'
     with (args.output / 'comparison.json').open('x', encoding='utf-8') as stream:
         stream.write(text)

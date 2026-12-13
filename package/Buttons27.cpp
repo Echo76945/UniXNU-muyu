@@ -234,6 +234,7 @@ class MuyuButtonsHID : public IOHIDDevice {
     bool touch = false;
     MuyuTouchFinger active[kTouchFingers]{};
     unsigned activeCount = 0;
+    uint64_t gesture = 0;
     static IOReturn send(OSObject *owner, void *bits, void *, void *, void *) {
         auto *self = static_cast<MuyuButtonsHID *>(owner);
         const uint8_t report[] = {static_cast<uint8_t>(reinterpret_cast<uintptr_t>(bits) & 0x0a)};
@@ -255,21 +256,31 @@ class MuyuButtonsHID : public IOHIDDevice {
         }
         MuyuTouchReport report;
         report.build(self->active, self->activeCount, fingers, sample.count);
-        if (!report.downs && !report.moves && !report.ups) return kIOReturnSuccess;
+        if (!report.downs && !report.moves && !report.ups) {
+            if (!sample.count && self->gesture) {
+                muyu_touch27_latency_hid_cancel(self->gesture);
+                self->gesture = 0;
+            }
+            return kIOReturnSuccess;
+        }
         const uint64_t reportStart = muyu_touch27_latency_clock();
+        if (reportStart)
+            self->gesture = muyu_touch27_latency_hid_submit(self->gesture, reportStart,
+                report.startsContact(self->activeCount), report.moves != 0, report.endsContact());
         auto *buffer = IOBufferMemoryDescriptor::withBytes(report.bytes, sizeof(report.bytes), kIODirectionNone);
         const IOReturn rc = buffer ? self->handleReport(buffer, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
         if (reportStart) {
             const auto done = muyu_touch27_latency_now();
             muyu_touch27_latency_sample(Touch27Hid, reportStart, done);
-            if (rc == kIOReturnSuccess && report.ups && !report.count) muyu_touch27_latency_lift(done);
+            muyu_touch27_latency_hid_result(self->gesture, rc == kIOReturnSuccess, report.endsContact());
         }
         touchSent.add();
         touchResult.set(rc);
         if (rc == kIOReturnSuccess) {
             touchOk.add();
             self->activeCount = report.count;
+            if (report.endsContact()) self->gesture = 0;
             for (unsigned i = 0; i < report.count; ++i) self->active[i] = report.next[i];
             for (unsigned i = 0; i < report.downs; ++i) downs.add();
             for (unsigned i = 0; i < report.moves; ++i) moves.add();
@@ -301,7 +312,7 @@ public:
     void submitTouch(const nvt_contact *points, unsigned count) {
         // Only the Novatek pump submits touches. An empty sample still needs
         // the gate while a previously delivered contact is awaiting release.
-        if (!count && !activeCount) return;
+        if (!count && !activeCount && !gesture) return;
         if (count) muyu_touch27_latency_arm();
         TouchSample sample{points, count > NVT_SLOTS ? NVT_SLOTS : count, muyu_touch27_latency_clock()};
         touchSubmitBegin.add();
@@ -480,6 +491,7 @@ void touchWorker(void *, wait_result_t) {
                 if (touchObserver.get() == 1 && touchDigitizerEvents.get()) {
                     for (unsigned sample = 0; sample < 60 && !driver->isInactive(); ++sample) {
                         sampleTouchDelivery(driver);
+                        muyu_touch27_latency_publish();
                         IOSleep(2000);
                     }
                     touchDeliveryDone.set(1);

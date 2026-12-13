@@ -38,15 +38,18 @@ int main() {
     MuyuTouchReport first;
     first.build(nullptr, 0, down, 2);
     assert(first.downs == 2 && first.count == 2 && first.bytes[0] == 3 && first.bytes[61] == 2);
+    assert(first.startsContact(0) && !first.startsContact(1) && !first.endsContact());
     assert(first.bytes[1] == 3 && first.bytes[2] == 4 && first.bytes[3] == 100 && first.bytes[5] == 200);
     const MuyuTouchFinger move[] = {{2, 1000, 1200}};
     MuyuTouchReport second;
     second.build(first.next, first.count, move, 1);
     assert(second.count == 1 && second.moves == 1 && second.ups == 1 && second.bytes[61] == 2);
+    assert(!second.startsContact(first.count) && !second.endsContact());
     assert(second.bytes[1] == 2 && second.bytes[2] == 4 && second.bytes[7] == 3 && second.bytes[8] == 2);
     MuyuTouchReport last;
     last.build(second.next, second.count, nullptr, 0);
     assert(last.count == 0 && last.ups == 1 && last.bytes[2] == 2 && last.bytes[61] == 1);
+    assert(!last.startsContact(second.count) && last.endsContact());
     MuyuTouchFinger full[kTouchFingers]{};
     for (unsigned i = 0; i < kTouchFingers; ++i) full[i].id = uint8_t(i + 5);
     auto overflow = full[0];

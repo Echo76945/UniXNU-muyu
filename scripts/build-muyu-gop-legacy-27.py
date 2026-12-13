@@ -17,6 +17,8 @@ import struct
 import subprocess
 import tomllib
 from kernel_target import ARCH, IOS_VERSION, TRIPLE, check_object
+from muyu_gop_touch_trace import (GOP_REVISION, GOP_SOURCE, STAGED_SOURCE, STAGING_HELPER,
+                                  TOUCH_REQUEST_TRACE, stage_gop_source)
 BUILD = '24A446'
 if (ARCH, IOS_VERSION, os.environ.get('UNIXNU_IPSW_BUILD'), os.environ.get('UNIXNU_XNU_TARGET')) != (
         'arm64e', '27.0', BUILD, 'ios'):
@@ -47,6 +49,17 @@ def require(v, why):
 def sha(p):
     with Path(p).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+gop_root = (ROOT / GOP_SOURCE).parent.resolve()
+require(Path(run(['git', '-C', gop_root, 'rev-parse', '--show-toplevel'], text=True).strip()).resolve() == gop_root
+        and run(['git', '-C', gop_root, 'rev-parse', 'HEAD'], text=True).strip() == GOP_REVISION,
+        f'Use the pinned 24A446 GopFramebuffer checkout {GOP_REVISION} with --local-module')
+try:
+    staged_source, gop_source_hash, staged_gop_hash = stage_gop_source(ROOT / GOP_SOURCE, ROOT)
+except (OSError, ValueError) as error:
+    raise SystemExit(f'Cannot stage the exact reviewed Muyu GOP source: {error}')
+require(staged_source == ROOT / STAGED_SOURCE, 'Expected deterministic 24A446 GOP staging path')
 
 
 def discriminator(name):
@@ -107,7 +120,6 @@ header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <IOKit/IOService.h>
 #include <libkern/libkern.h>
 extern "C" OSObject *native_legacy_default_surface_create(OSObject *,uint32_t,uint32_t);
-extern "C" void muyu_touch27_latency_retiring(const void *);
 struct OriginalLegacySwapRequest;
 struct OriginalLegacyStateRequest {{uint32_t skipRequested,requested,skipPowered,powered;uint8_t changed;uint8_t pad[11];}};
 static constexpr unsigned kLegacyCurrentSwap={D['current']},kLegacyPendingHead={D['head']};
@@ -165,7 +177,6 @@ public:
   memcpy(self+{D['current']},&request,8);
   if(next) {{memcpy(self+{D['head']},&next,8);}}
   else {{const void *empty=nullptr,*emptyTail=self+{D['head']};memcpy(self+{D['head']},&empty,8);memcpy(self+{D['tail']},&emptyTail,8);}}
-  muyu_touch27_latency_retiring(request);
   return true;
  }}
  void free() override;
@@ -189,7 +200,8 @@ for i in range(BASE, len(slots)):
 header += f'}};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)=={abi["instance_size"]},"Actual original instance extent");\n'
 require(len(slots) == 379 and len(renames) == 211, 'Complete 24A446 Legacy framebuffer fixture')
 (OUT / 'OriginalLegacyFramebufferABI.h').write_text(header)
-subprocess.run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], check=True, timeout=300)
+subprocess.run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay',
+                '--native-legacy-display-source', str(staged_source)], check=True, timeout=300)
 
 
 
@@ -493,7 +505,9 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'or
 for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, s0_object, buttons_late, *touch_objects):
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
-sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py'))
+sources.append(staged_source)
+sources.extend((source, support, ABI_PATH, Path(__file__).resolve(), ROOT / 'scripts/build-arm-driver.py',
+                ROOT / STAGING_HELPER))
 sources.extend((source.with_name('BootProgressCore.h'), source.with_name('BootProgressDisplay.h'), ROOT / 'scripts/Font.h'))
 sources.extend((*process_sources, source.with_name('BootUiTraceCore.h'), source.with_name('BootUiTraceDetails.h')))
 sources.extend(source.with_name(name) for name in ('SmpS0Probe.c', 'SmpS0Probe.h'))
@@ -502,11 +516,12 @@ sources.extend((buttons_source, buttons_source.with_name('Buttons27Core.h'), but
 sources.extend((*touch_c, nvt_dir / 'NativeNovatekTouch.cpp', nvt_dir / 'NativeNovatekTouch.h',
                 nvt_dir / 'NvtProtocol.h', nvt_dir / 'NvtTouchCore.h', geni_dir / 'GeniSpi.h',
                 *(source.with_name(name) for name in ('Touch27Report.h', 'Touch27Latency.h', 'TouchBoardMuyu.h', 'SmmuBypass.h'))))
-revision = run(['git', '-C', ROOT / 'drivers/GopFramebuffer', 'rev-parse', 'HEAD'], text=True).strip()
-require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A446 GopFramebuffer revision')
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={str(p.relative_to(ROOT)): sha(p) for p in sorted(sources)},
-    gop_revision=revision, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
+    gop_touch_trace=dict(revision=GOP_REVISION, source=GOP_SOURCE.as_posix(), source_sha256=gop_source_hash,
+                         staged_source=STAGED_SOURCE.as_posix(), staged_sha256=staged_gop_hash,
+                         helper_sha256=sha(ROOT / STAGING_HELPER)),
+    gop_revision=GOP_REVISION, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     kernelcache_sha256=abi['kernelcache_sha256'], compiled_object_sha256=sha(obj), archive_sha256=sha(archive),
     bindings={n: hex(v) for n, v in bindings.items()}, virtual_entries=len(slots), owned_entries=owned,
     inherited_native_entries=native, original_bindings='fixed-collection-addresses', original_instructions_modified=False,
@@ -516,6 +531,6 @@ require(revision == 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa', 'Use the Uke 24A
         primary_usage='digitizer-first', observer='native-event-client',
         delivery='backboard-queue-snapshot', liveness='point-and-hid-progress',
         latency='windowed-stage-histograms', swap_timing='request-paired-copy-retire-timeout',
-        lift_trace='bounded-queue-and-display-milestones')), indent=2) + '\n')
+        touch_request_trace=TOUCH_REQUEST_TRACE)), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

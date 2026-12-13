@@ -101,6 +101,34 @@ class S0KernelReportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed during verification'):
                 module['verified_kernel'](work, verifier, sha)
 
+    def test_m6f_requires_explicit_mode_and_matching_linked_and_exported_profiles(self):
+        kernel = b'diagnostic fixture only, not a boot image'
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        probe = {'method': 'test fixture'}
+        m6f_profile = 'uncorrelated-input-and-request-stages'
+        m6f = {'touch_request_trace': m6f_profile}
+        legacy = {'lift_trace': 'bounded-queue-and-display-milestones'}
+        basic = {'gop_revision': module['GOP_REF'], 'kernel_sha256': sha(kernel), 'muyu_touch27': m6f}
+        verifier = {'verify': lambda *_: basic, 'verify_s0_cpu_probe': lambda _: probe,
+                    'TOUCH_REQUEST_TRACE': m6f_profile}
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / 'kernel').mkdir()
+            (work / 'kernel/kernel.macho').write_bytes(kernel)
+            for name in ('kernel.json', 'gop-build-report.json'):
+                (work / 'kernel' / name).write_text('{}', encoding='utf-8')
+            report = work / 'kernel/muyu-logo-verification.json'
+            report.write_text(json.dumps({**basic, 'muyu_s0_cpu_probe': probe}), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'M6-F requires --touch-request-trace'):
+                module['verified_kernel'](work, verifier, sha)
+            self.assertEqual(module['verified_kernel'](work, verifier, sha, touch_request_trace=True), (kernel, probe))
+            basic['muyu_touch27'] = legacy
+            with self.assertRaisesRegex(ValueError, 'CI report does not match'):
+                module['verified_kernel'](work, verifier, sha, touch_request_trace=True)
+            report.write_text(json.dumps({**basic, 'muyu_s0_cpu_probe': probe}), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'no verified M6-F'):
+                module['verified_kernel'](work, verifier, sha, touch_request_trace=True)
+
 
 if __name__ == '__main__':
     unittest.main()
