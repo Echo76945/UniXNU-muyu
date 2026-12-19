@@ -7,6 +7,11 @@ name: build-muyu-uefi-fd
 
 on:
   workflow_dispatch:
+    inputs:
+      reserve_gmu_pool:
+        description: Reserve the experimental Muyu GMU memory pool
+        type: boolean
+        default: false
   push:
     branches:
       - muyu-ipados27
@@ -596,6 +601,14 @@ jobs:
           git -C Mu-Silicium apply --ignore-space-change "$patch"
           git -C Mu-Silicium -c core.whitespace=cr-at-eol diff --check
 
+      - name: Reserve the experimental Muyu GMU pool
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.reserve_gmu_pool }}
+        run: |
+          patch="$GITHUB_WORKSPACE/device/patches/uefi/muyu-gpu-gmu-pool.patch"
+          git -C Mu-Silicium apply --ignore-space-change --check "$patch"
+          git -C Mu-Silicium apply --ignore-space-change "$patch"
+          git -C Mu-Silicium -c core.whitespace=cr-at-eol diff --check
+
       - name: Configure muyu
         working-directory: unixnu
         run: |
@@ -1051,6 +1064,7 @@ jobs:
             echo "bds_direct_start_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-bds-direct-unixnu-start.patch | awk '{print $1}')"
             echo "sec_entry_arg_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-sec-entry-arg.patch | awk '{print $1}')"
             echo "abl_boot_memory_patch_sha256=$(shasum -a 256 device/patches/uefi/muyu-reserve-abl-boot-memory.patch | awk '{print $1}')"
+            echo "gmu_pool_enabled=${{ github.event_name == 'workflow_dispatch' && inputs.reserve_gmu_pool }}"
             echo "unixnu_diff_sha256=$(shasum -a 256 "$artifact/unixnu.diff" | awk '{print $1}')"
             echo "darwinboot_diff_sha256=$(shasum -a 256 "$artifact/darwinboot.diff" | awk '{print $1}')"
             echo "mu_silicium_diff_sha256=$(shasum -a 256 "$artifact/mu-silicium.diff" | awk '{print $1}')"
