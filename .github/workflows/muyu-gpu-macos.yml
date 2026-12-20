@@ -106,6 +106,28 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           bash device/scripts/setup-muyu-logo-host-tools.sh
 
+      - name: Use the validated LLVM objcopy in archive builders
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          replacements = {
+              'build-adreno740-accelerator.py': (
+                  "llvm = Path('/usr/bin') if sys.platform.startswith('linux') else Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin'",
+                  "llvm = Path(os.environ['MUYU_LLVM_OBJCOPY']).parent"),
+              'build-sheng-hid-input.py': (
+                  "llvm=Path(run(['brew','--prefix','llvm'],text=True).strip())/'bin'",
+                  "llvm=Path(__import__('os').environ['MUYU_LLVM_OBJCOPY']).parent"),
+          }
+          for name, (old, new) in replacements.items():
+              path = Path('scripts') / name
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f'Pinned LLVM path context changed: {name}')
+              path.write_text(source.replace(old, new))
+              print('Validated LLVM path selected for', name)
+          PY
+
       - name: Validate board and stage firmware
         env:
           PASSPHRASE: ${{ secrets.MUYU_REBUILD_PASSPHRASE }}
