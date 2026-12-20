@@ -1,6 +1,14 @@
 name: Muyu GPU macOS rebuild
 
 on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: macos-26-intel
+    secrets:
+      MUYU_REBUILD_PASSPHRASE:
+        required: true
   workflow_dispatch:
     inputs:
       runner:

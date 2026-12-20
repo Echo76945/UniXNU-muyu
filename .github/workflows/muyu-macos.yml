@@ -95,12 +95,19 @@ defaults:
     shell: bash
 
 jobs:
+  gpu:
+    if: inputs.defconfig == 'muyu-gpu_defconfig' && inputs.steps == 'kernel'
+    uses: ./.github/workflows/muyu-gpu-macos.yml
+    with:
+      runner: ${{ inputs.runner }}
+    secrets: inherit
+
   root:
     if: inputs.steps == 'root-only'
     uses: ./.github/workflows/muyu-root.yml
 
   build:
-    if: inputs.steps != 'root-only'
+    if: inputs.steps != 'root-only' && inputs.defconfig != 'muyu-gpu_defconfig'
     # Pinned to the macOS 26 image family: macos-latest moves between images (macos-15 had an Xcode
     # whose clang rejects the warning options the build passes with -Werror). The Intel image is the
     # same Xcode 26 line and avoids waiting indefinitely for an arm64 slot.
