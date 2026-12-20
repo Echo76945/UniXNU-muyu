@@ -87,24 +87,16 @@ jobs:
 
       - name: Install the AEA key tool
         run: |
-          # The tap now contains a cask whose DSL is rejected while Homebrew loads the tap,
-          # even with --formula. Use the pinned upstream release directly.
-          brew install --formula libheif
-          case "$(uname -m)" in
-            x86_64) brew_runtime_root=/usr/local/homebrew ;;
-            arm64) brew_runtime_root=/opt/homebrew ;;
-          esac
-          sudo mkdir -p "$brew_runtime_root/opt"
-          sudo ln -sfn "$(brew --prefix libheif)" "$brew_runtime_root/opt/libheif"
+          # The standard release provides the AEA command using system libraries.
           version=3.1.648
           case "$(uname -m)" in
             x86_64)
-              asset=ipsw_${version}_macOS_x86_64_extras.tar.gz
-              sha=5ba7bffc8d8b889778bd9a46ea1184144ac7b95eb57525fc0f75dd3c707b0a03
+              asset=ipsw_${version}_macOS_x86_64.tar.gz
+              sha=5fc97a5d117cca2b6a0db06980d8d7c45b940198e2a16b2243a2b4155b3e5ec2
               ;;
             arm64)
-              asset=ipsw_${version}_macOS_arm64_extras.tar.gz
-              sha=ece6339e446b2128b0099eab3a5c1307d1b8ebab3699ffc2f643cd31a1c04183
+              asset=ipsw_${version}_macOS_arm64.tar.gz
+              sha=03dfc24f7a7043735f2ae5485e268734da0af2fcdaa30815231c0be3d6f6b176
               ;;
             *)
               echo "::error::unsupported runner architecture $(uname -m)"
