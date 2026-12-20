@@ -148,6 +148,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          generated_adreno="$WORK/tree/drivers/Adreno740"
+          test -f "$generated_adreno/NativeAdrenoAccelerator.cpp"
+          mkdir -p "$generated_adreno/AdrenoMetal"
+          cp device/package/OriginalAcceleratorABI.h \
+            "$generated_adreno/AdrenoMetal/OriginalAcceleratorABI.h"
           ./unixnu build --os 27 \
             --local-module "driver:GopFramebuffer=$GITHUB_WORKSPACE/pinned-gop-framebuffer" \
             --local-module "driver:Adreno740=$GITHUB_WORKSPACE/pinned-adreno740" \

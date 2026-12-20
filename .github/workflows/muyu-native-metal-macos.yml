@@ -82,6 +82,8 @@ jobs:
           git -C .cache/mesa-work fetch --depth=1 https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa 85fda3b36405bcaea8bffc64aa4f2651dc90770d
           git -C .cache/mesa-work checkout --detach FETCH_HEAD
           test "$(git -C .cache/mesa-work rev-parse HEAD^{tree})" = b72ff1eb2138026ed6aba524770899faabf7d7c8
+          sed -i '' "s/dep_atomic = cc.find_library('atomic')/dep_atomic = cc.find_library('atomic', required : false)/" .cache/mesa-work/meson.build
+          ! grep -F "dep_atomic = cc.find_library('atomic')" .cache/mesa-work/meson.build
 
       - name: Build NativeMetal V2 and AIR worker
         run: |
