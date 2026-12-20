@@ -94,6 +94,12 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/.cache/mesa-venv/bin:$PATH"
+          host_linker="$RUNNER_TEMP/macos-rust-linker"
+          printf '#!/bin/bash\nexec xcrun --sdk macosx clang -isysroot "%s" "$@"\n' \
+            "$(xcrun --sdk macosx --show-sdk-path)" > "$host_linker"
+          chmod +x "$host_linker"
+          host=$(rustc +1.98.0 -vV | sed -n 's/^host: //p' | tr '[:lower:]-' '[:upper:]_')
+          export "CARGO_TARGET_${host}_LINKER=$host_linker"
           mkdir -p "$RUNNER_TEMP/logs"
           .cache/mesa-venv/bin/python scripts/build-native-metal-ios27.py \
             --header-sdk "$NATIVE_METAL_SDK" --link-sdk "$NATIVE_METAL_SDK" \
