@@ -20,7 +20,7 @@ kit = "muyu"                 # the package/ of this repository appears as kits/m
 # schema 2 assembles only the components a board lists; the 10063 archives below address them by name.
 # XnuPrelink is required: [kernel.prelink] tool points at kits/XnuPrelink/emit_prelink.py, and the
 # 24A446 builders import kc_image from the same directory.
-include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "ShengUfs", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi", "ShengNovatekTouch", "Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K", "AirNir"]
+include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "ShengUfs", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi", "ShengNovatekTouch", "Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K", "AirNir", "Sm7675Platform"]
 
 # The root images the storage builder checks (kernel.py exports these as UNIXNU_ROOT_* / XNU_OWNER_*).
 # image_sha256 is the digest of the raw image the policy was built from (verification.json's

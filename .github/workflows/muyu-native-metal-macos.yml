@@ -70,7 +70,7 @@ jobs:
           echo "NATIVE_METAL_SDK=$sdk" >> "$GITHUB_ENV"
           test -f "$sdk/System/Library/PrivateFrameworks/IOGPU.framework/IOGPU.tbd"
           bash device/scripts/setup-muyu-logo-host-tools.sh
-          brew install --force-bottle glslang bison
+          brew install glslang bison
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
           python3 -m venv .cache/mesa-venv
