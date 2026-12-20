@@ -79,6 +79,11 @@ jobs:
           path: pinned-adreno-metal
           persist-credentials: false
 
+      - name: Add the audited accelerator ABI compatibility header
+        run: |
+          set -euo pipefail
+          cp device/reference/AdrenoMetal/OriginalAcceleratorABI.h pinned-adreno-metal/OriginalAcceleratorABI.h
+
       - name: Select Xcode and resolve host tools
         run: |
           set -euo pipefail
