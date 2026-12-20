@@ -1,0 +1,115 @@
+name: Muyu NativeMetal macOS rebuild
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: macos-26-intel
+    secrets:
+      MUYU_REBUILD_PASSPHRASE:
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  runtime:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Allenwdk/UniXNU
+          ref: c0d82c0a52884217aca1e56eecf35453675bf2f9
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: device
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Allenwdk/NativeMetal
+          ref: 6204e70f0a5725962f7c753c9b52c57cff886680
+          path: drivers/NativeMetal
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+
+      - name: Select compiler and prepare dependencies
+        run: |
+          set -euo pipefail
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)
+          test -n "$xcode"
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "NATIVE_METAL_SDK=$sdk" >> "$GITHUB_ENV"
+          test -f "$sdk/System/Library/PrivateFrameworks/IOGPU.framework/IOGPU.tbd"
+          bash device/scripts/setup-muyu-logo-host-tools.sh
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          python3 -m venv .cache/mesa-venv
+          .cache/mesa-venv/bin/python -m pip install -r scripts/requirements-adreno-compiler.txt ninja==1.13.0
+          git init -q .cache/mesa-work
+          git -C .cache/mesa-work fetch --depth=1 https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+          git -C .cache/mesa-work checkout --detach FETCH_HEAD
+          test "$(git -C .cache/mesa-work rev-parse HEAD^{tree})" = b72ff1eb2138026ed6aba524770899faabf7d7c8
+
+      - name: Build NativeMetal V2 and AIR worker
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          python3 scripts/build-native-metal-ios27.py \
+            --header-sdk "$NATIVE_METAL_SDK" --link-sdk "$NATIVE_METAL_SDK" \
+            2>&1 | tee "$RUNNER_TEMP/logs/native-metal.log"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          output = Path('build/native-metal-ios27')
+          record = json.loads((output / 'trust.json').read_text())
+          assert record['native_metal_commit'] == '6204e70f0a5725962f7c753c9b52c57cff886680'
+          assert record['air_worker']['cdhash']
+          record.update(run_id=os.environ['GITHUB_RUN_ID'], device_revision=os.environ['GITHUB_SHA'])
+          (output / 'rebuild-provenance.json').write_text(json.dumps(record, indent=2) + '\n')
+          PY
+
+      - name: Export runtime
+        env:
+          PASSPHRASE: ${{ secrets.MUYU_REBUILD_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/outputs"
+          tar -czf "$RUNNER_TEMP/runtime.tar.gz" -C build/native-metal-ios27 \
+            NativeAdrenoMetalV2.bundle NativeAdrenoShaderCacheWorker trust.json rebuild-provenance.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+            -pass env:PASSPHRASE -in "$RUNNER_TEMP/runtime.tar.gz" \
+            -out "$RUNNER_TEMP/outputs/runtime.tar.gz.enc"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: muyu-native-metal-encrypted-${{ github.run_id }}
+          path: ${{ runner.temp }}/outputs
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: muyu-native-metal-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
+          if-no-files-found: ignore
