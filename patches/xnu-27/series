@@ -19,6 +19,7 @@
 
 muyu-console-clear.patch
 muyu-source-storage-start.patch
+muyu-source-owner-manifest.patch
 native-stack-shift.patch
 offline-no-iortc-wait.patch
 zz-muyu-arm64e-user-va.patch

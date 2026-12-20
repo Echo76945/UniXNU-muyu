@@ -52,6 +52,23 @@ read64(const uint8_t *bytes)
 	return value;
 }
 
+extern "C" int
+muyu_source_root_boot_identity_valid(void)
+{
+	if (verified_root_policy_count != 2) {
+		return 0;
+	}
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	OSData *identity = chosen ? OSDynamicCast(OSData, chosen->getProperty("boot-manifest-hash")) : nullptr;
+	OSData *domain = chosen ? OSDynamicCast(OSData, chosen->getProperty("owner-boot-manifest-domain")) : nullptr;
+	const bool bound = identity && identity->getLength() == sizeof(owner_boot_set_hash) &&
+	    !memcmp(identity->getBytesNoCopy(), owner_boot_set_hash, sizeof(owner_boot_set_hash)) &&
+	    domain && domain->getLength() == sizeof(owner_boot_set_domain) &&
+	    !memcmp(domain->getBytesNoCopy(), owner_boot_set_domain, sizeof(owner_boot_set_domain));
+	OSSafeReleaseNULL(chosen);
+	return bound;
+}
+
 extern "C" bool
 native_source_root_policies_load(void)
 {

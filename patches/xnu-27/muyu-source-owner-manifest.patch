@@ -1,0 +1,28 @@
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -582,5 +582,6 @@
+ extern "C" int native_verified_block_manifest_sha384(dev_t, const char *, uint8_t[48]);
+ extern "C" int native_owner_publish_boot_manifest(dev_t, const char *, dev_t, const char *);
++extern "C" int muyu_source_root_boot_identity_valid(void) __attribute__((weak_import));
+ extern "C" {
+ volatile int native_owner_boot_manifest_status = -1;
+ uint8_t native_owner_boot_manifest_hash[48];
+@@ -613,5 +614,17 @@
+ 	// Never replace an existing firmware/Apple identity with an owner identity.
+ 	if (chosen->getProperty("boot-manifest-hash") || chosen->getProperty("owner-boot-manifest-domain")) {
++		/* The Muyu source-storage provider has already authenticated both signed
++		 * policy headers and bound this firmware identity to its compiled values.
++		 * Both mounted-media queries above must also have succeeded. */
++		if (muyu_source_root_boot_identity_valid && muyu_source_root_boot_identity_valid()) {
++			OSData *existing = OSDynamicCast(OSData, chosen->getProperty("boot-manifest-hash"));
++			if (existing && existing->getLength() == sizeof(native_owner_boot_manifest_hash)) {
++				memcpy(native_owner_boot_manifest_hash, existing->getBytesNoCopy(), sizeof(native_owner_boot_manifest_hash));
++				chosen->release();
++				native_owner_boot_manifest_status = 0;
++				return 1;
++			}
++		}
+ 		chosen->release();
+ 		native_owner_boot_manifest_status = 3;
+ 		return 0;
