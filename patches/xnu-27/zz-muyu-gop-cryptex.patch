@@ -5,7 +5,7 @@ Publish the existing read-only SystemOS view for the GOP-only boot.
 @@ -8574,6 +8574,21 @@
  {
  	uint32_t enabled = 0;
- 	if (!PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) {
+ 	if (!(PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled)) || PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled))) || enabled != 1) {
 +#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
 +		/* GOP needs the mounted Cryptex, but not any GPU addon or cache cleanup. */
 +		enabled = 0;

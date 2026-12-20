@@ -5,7 +5,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
  {
  	uint32_t enabled = 0;
--	if (!PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) {
+-	if (!(PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled)) || PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled))) || enabled != 1) {
 +	uint32_t legacy_enabled = 0;
 +	if ((!PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) &&
 +	    (!PE_parse_boot_argn("gpu-addon", &legacy_enabled, sizeof(legacy_enabled)) || legacy_enabled != 1)) {
