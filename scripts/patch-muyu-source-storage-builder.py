@@ -30,5 +30,10 @@ old = "               device_source('SourceRootBinding.cpp'), boot_log_defaults,
 new = "               device_source('SourceRootBinding.cpp'), boot_log_defaults, device_source('BootLogStubs.c'),"
 if source.count(old) != 1:
     raise SystemExit('Pinned source-storage source list changed')
+source = source.replace(old, new)
+old = "probes = ('BootProcessWorker.c',) if uke_log is not None else ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')"
+new = "probes = ('BootProcessWorker.c',) if uke_log is not None or optional_source('LegacyDisplayProbe27.cpp') is not None else ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')"
+if source.count(old) != 1:
+    raise SystemExit('Pinned source-storage probe ownership changed')
 args.builder.write_text(source.replace(old, new), encoding='utf-8')
 print('Source-storage header-only input compatibility applied')
