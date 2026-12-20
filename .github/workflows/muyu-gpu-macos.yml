@@ -82,7 +82,7 @@ jobs:
       - name: Add the audited accelerator ABI compatibility header
         run: |
           set -euo pipefail
-          cp device/reference/AdrenoMetal/OriginalAcceleratorABI.h pinned-adreno-metal/OriginalAcceleratorABI.h
+          cp device/package/OriginalAcceleratorABI.h pinned-adreno-metal/OriginalAcceleratorABI.h
 
       - name: Select Xcode and resolve host tools
         run: |
