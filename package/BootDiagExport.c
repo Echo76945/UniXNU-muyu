@@ -161,16 +161,17 @@ static int worth(const void *a, const void *b) {
 // Touch reports: kernel.touch.bin, the time of every report the touch driver handed to the HID event driver (HidInputProbe.cpp).
 extern uint64_t mach_absolute_time(void);
 extern void absolutetime_to_nanoseconds(uint64_t, uint64_t *);
-extern volatile uint64_t *native_touch_report_ring __attribute__((weak_import));
-extern volatile uint32_t native_touch_report_count __attribute__((weak_import));
+// The static kernel link needs storage for optional producers' weak imports.
+volatile uint64_t *native_touch_report_ring __attribute__((weak));
+volatile uint32_t native_touch_report_count __attribute__((weak));
 enum {TouchRing = 65536};
 // CPU frequency governor windows (CpuFreqProbe.cpp), kernel.cpufreq.bin: header "CPF1", total, kept, 0; then 32-byte records
 // {u64 microseconds, u16 voted MHz[3], u16 running MHz[3], u16 busiest CPU per mille[3], u16 flags (1 touch boost, 2 frame floor), u32 0},
 // domains 0 the A520s, 1 the A720s, 2 the X4.
 struct cpufreq_rec {uint64_t abs; uint16_t vote_mhz[3], state_mhz[3], busy_pm[3]; uint16_t flags; uint32_t reserved;};
 _Static_assert(sizeof(struct cpufreq_rec) == 32, "cpufreq record");
-extern struct cpufreq_rec *native_cpufreq_ring __attribute__((weak_import));
-extern volatile uint32_t native_cpufreq_count __attribute__((weak_import));
+struct cpufreq_rec *native_cpufreq_ring __attribute__((weak));
+volatile uint32_t native_cpufreq_count __attribute__((weak));
 enum {CpuFreqRing = 32768};
 // The client sampler (BootUiTraceProbe.c): kernel.client.bin is its ring in time order (16-byte header "CLI1", u32 total, u32 kept, u32 0;
 // then 128-byte records {u64 microseconds, i32 pid, u16 state, i16 priority, u32 context switches, i32 mach_msg peer pid, u64 CPU time

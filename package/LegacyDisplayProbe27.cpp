@@ -98,7 +98,7 @@ volatile int native_legacy_client_pid,native_legacy_client_status=-1;
 volatile uint64_t native_legacy_client_task,native_legacy_client_object;
 char native_legacy_client_class[64];
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
-static volatile uint32_t native_legacy_prepare_calls;
+volatile uint32_t native_legacy_prepare_calls;
 static bool displayTrace;
 static bool displayConsoleReleased;
 static bool displayTransferSucceeded;
