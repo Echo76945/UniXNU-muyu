@@ -83,10 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           cp device/package/OriginalAcceleratorABI.h pinned-adreno-metal/OriginalAcceleratorABI.h
-          # The Adreno740 source includes this ABI through its sibling driver
-          # directory after the local-module links are materialized.
-          mkdir -p device/drivers/AdrenoMetal
-          cp device/package/OriginalAcceleratorABI.h device/drivers/AdrenoMetal/OriginalAcceleratorABI.h
+          # Clang resolves the relative include from the pinned Adreno740
+          # checkout, so stage the compatibility header beside that source.
+          mkdir -p pinned-adreno740/AdrenoMetal
+          cp device/package/OriginalAcceleratorABI.h pinned-adreno740/AdrenoMetal/OriginalAcceleratorABI.h
 
       - name: Select Xcode and resolve host tools
         run: |
