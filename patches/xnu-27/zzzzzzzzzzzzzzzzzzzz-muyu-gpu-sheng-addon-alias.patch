@@ -1,0 +1,14 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8731,7 +8731,9 @@
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+ 	uint32_t enabled = 0;
+-	if (!PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) {
++	uint32_t legacy_enabled = 0;
++	if ((!PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) &&
++	    (!PE_parse_boot_argn("gpu-addon", &legacy_enabled, sizeof(legacy_enabled)) || legacy_enabled != 1)) {
+ #if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
+ 		/* GOP needs the mounted Cryptex, but not any GPU addon or cache cleanup. */
+ 		enabled = 0;

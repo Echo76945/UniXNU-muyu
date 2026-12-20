@@ -8,19 +8,21 @@ from pathlib import Path
 import plistlib
 import shutil
 import struct
-from muyu_touch27_input import FIRMWARE_BYTES, FIRMWARE_SHA256
+from muyu_touch27_input import FIRMWARE_BYTES, FIRMWARE_SHA256, TIANMA_SHA256
 
 CONSTRUCTOR = '__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass'
 HID = '__ZN11IOHIDDevice10handleOpenEP9IOServicejPv'
 GOP_REVISIONS = {
     'e47c1b8de169cd2bd0b885c7d85e433010e3cdf2',
     'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa',
+    '1f32c5fb0b235708499b3e2492efadae1351d571',
+    '2848d67262707487eabdfc2eca4a84da49348bd2',
 }
 ABI = Path(__file__).with_name('data') / 'ipados-27.0.1-24A446/legacy-display.json'
 HID_ABI = ABI.with_name('hid-device.json')
 HID_OBSERVER_ABI = ABI.with_name('hid-event-observer.json')
 HID_SOURCE_PIN = 'e31e90a24c27ad6cbe981650d12a1a4124065b03'
-PHYSICAL_BUTTON_PROFILE = 'telephony-phone'
+PHYSICAL_BUTTON_PROFILE = 'keyboard-consumer-report2'
 TOUCH_REQUEST_TRACE = 'uncorrelated-input-and-request-stages'
 # Reviewed AppleMobileFileIntegrity CoreEntitlements GOT site in the 24A446 fileset.
 AMFI_STACK_SHIFT_SITE = 0xfffffe0008136458
@@ -178,8 +180,8 @@ def verify_logo_status(data):
 
 
 def verify_physical_button_profile(data, collection):
-    # One unnumbered input byte: Consumer Power at bit 1 and Volume Down at bit 3.
-    descriptor = bytes.fromhex('050b0901a101 050c1500250175019501 810309308102 810309ea8102 95048103c0')
+    # Keyboard application plus report 2: Menu/Power/Volume Increment/Volume Decrement.
+    descriptor = bytes.fromhex('05010906a1018501 050719e029e715002501 750195088102 750895018103 1900296515002565 750895068100 8502050c0940093009e909ea15002501 750195048102 750495018103c0')
     if descriptor not in data or b'MUYU LOGO STATUS  t=%us  first frame pending' not in data:
         raise ValueError('Missing the physical button descriptor or first-frame status')
     if any(s in data for s in (b'BUTTON ELEMENTS if-open=', b'BUTTON CLIENTS open=', b'BUTTON BACKBOARD enq=')):
@@ -366,7 +368,10 @@ def verify(kernel, prelink, build):
             verify_physical_button_profile(data, collection)
             record['muyu_button_profile'] = PHYSICAL_BUTTON_PROFILE
         if 'muyu_touch27' in build:
-            expected_touch = dict(firmware_sha256=FIRMWARE_SHA256, firmware_bytes=FIRMWARE_BYTES,
+            firmware_hash = build['muyu_touch27'].get('firmware_sha256')
+            if firmware_hash not in (FIRMWARE_SHA256, TIANMA_SHA256):
+                raise ValueError('Unknown pinned Novatek firmware input')
+            expected_touch = dict(firmware_sha256=firmware_hash, firmware_bytes=FIRMWARE_BYTES,
                                   transport='geni-se4-poll', hid='keyboard-digitizer')
             if 'sampling' in build['muyu_touch27']:
                 expected_touch['sampling'] = 'native-point-table'
@@ -430,7 +435,7 @@ def verify(kernel, prelink, build):
             if not required <= addresses.keys():
                 raise ValueError('Missing linked touch symbols: ' + ', '.join(sorted(required - addresses.keys())))
             (size,) = struct.unpack('<I', collection.read(addresses['_native_touch_firmware_size'], 4))
-            if size != FIRMWARE_BYTES or hashlib.sha256(collection.read(addresses['_native_touch_firmware'], size)).hexdigest() != FIRMWARE_SHA256:
+            if size != FIRMWARE_BYTES or hashlib.sha256(collection.read(addresses['_native_touch_firmware'], size)).hexdigest() != firmware_hash:
                 raise ValueError('Incorrect linked Novatek firmware bytes')
             for marker in (b'muyu-touch-drv\0', b'TOUCH NVT st=', b'TOUCH RAW contacts=', b'TOUCH HID st='):
                 if marker not in data:

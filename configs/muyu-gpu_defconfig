@@ -1,0 +1,56 @@
+# Muyu GOP display and owner-verified UFS boot for iPadOS 27.0.1 (24A446).
+# The source-storage archive authenticates the mounted OS and SystemOS.
+# Muyu supplies its owner boot-set identity in the ADT.
+
+CONFIG_XNU_BUILD_ARCHIVES=y
+# XnuPrelink consumes the linker-authored split-segment records in the native
+# fileset executable. The legacy kernel build defaults this switch to off.
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
+CONFIG_XNU_BRINGUP_OWNER_CACHE=y
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_SOURCE_STORAGE=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_UFS=y
+# The iPadOS 27 source-storage archive owns the RAM/UFS path. The older
+# standalone NativeAES and MockFS archives are not part of this baseline and
+# have no producer in the board archive list.
+# CONFIG_XNU_NATIVE_AES is not set
+CONFIG_XNU_TRUST_CACHE_RUNTIME=y
+# CONFIG_XNU_SOURCE_MOCKFS is not set
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
+# The board publishes vmm-present=1, so it does not need the ApplePMGRNub
+# stand-in.
+# CONFIG_XNU_SHENG_PMGR is not set
+CONFIG_XNU_DT_PANIC_REGION=y
+CONFIG_XNU_ZONE_PGZ_ALIGNMENT_PROBE=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_PAN=y
+# Sheng arm64e Legacy display ABI, backed by the Muyu firmware GOP.
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+
+#
+# CONFIG_XNU_NATIVE_VIRTIO_BLOCK is not set
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+# CONFIG_XNU_VERIFIED_ROOT_PROBE is not set
+CONFIG_XNU_OWNER_ROOT_AUDIT=y
+CONFIG_XNU_OWNER_ROOT_TRUST=y
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+# CONFIG_XNU_OWNER_BOOT_MANIFEST is not set
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+# CONFIG_XNU_BOOT_PROGRESS is not set
+CONFIG_XNU_BOOT_LOG=y
+CONFIG_XNU_WATCHDOG_POLICY=y
+CONFIG_XNU_NATIVE_ADRENO=y
+
+# The source-storage closure takes the source crypto bootstrap path. Prelinked
+# leaves OSKext.cpp referring to source_corecrypto14_original/start_once, but
+# omits their definitions from prng_random.o and the first kernel link.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="58B481F8-4243-4430-BF60-DDD1638D4C6E"
+CONFIG_XNU_EXTRA_LD_ARCHIVES=""
+CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n
+CONFIG_XNU_ARMVIRT_PLATFORM=n

@@ -17,6 +17,7 @@
 extern "C" {
 char native_cpufreq_row[120];
 volatile uint32_t native_cpufreq_stage;
+int sheng_cpufreq_thermal_update(int hot_mc, int threshold_c);
 }
 
 namespace {
@@ -26,6 +27,9 @@ constexpr uint32_t kRegEnable = 0x0, kRegDomainState = 0x20, kRegDcvsCtrl = 0xb0
 constexpr unsigned kLutEntries = 40;
 constexpr uint32_t kXoKHz = 19200;        // bi_tcxo_div2
 constexpr uint32_t kGpllHalfKHz = 300000; // GPLL0 600 MHz / CLK_HW_DIV 2
+// Linux cpufreq sysfs scaling_available_frequencies on muyu: d1 2803 is a
+// CPUFREQ_BOOST_FREQ even though the LUT core_count=4; d2 3014 is turbo.
+constexpr uint32_t kMaxNonBoostKHz[3] = {2016000, 2707200, 2918400};
 
 uint32_t rd32(uintptr_t base, uint32_t reg) {return *reinterpret_cast<volatile uint32_t *>(base + reg);}
 void wr32(uintptr_t base, uint32_t reg, uint32_t value) {
@@ -33,6 +37,25 @@ void wr32(uintptr_t base, uint32_t reg, uint32_t value) {
     __asm__ volatile("dsb sy" ::: "memory");
 }
 uint32_t lutKHz(uint32_t row) {return (row >> 30) ? kXoKHz * (row & 0xff) : kGpllHalfKHz;}
+int sMaxIndex[3] = {-1, -1, -1};
+int sThrottleIndex[3] = {-1, -1, -1};
+int sThermLatched;
+
+int apply_index(unsigned d, int index, uint32_t *out_perf, uint32_t *out_state) {
+    if (index < 0) return -1;
+    IODeviceMemory *memory = IODeviceMemory::withRange(kDomainBase[d], kDomainSize);
+    OSSharedPtr<IOMemoryMap> map(memory ? memory->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr, OSNoRetain);
+    if (memory) memory->release();
+    if (!map) return -1;
+    uintptr_t va = static_cast<uintptr_t>(map->getVirtualAddress());
+    uint32_t dcvs = rd32(va, kRegDcvsCtrl);
+    wr32(va, kRegPerfState, (uint32_t)index);
+    if (dcvs & 1) for (unsigned c = 1; c < 4; ++c) wr32(va, kRegPerfState + c * 4, (uint32_t)index);
+    IODelay(1000);
+    *out_perf = rd32(va, kRegPerfState);
+    *out_state = rd32(va, kRegDomainState) & 0xff;
+    return 0;
+}
 }
 
 extern "C" void sheng_cpufreq_probe(void) {
@@ -41,6 +64,8 @@ extern "C" void sheng_cpufreq_probe(void) {
     if (!mode) return;
     native_cpufreq_stage = 1;
     char *out = native_cpufreq_row;
+    uint32_t after_perf[3] = {0, 0, 0}, after_state[3] = {0, 0, 0};
+    bool after_valid[3] = {false, false, false};
     unsigned n = (unsigned)snprintf(out, sizeof(native_cpufreq_row), "CPUFREQ");
     for (unsigned d = 0; d < 3; ++d) {
         IODeviceMemory *memory = IODeviceMemory::withRange(kDomainBase[d], kDomainSize);
@@ -50,25 +75,77 @@ extern "C" void sheng_cpufreq_probe(void) {
         uintptr_t va = static_cast<uintptr_t>(map->getVirtualAddress());
         uint32_t enable = rd32(va, kRegEnable), state = rd32(va, kRegDomainState) & 0xff, perf = rd32(va, kRegPerfState);
         uint32_t dcvs = rd32(va, kRegDcvsCtrl);
+        IOLog("MUYU CPUFREQ INFO d%u dcvs=%08x state=%u perf=%u\n", d, dcvs, state, perf);
         // Last distinct, non-turbo row before the table ends (two equal frequencies end it).
         int best = -1; uint32_t bestKHz = 0, prev = 0;
+        int throttle = -1; uint32_t throttleKHz = 0;
         for (unsigned i = 0; i < kLutEntries; ++i) {
             uint32_t row = rd32(va, kRegFreqLut + i * 4);
             uint32_t khz = lutKHz(row);
             bool turbo = ((row >> 16) & 7) == 1;
             if (i > 0 && khz == prev) break;
-            if (!turbo && khz >= bestKHz) {best = (int)i; bestKHz = khz;}
+            if (!turbo && khz <= kMaxNonBoostKHz[d] && khz >= bestKHz) {best = (int)i; bestKHz = khz;}
+            if (!turbo && khz <= (kMaxNonBoostKHz[d] * 3) / 5 && khz >= throttleKHz) {throttle = (int)i; throttleKHz = khz;}
             prev = khz;
+            if (mode == 1) IOLog("MUYU CPUFREQ LUT d%u i%u raw=%08x khz=%u core=%u turbo=%u\n", d, i, row, khz, (row >> 16) & 7, turbo ? 1u : 0u);
         }
+        sMaxIndex[d] = best;
+        sThrottleIndex[d] = throttle;
         int rc = 0;
+        uint32_t state_after = state, perf_after = perf;
         // Mode 2 writes only domain 0 (the boot CPU's own cluster); mode 3 also the clusters whose cores are still off.
         if (mode >= 2 && (d == 0 || mode >= 3) && (enable & 1) && best >= 0) {
             wr32(va, kRegPerfState, (uint32_t)best);
             if (dcvs & 1) for (unsigned c = 1; c < 4; ++c) wr32(va, kRegPerfState + c * 4, (uint32_t)best);
+            IODelay(1000);
+            state_after = rd32(va, kRegDomainState) & 0xff;
+            perf_after = rd32(va, kRegPerfState);
+            after_perf[d] = perf_after; after_state[d] = state_after; after_valid[d] = true;
             rc = 1;
         }
         n += (unsigned)snprintf(out + n, sizeof(native_cpufreq_row) - n, " d%u:e%u c%u p%u m%d@%u%s",
                                 d, enable & 1, state * kXoKHz / 1000, perf, best, bestKHz / 1000, rc ? " SET" : "");
+        if (rc) n += (unsigned)snprintf(out + n, sizeof(native_cpufreq_row) - n, "->p%u/c%u", perf_after, state_after * kXoKHz / 1000);
+    }
+    IOLog("MUYU CPUFREQ %s\n", out);
+    if (mode >= 2) {
+        char after[128];
+        unsigned an = (unsigned)snprintf(after, sizeof after, "MUYU CPUFREQ AFTER");
+        for (unsigned d = 0; d < 3; ++d)
+            if (after_valid[d])
+                an += (unsigned)snprintf(after + an, sizeof after - an, " d%u:p%u/c%u", d, after_perf[d], after_state[d] * kXoKHz / 1000);
+        IOLog("%s\n", after);
     }
     native_cpufreq_stage = 2;
+}
+
+extern "C" int sheng_cpufreq_thermal_update(int hot_mc, int threshold_c) {
+    if (threshold_c <= 0 || sMaxIndex[0] < 0 || sMaxIndex[1] < 0 || sMaxIndex[2] < 0 ||
+        sThrottleIndex[0] < 0 || sThrottleIndex[1] < 0 || sThrottleIndex[2] < 0)
+        return -1;
+    static unsigned log_ticks;
+    if (sThermLatched) {
+        if (++log_ticks >= 15) {
+            log_ticks = 0;
+            IOLog("MUYU THERM CAP state=latched hot=%d threshold=%d d0:m%d d1:m%d d2:m%d\n",
+                  hot_mc / 1000, threshold_c, sThrottleIndex[0], sThrottleIndex[1], sThrottleIndex[2]);
+        }
+        return 0;
+    }
+    if (hot_mc < threshold_c * 1000) return 0;
+    uint32_t perf[3] = {0, 0, 0}, state[3] = {0, 0, 0};
+    for (unsigned d = 0; d < 3; ++d) {
+        int index = sThrottleIndex[d];
+        if (apply_index(d, index, &perf[d], &state[d]) < 0) {
+            IOLog("MUYU THERM CAP FAIL d%u index=%d\n", d, index);
+            return -1;
+        }
+    }
+    sThermLatched = 1;
+    log_ticks = 0;
+    IOLog("MUYU THERM CAP LATCHED hot=%d threshold=%d d0:p%u/c%u d1:p%u/c%u d2:p%u/c%u\n",
+          hot_mc / 1000, threshold_c,
+          perf[0], state[0] * kXoKHz / 1000, perf[1], state[1] * kXoKHz / 1000,
+          perf[2], state[2] * kXoKHz / 1000);
+    return 1;
 }

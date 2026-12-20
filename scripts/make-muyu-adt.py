@@ -48,6 +48,12 @@ PREBOOT_VOLUME_UUID = '8846FE78-2910-4297-AF97-D59BB6F8FC16'
 PANIC_LOG_BASE = 0xFF800000
 PANIC_LOG_SIZE = 0x00380000
 
+# GMU payload pool reserved by the UEFI "GMU Pool" memory-map entry and
+# adopted by NativeAdreno over IODeviceMemory::withRange instead of being
+# allocated from the kernel VM. Must match board.toml [gpu] gmu_pool_*.
+GMU_POOL_BASE = 0xC8000000
+GMU_POOL_BYTES = 0x02000000
+
 
 def node(name, properties=(), children=()):
     properties = [('name', name.encode() + b'\0'), *properties]
@@ -264,6 +270,10 @@ def main():
         # panic header/text there. The memory map keeps it out of DarwinBoot's
         # owned window and the menu reads it before XNU clears it.
         node('pram', [('reg', struct.pack('<QQ', PANIC_LOG_BASE, PANIC_LOG_SIZE))]),
+        # The GMU payload pool, reserved in UEFI's "GMU Pool" memory-map entry
+        # and adopted by the NativeAdreno driver. The address is in the unlisted
+        # 2-4 GiB hole; it must match board.toml [gpu] gmu_pool_base/bytes.
+        node('gmu-memory', [('reg', struct.pack('<QQ', GMU_POOL_BASE, GMU_POOL_BYTES))]),
         # The original AppleImage4 panics without a product node. Name and model are the
         # board DT's own strings.
         *( [node('buttons', [('compatible', b'buttons\0'), ('device_type', b'buttons\0'),

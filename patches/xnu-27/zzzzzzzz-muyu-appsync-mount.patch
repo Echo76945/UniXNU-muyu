@@ -1,0 +1,29 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8669,6 +8669,26 @@
+ 	    icon_xpc_point, sizeof(icon_xpc_point), "/System/Library/xpc/foreground_user_endpoints.plist",
+ 	    "/System/Library/xpc/launchd.plist", &icon_cache_stage, &icon_cache_status);
+ 	printf("MUYU ICON CACHE: stage=%d status=%d\n", icon_cache_stage, icon_cache_status);
++	/* Owner-signed BacklightMode inside UniXNUAppSync.dylib.  Mount the
++	 * adapter library and the backboardd replacement only with appsync=1. */
++	uint32_t appsync_enabled = 0;
++	PE_parse_boot_argn("appsync", &appsync_enabled, sizeof(appsync_enabled));
++	if (appsync_enabled == 1) {
++		static const char as_lib_source[] = "/private/var/ngpu/appsync/lib", as_lib_point[] = "/usr/lib";
++		static volatile int as_lib_stage, as_lib_status, as_exec_stage, as_exec_status;
++		native_gpu_addon_mount(p, scratch, 0x600, as_lib_source, sizeof(as_lib_source),
++		    as_lib_point, sizeof(as_lib_point), "/usr/lib/dyld", "/usr/lib/UniXNUAppSync.dylib",
++		    &as_lib_stage, &as_lib_status);
++		if (as_lib_stage == 5 && !as_lib_status) {
++			static const char as_exec_source[] = "/private/var/ngpu/appsync/libexec",
++			    as_exec_point[] = "/usr/libexec";
++			native_gpu_addon_mount(p, scratch, 0x600, as_exec_source, sizeof(as_exec_source),
++			    as_exec_point, sizeof(as_exec_point), "/usr/libexec/launchd_cache_loader",
++			    "/usr/libexec/backboardd", &as_exec_stage, &as_exec_status);
++		}
++		printf("[muyu-appsync] library=%d/%d backboardd=%d/%d\n",
++		    as_lib_stage, as_lib_status, as_exec_stage, as_exec_status);
++	}
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);

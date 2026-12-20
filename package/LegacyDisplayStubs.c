@@ -44,6 +44,12 @@ boot_progress_stage (const char *text)
 __attribute__((weak)) char boot_progress_ext[8][48];
 __attribute__((weak)) char boot_progress_ext_wide[2][112];
 
+/* The M6-F touch stack has its own HID bridge; the Adreno power/DCVS probe and
+ * the boot-progress layer still reference these counters weak.  Zero-valued
+ * fallbacks let the GPU kernel link without pulling in the old HID probe. */
+__attribute__((weak)) volatile uint32_t native_hid_input_events[8];
+__attribute__((weak)) volatile uint32_t native_hid_input_results[8];
+
 __attribute__((weak)) void
 sheng_gpu_power_probe (void)
 {

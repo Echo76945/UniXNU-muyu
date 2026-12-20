@@ -21,17 +21,29 @@ static const char policy_watchdogd[]="<key>com.apple.watchdogd</key><true/><key>
 // sheng-disable-jobs=<label>[,<label>...] (restricted label characters, bounded length).
 static const char policy_tail[]="</dict></plist>\n";
 // sheng-lite=1: jobs that only reach for the network, iCloud or the photo library and have nothing to do on this tablet (no radios, no accounts),
-// all of which start at the first boot of a fresh Data and compete with SpringBoard for the CPU and for memory. The first four are the
-// cycle of synchronous XPC waits the isolation work found. Labels are the ones in the target's own LaunchDaemons.
+// all of which start at the first boot of a fresh Data and compete with SpringBoard for the CPU and for memory.
+// Leave CommCenter available: the cellular and noncellular plists share a label,
+// and SpringBoard needs the noncellular job's XPC endpoints on Uke.
+static const char lite_bluetooth_job[]="com.apple.bluetoothd";
 static const char lite_jobs[]=
- "com.apple.identityservicesd,com.apple.locationd,com.apple.CommCenter,com.apple.bluetoothd,"
+ "com.apple.identityservicesd,com.apple.locationd,"
  "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,com.apple.icloud.searchpartyd,"
  "com.apple.findmy.findmybeaconingd,com.apple.familycircled,com.apple.financed,com.apple.softwareupdateservicesd,"
  "com.apple.ndoagent,com.apple.biomesyncd,com.apple.email.maild,com.apple.amsengagementd,com.apple.adid,com.apple.eyereliefd,"
  // Crash or respawn loops seen on hardware (int-176): fairplayd.A2 is KeepAlive and exits at once (22 launches in 6 minutes), passd crashes,
- // obliteration is a data-wipe daemon with nothing to do here. iconservicesagent also dies in CI::GLContext::init, but disabling it leaves
- // the icons missing (seen on hardware), so it stays enabled.
- "com.apple.fairplayd.A2,com.apple.passd,com.apple.mobile.obliteration";
+ // obliteration is a data-wipe daemon with nothing to do here. IconServices stays enabled
+ // as in current upstream: both system icons and widget resources need the real service.
+ "com.apple.fairplayd.A2,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
+ // No camera backend on Uke; upstream also suppresses this persistent GPU client.
+ "com.apple.cameracaptured,"
+ // PosterBoard fetches the wallpaper gallery configuration from duetexpertd.
+ // Upstream sheng lite-mode background load policy (d4c299b, 25a0eaa).
+ // Clock's timer control needs the VoiceShortcuts Mach service from siriactionsd.
+ "com.apple.PerfPowerServices,com.apple.PerfPowerServicesExtended,com.apple.perfpowermetricd,com.apple.siriinferenced,"
+ "com.apple.siriknowledged,com.apple.modelcatalogd";
+char PE_builtin_boot_args[] =
+    "owner-staged-apps=1 owner-dataprotect=1 cs-lazy=1 boot-payload-release=1 armcpu-edge=1 armcpu-self-ipi=1"
+    " sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1";
 static char policy[2048],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
 
@@ -85,6 +97,7 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  if(!PE_parse_boot_argn("sheng-disable-jobs",jobs,sizeof(jobs)))jobs[0]=0;jobs[sizeof(jobs)-1]=0;
  int lite=0;PE_parse_boot_argn("sheng-lite",&lite,sizeof(lite));if(lite!=1)lite=0;
  unsigned lite_mask=0;int have_mask=PE_parse_boot_argn("sheng-lite-mask",&lite_mask,sizeof(lite_mask));
+ int bluetooth=0;PE_parse_boot_argn("bluetooth",&bluetooth,sizeof(bluetooth));
  if(enabled!=1)enabled=0;
  for(const char *c=jobs;*c;++c)if(!((*c>='a'&&*c<='z')||(*c>='A'&&*c<='Z')||(*c>='0'&&*c<='9')||*c=='.'||*c=='-'||*c==','))return EINVAL;
  int setup=0,reset=0;
@@ -100,7 +113,13 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  if(!enabled && !jobs[0] && !lite && !have_mask)return 0;
  policy[0]=0;strlcat(policy,policy_head,sizeof(policy));
  if(enabled)strlcat(policy,policy_watchdogd,sizeof(policy));
- if(lite)for(const char *c=lite_jobs;*c;) {if((error=append_job(&c)))return error;}
+ if(lite) {
+  for(const char *c=lite_jobs;*c;) {if((error=append_job(&c)))return error;}
+  if(bluetooth!=1) {
+   const char *c=lite_bluetooth_job;
+   if((error=append_job(&c)))return error;
+  }
+ }
  if(have_mask) {
   unsigned index=0;
   printf("sheng lite mask: 0x%x\n",lite_mask);

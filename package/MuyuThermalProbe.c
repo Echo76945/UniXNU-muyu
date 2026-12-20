@@ -32,6 +32,8 @@
 
 #include "MuyuThermal.h"
 
+extern kern_return_t thread_terminate(thread_t);
+extern int sheng_cpufreq_thermal_update(int hot_mc, int threshold_c) __attribute__((weak_import));
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern void IOLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
 extern void IOSleep(unsigned milliseconds);
@@ -58,6 +60,7 @@ static struct muyu_thermal_trend gThermTrend;
 /* Sampling window, set before the thread starts. */
 static unsigned gThermSampleSeconds;
 static unsigned gThermSecond;
+static unsigned gThermGovernorC;
 
 static uint32_t therm_read(uintptr_t window, uint32_t offset) {
     return *(volatile uint32_t *)(window + offset);
@@ -169,14 +172,34 @@ static void therm_sampler(void *arg, wait_result_t result) {
         if (gThermSampleSeconds && gThermSecond >= gThermSampleSeconds) break;
     }
     IOLog("MUYU THERM trend %s\n", native_thermal_trend);
-    /* A sampling run always ends in the panic: that is what freezes the two rows for a photo. */
-    panic("MUYU THERM %s\n%s\n", native_thermal_row, native_thermal_trend);
+    /* With SHLOG log capture we no longer have to freeze the screen to read the trend.
+     * Keep the old photo/panic behaviour opt-in via muyu-thermal-panic=1. */
+    unsigned panic_after = 0;
+    if (PE_parse_boot_argn("muyu-thermal-panic", &panic_after, sizeof panic_after) && panic_after)
+        panic("MUYU THERM %s\n%s\n", native_thermal_row, native_thermal_trend);
+    IOLog("MUYU THERM sampler done\n");
+    thread_terminate(current_thread());
+}
+
+static void therm_governor(void *arg, wait_result_t result) {
+    (void)arg;
+    (void)result;
+    for (;;) {
+        IOSleep(1000);
+        ++gThermSecond;
+        therm_step(gThermSecond);
+        if (&sheng_cpufreq_thermal_update)
+            sheng_cpufreq_thermal_update(native_thermal_last.hot_mc, (int)gThermGovernorC);
+    }
 }
 
 extern void muyu_thermal_probe(void);
 void muyu_thermal_probe(void) {
     unsigned window = 0;
-    if (!PE_parse_boot_argn("muyu-thermal", &window, sizeof window)) return;
+    unsigned governor = 0;
+    int have_window = PE_parse_boot_argn("muyu-thermal", &window, sizeof window);
+    int have_governor = PE_parse_boot_argn("muyu-thermal-governor", &governor, sizeof governor);
+    if (!have_window && !(have_governor && governor)) return;
 
     if (!therm_map_all()) {
         IOLog("MUYU THERM no controller mapped\n");
@@ -190,6 +213,16 @@ void muyu_thermal_probe(void) {
     for (unsigned index = 0; index < MUYU_THERM_BLOCKS; ++index)
         therm_log_block(index, &kMuyuTsensBlocks[index], &native_thermal_last, 1);
 
+    if (have_governor && governor) {
+        gThermGovernorC = governor;
+        thread_t governor_thread = THREAD_NULL;
+        if (kernel_thread_start((thread_continue_t)therm_governor, NULL, &governor_thread) != KERN_SUCCESS)
+            IOLog("MUYU THERM governor thread failed\n");
+        else
+            thread_deallocate(governor_thread);
+        if (have_window && window) IOLog("MUYU THERM governor active; window ignored\n");
+        return;
+    }
     if (!window) return;   /* one-shot: the boot continues, the row stays as this snapshot */
 
     gThermSampleSeconds = window;

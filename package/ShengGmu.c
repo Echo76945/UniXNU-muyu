@@ -43,7 +43,7 @@ static ShengGmuStatus poll(ShengGmuDevice *d,uint32_t reg,uint32_t mask,
     last=start;
     for(unsigned i=0;i<budget;++i) {
         if(d->services.now_us(d->services.cookie,&now) || now<last)return ShengGmuClockError;
-        if(now-start>=10000)return ShengGmuTimeout;
+        if(now-start>=100000)return ShengGmuTimeout;   /* Linux gmu_poll_timeout(.., 100, 100000) */
         last=now;++r->poll_reads;
         ShengGmuStatus fault=check_faults(d,r);if(fault!=ShengGmuSuccess)return fault;
         if(core_read(d,reg,observed,r))return ShengGmuIoError;
@@ -191,7 +191,6 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
     status=poll(d,REG_GMU_CM3_FW_INIT_RESULT,mask,ready,c->poll_budget,&r->firmware_init_result,r);
     if(status!=ShengGmuSuccess)goto failed;
     r->firmware_ready_observed=1;
-    if(c->pre_hfi && c->pre_hfi(c->pre_hfi_cookie)) {status=ShengGmuIoError;goto failed;}
     if(core_write(d,REG_GMU_HFI_CTRL_INIT,1,r) || d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
     r->phase=6;
     status=poll(d,REG_GMU_HFI_CTRL_STATUS,1,1,c->poll_budget,&r->hfi_status,r);

@@ -1,0 +1,22 @@
+diff --git a/bsd/kern/subr_log.c b/bsd/kern/subr_log.c
+--- a/bsd/kern/subr_log.c
++++ b/bsd/kern/subr_log.c
+@@ -831,11 +831,13 @@
+ 
+ 	return match_count;
+ }
+ 
++#endif
++
+ __startup_func
+ static void
+ oslog_init_msgbuf(void)
+ {
+ 	size_t msgbuf_size = 0;
+ 
+ 	if (PE_parse_boot_argn("msgbuf", &msgbuf_size, sizeof(msgbuf_size))) {
+@@ -844,4 +846,3 @@
+ }
+ STARTUP(OSLOG, STARTUP_RANK_SECOND, oslog_init_msgbuf);
+ 
+-#endif

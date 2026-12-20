@@ -20,7 +20,7 @@ kit = "muyu"                 # the package/ of this repository appears as kits/m
 # schema 2 assembles only the components a board lists; the 10063 archives below address them by name.
 # XnuPrelink is required: [kernel.prelink] tool points at kits/XnuPrelink/emit_prelink.py, and the
 # 24A446 builders import kc_image from the same directory.
-include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "ShengUfs", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot"]
+include = ["ArmDTPlatform", "ArmCpu", "RamBlock", "ShengUfs", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "QcomGeniSpi", "ShengNovatekTouch", "Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K", "AirNir"]
 
 # The root images the storage builder checks (kernel.py exports these as UNIXNU_ROOT_* / XNU_OWNER_*).
 # image_sha256 is the digest of the raw image the policy was built from (verification.json's
@@ -76,7 +76,7 @@ patch_series = [
 # provider (the Data seed) and the launchd watchdog policy. Under muyu-full_defconfig
 # launchd has no writable /private/var (swap reports EROFS 30) and nothing holds the
 # watchdog, so the console stops after load_init_program and the board resets.
-defconfig = "muyu-userland_defconfig"
+defconfig = "muyu-gpu_defconfig"
 # Archive builders of the kernel step, in order. They run only for a configuration with
 # CONFIG_XNU_BUILD_ARCHIVES=y (configs/braveark-full_defconfig), after the bootstrap pass has left the
 # compile records behind. Each entry is a script of the build tree with its arguments.
@@ -92,9 +92,16 @@ archives = [
   "component:RamBlock",
   "component:AppleKeyStoreState",
   "build-sheng-source-storage.py",
+  # uke 24A446 GPU baseline: generate the GMU/SMMU headers, compile the
+  # native driver and its kits, then stage the accelerator class.
+  "prepare-muyu-gmu.py",
+  "component:Adreno740",
+  "build-adreno740-kits.py",
+  "build-adreno740-accelerator.py",
   # The iPadOS 27 profile's fileset prelink consumes this symbol-bearing
   # RELEASE/LTO reference. Build it before the final kernel link so the
   # subsequent prelink never has to invent or reuse a stale reference.
+  "build-muyu-gop-legacy-27.py",
   "build-fileset-release-reference.py --tree . --lto",
   # "build-software-aes-27.py",   # needs drivers/SoftwareAES (NativeAES.cpp + OriginalAESABI.h) and the
   #                               # SoftwareAES component entry; the launcher does not reference AES yet,
@@ -161,6 +168,9 @@ sha256 = "463ba9b7d2e3f03ac0e6fa6358bf9c886c689b43af14face6a734bf289439fb4"
 # "GMU Pool" entry (uke: 0xC8000000 / 32 MiB). Both are still to be added on this board.
 # <<< gpu table  # profile Adreno732 @ 22abfe46098e
 
+[kernel.embedded_components]
+GopFramebuffer = "build-muyu-gop-legacy-27.py"
+
 [kernel.prelink]
 tool = "kits/XnuPrelink/emit_prelink.py"
 kernel = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
@@ -214,24 +224,26 @@ roots = [
   "com.apple.security.sandbox",
   "com.apple.iokit.IOHIDFamily",
   "com.apple.iokit.IOHIDEventDriver",
+  "com.apple.iokit.IOUSBDeviceFamily",
+  "com.apple.driver.AppleUSBXDCI",
+  "com.apple.driver.AppleUSBDeviceMux",
+  "com.apple.driver.AppleUSBAudio",
+  "com.apple.iokit.IOUSBHostFamily",
+  "com.apple.driver.usb.AppleUSBXHCI",
+  "com.apple.driver.usb.AppleUSBHub",
+  "com.apple.driver.usb.AppleUSBHostCompositeDevice",
+  "com.apple.driver.usb.IOUSBHostHIDDevice",
+  "com.apple.iokit.IOUSBMassStorageDriver",
+  "com.apple.iokit.IOSCSIArchitectureModelFamily",
+  "com.apple.iokit.IOSCSIBlockCommandsDevice",
+  "!com.apple.driver.AppleOnboardSerial",
+  "!com.apple.driver.AppleSMC",
 ]
 
 # The shared 24A446 policy requires the real Legacy display and HID adapter
 # branches. The reproducible M1 archive set intentionally omits their common
 # producer, so defer exactly those checks until that archive is selected.
 # The driver rejects each deferral when its guard archive is present.
-[[kernel.prelink.deferred_original_branches]]
-symbol = "__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass"
-reason = "The reproducible M1 archive set does not contain the display adapter that emits this original branch."
-restore_when = "build-native-legacy-display.py is selected in kernel.archives and emits this original branch."
-archive_not_selected = "build-native-legacy-display.py"
-
-[[kernel.prelink.deferred_original_branches]]
-symbol = "__ZN11IOHIDDevice10handleOpenEP9IOServicejPv"
-reason = "The reproducible M1 archive set does not contain the HID adapter that emits this original branch."
-restore_when = "build-native-legacy-display.py is selected in kernel.archives and emits this original branch through its HID archive."
-archive_not_selected = "build-native-legacy-display.py"
-
 [firmware]
 config = "muyu"              # Resources/Configs/muyu.toml in the Mu-Silicium checkout
 dsc = "Platforms/Xiaomi/muyuPkg/muyu.dsc"
@@ -272,6 +284,17 @@ BUILDID_STRING = "muyu-research"
 [payload]
 # Bring-up: no menu wait at all; spurious USB input events cancel a countdown.
 timeout = 0
+# Accepted uke 24A446 live text fixups (same dyld_shared_cache_arm64e.01):
+# re-attach SWContext::create_surface_from_iosurface's non-NULL result to
+# Context::track_surface before AsynchronousNode::push_surface.  The five
+# original-byte guards below were re-checked against this image's shared cache.
+text_fixups = [
+  "dyld_shared_cache_arm64e.01,42c8718,7f2303d5f85fbca9f65701a9f44f02a9,7f2303d55a9b0414f65701a9f44f02a9",
+  "dyld_shared_cache_arm64e.01,43ef484,00000000000000000000000000000000,f37bbfa9f30300aa9e0000107f2303d5",
+  "dyld_shared_cache_arm64e.01,43ef494,00000000000000000000000000000000,f85fbca9a264fb17c00000b4e10300aa",
+  "dyld_shared_cache_arm64e.01,43ef4a4,00000000000000000000000000000000,e00313aaf30301aa7f68f497e00313aa",
+  "dyld_shared_cache_arm64e.01,43ef4b4,0000000000000000,f37bc1a8ff0f5fd6",
+]
 # 2026-11-06: SourceStorage.cpp:89 panicked because this was never set. The payload builder only
 # copies kernel.macho.vroot and only publishes /chosen/memory-map/RootPolicies when [payload]
 # root_policies names the bundle, and native_source_root_policies_load() reads exactly that entry.
@@ -289,7 +312,7 @@ size_mib = 94
 native_cpu_owner = true
 loader = "firmware"
 title = "muyu first boot: source 4K XNU to console"
-dram_size = "0x80000000"             # SMEM RAM table observed on the device
+dram_size = "0x200000000"            # User-selected 8 GiB physical DRAM profile; verify against live SMEM
 skip_setup_tool = "scripts/seed-data-skip-setup.py"   # used by --skip-setup
 # 2026-11-06: the console clears the screen at init now, so kernel output is readable by itself.
 # The renderer is only switched on to draw a short bisect marker (a probe parks the kernel after
@@ -376,7 +399,6 @@ kernel_args = [
   # (The 17 line's own zzzzzz-video-console-text.patch also parses this name, but it lives in
   # patches/xnu/ — the 17 line's directory, not this line's — so it is not applied here.)
   # "-enable_kprintf_spam",   # dropped 2026-10-27: console spam buried the panic dump
-  "-bravearktextconsole",
   # u124: uke 2026-11-03 fix for the text-console stall, ported as
   # UniXNU-muyu style. kprintf no longer draws to the framebuffer with IRQs
   # masked (single-core + ticket lock = silent deadlock); it enqueues to the
@@ -405,7 +427,7 @@ kernel_args = [
   # ShengUfs is built with --unverified (no NATIVE_VERIFIED_BLOCK), and in that build
   # root publication refuses to run unless this says so ("signed window identities
   # rejected" otherwise).
-  "native-ufs-allow-unverified=1",
+  "native-ufs-allow-unverified=0",
   # 2026-11-06: the version-2 manifest now parses (2 windows + OS.vroot/SystemOS.vroot data
   # objects) and publication gets to "root window preparation failed"; this makes the failure
   # path panic with stage=<exact step> result= verify=<vr_open status> instead of one sentence.
@@ -453,11 +475,8 @@ kernel_args = [
   # Recover a transferred swap that never retires (its latch otherwise stops every later kick and the
   # client waits in it forever). 0 disables the recovery.
   # "offline-legacy-stall-guard=1",   # 2026-11-06: off for this run - the display driver takes the scanout and shears the panic text
-  "offline-hid-home=1",
-  "offline-hid-input=1",
   # Touch digitizer: ShengHidInput arms its HID digitizer source when this is 1 and reads the finger set
   # that the muyu frame pump publishes (native_touch_seq seqlock, twelve slots).
-  "sheng-touch-hid=1",
   # Separate digitizer-only HID service (primary usage Digitizer/Touch Screen, product "Offline touch
   # digitizer"): with touch-hid alone the digitizer collection rides on the keyboard device, and on
   # 2026-10-25 20:57 that sent 401 HID reports (k=1 h=401) that iPadOS never turned into touches.
@@ -483,7 +502,11 @@ kernel_args = [
   "muyu-buttons=1",
   # The USB CDC ACM console arguments used to sit here (duplicated from board.toml). Removed
   # 2026-11-08 with the rest of that channel: docs/ABANDONED-CHANNELS.md.
-  "sheng-log=1",
+  "sheng-log=0",
+  # Enlarge the kernel message buffer from the 128 KiB default to 4 MiB (XNU's
+  # msgbuf boot argument; patches/xnu-27/zzzz-muyu-msgbuf-boot-arg.patch and
+  # zzzzzzz-muyu-msgbuf-4m.patch lift MAX_MSG_BSIZE). The BootLog writer
+  # reserves 1024 blocks for it; 300-600 s runs keep early boot messages too.
   # 2026-10-28: persistent-log WRITER. The "bsd/dev/muyu_pstore.c" named here originally was a
   # separate writer that never worked (magic=0, bytes=0) and was deleted with the debug patch on
   # 2026-11-08; what implements sheng-log today is package/BootLog.c + package/BravearkLastLog.c.
@@ -500,7 +523,8 @@ kernel_args = [
   # RamBlock overlay); pairs with [payload.adt] persistent_data = true and a large seed.
   # 2026-10-27: ephemeral Data (sheng configuration). With AKS published the boot reaches the
   # progress bar; the persistent store is what leaves it stuck at the end.
-  "sheng-data-persist=2",
+  "sheng-data-persist=0",
+  "muyu-root-partition=unixnu",
   # 2026-10-26 19:15: experiment 5 (sheng-data-reset=2 + sheng-lite=1) did NOT get past the upgrade gate
   # ("Swipe up to upgrade" again), and reset=2 erases the persisted Data overlay on every boot - a
   # landmine for the next session. Back to the working baseline: original seed + persistent store, no
@@ -512,7 +536,7 @@ kernel_args = [
   "sheng-aks=1",
   # sls 3 = MobileKeyBag "no passcode" (PreBoard gone; progress bar then stalls at the very end).
   # sls 0 = "unlocked" - the state migration's tail may be waiting for.
-  "sheng-aks-sls=0",
+  "sheng-aks-sls=3",
   "sheng-disable-watchdogd=1",
   # -1 disables the Apple ARM watchdog timer kext (the genuine Apple boot argument).
   # uke: the reset moved later with this set, so the kernel timer is one of two sources;
@@ -599,9 +623,7 @@ kernel_args = [
   # boot log. It also frees 21 bytes of the 1000-byte cmdline budget. Re-add it when the dump is only
   # wanted for the GPU/thermal probes again.
   # "muyu-dump-keep=MUYU",
-  "muyu-data-probe=2",
   # Keep the pump's rows out of msgbuf so the probe rows survive to the dump.
-  "muyu-touch-quiet=1",
   # 2026-10-27 pm: the boot stops creating processes at ~75 s, with mediaanalysisd/photolibraryd/
   # photoanalysisd/softwareupdated among the last ones on an empty photo library and no network.
   # That is exactly the batch sheng disables for bring-up (see package/BootWatchdogPolicy.c), and
@@ -618,12 +640,10 @@ kernel_args = [
   # 2026-10-27 pm: heartbeat every 60 s, one short line each, so the 2401-byte panic text holds a trend
   # instead of a single instant: t, process count, launchd/backboardd/SpringBoard states, display swaps
   # and the uptime of the last one, AKS opens/calls, and the files the setup/migration flow touches.
-  "muyu-data-hb=20",
   # 2026-10-27 pm: the bar stalls at 80-90% after several minutes now, so the probe has to look at the
   # machine AFTER that, not 70 s in. Probe at 330 s, dump at 360 s: both land in the stalled state.
   # 2026-10-27 pm: 5 s before the dump. At 180 s the probe rows were already pushed out of msgbuf by
   # the touch pump, so the dump showed only the heartbeats.
-  "muyu-data-delay=100",
   # "muyu-touch-quiet=1",   # dropped 2026-10-27: cmdline budget (touch pump lines are not in the keep list)
   # 2026-10-26 22:50: the official skip-setup path (this + --skip-setup) did not even reach the boot logo,
   # so it is disabled again. It needs a profile/browser check before another try.
@@ -656,10 +676,29 @@ kernel_args = [
   # "offline-hid-auto-home-count=6",   # dropped 2026-10-27: unattended-test automation, cmdline budget for the AKS probe
   # "offline-hid-auto-home-interval=60",   # dropped 2026-10-27: unattended-test automation, cmdline budget for the AKS probe
   # Off with sheng-smp=0: no other core to signal, so no SPI-pended IPI is sent.
-  "armcpu-spi-ipi=0",
+  "armcpu-spi-ipi=1",
   "-no_slto_panic",
   "ml-timeout-lock-panic-scale=40",
+  "sheng-gpu-power=9",
+  "sheng-gpu-metal=2",
+  "sheng-gpu-addon=1",
+  "gpu-pool=1",
+  "sheng-gpu-owned-coherent=1",
+  "sheng-gpu-preempt=2",
+  "sheng-gpu-dcvs=1",
+  "sheng-fb-gpu=1",
+  "sheng-fb-bgra=1",
+  "smp=1",
+  "usb=1",
+  "uke-aks-wrap=1",
+  "sheng-backlight=1",
 ]
+
+# The verified 24A446 icon-service environment. Build the signed launchd cache with
+# scripts/build-icon-service-cache.py and add it to the GPU addon as xpc/launchd.plist(.sig).
+[payload.runtime.launchd_job_environment."com.apple.iconservices.iconservicesagent"]
+FORCE_SOFTWARE_RENDERER = "0"
+CI_ENABLE_METAL_GPU = "0"
 
 [payload.adt]
 tool = "scripts/make-muyu-adt.py"
@@ -671,7 +710,9 @@ chip_id = "207"
 # Boot speed matters more than headroom here: the SystemBoot coalition's boot tasks are killed with
 # SIGTRAP when they overrun their deadline, and the 4.6 GiB window made early boot much slower than
 # the 3 GiB one that actually reached the lock screen (2026-10-25 measurement).
-owned_memory_size = "0x130000000"     # 回到 4.75 GiB：2/3 GiB 都救不了 boot-task 超时（§36.4）
+# DarwinBoot allocates this usable window from the UEFI map. Physical DRAM also
+# contains firmware, display and GMU reservations, so it is a separate quantity.
+owned_memory_size = "0x130000000"
 # 2026-11-06: the 27 root image (built from 24A446) carries OS volume 2F8E6EED-68D5-4261-B8A3-12571BAA2DD4,
 # the same value [root] os_volume_uuid pins. The previous value was the 17 line's volume, so
 # IOFindBSDRoot() could never have matched the root media.

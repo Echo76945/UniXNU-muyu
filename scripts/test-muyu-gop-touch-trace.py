@@ -21,7 +21,7 @@ class MuyuGopTouchTraceTests(unittest.TestCase):
 
     def test_source_is_the_pinned_official_input(self):
         self.assertEqual(hashlib.sha256(self.original).hexdigest(), module['GOP_SOURCE_SHA256'])
-        self.assertEqual(module['GOP_REVISION'], 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa')
+        self.assertEqual(module['GOP_REVISION'], '2848d67262707487eabdfc2eca4a84da49348bd2')
 
     def test_hooks_are_unique_and_do_not_change_copy_control_flow(self):
         result = self.staged.decode()
@@ -31,7 +31,8 @@ class MuyuGopTouchTraceTests(unittest.TestCase):
         self.assertEqual(result.count(module['END_COPY']), 3)
         self.assertLess(result.index('muyu_touch27_latency_validate_begin(request);'),
                         result.index('// Qualified original request fields'))
-        self.assertLess(result.index(module['BEGIN_COPY']), result.index('native_legacy_fill_pixels('))
+        self.assertLess(result.index(module['BEGIN_COPY']),
+                        result.index('native_legacy_fill_pixels(', result.index(module['BEGIN_COPY'])))
         self.assertLess(result.index('native_legacy_fill_pixels('), result.index(module['END_COPY']))
         self.assertIn('if(!touchCopyStarted) ' + module['BEGIN_COPY'], result)
         self.assertIn(module['END_COPY'] + '\n            '

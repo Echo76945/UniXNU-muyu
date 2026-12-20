@@ -3,11 +3,11 @@
 import hashlib
 from pathlib import Path
 
-GOP_REVISION = 'f3e29a2401cf1242b4e2eaf2b89ef2dd2fcacbaa'
+GOP_REVISION = '2848d67262707487eabdfc2eca4a84da49348bd2'
 # The CI --local-module checkout, not the older copy in the device repository.
 GOP_SOURCE = Path('drivers/GopFramebuffer/NativeLegacyDisplay.cpp')
-GOP_SOURCE_SHA256 = '14a73597f2aa61fa6abf5eb4210cfb8960eadf80ca612ba1ab930f99d432c9d4'
-STAGED_SOURCE_SHA256 = 'ead13f76c4db2faae227c5c153390da0034e99c229b9babb8d8aad83b1fd8af3'
+GOP_SOURCE_SHA256 = 'eaf132882462e9ac7af47ed3f52770d45b304dbaa94781cfe886b76e54a3e8c2'
+STAGED_SOURCE_SHA256 = '37eb3593ec7918ace7389878f8c63f1ef2ae8b2eabb7ebf1c1579ea13e690cdf'
 TOUCH_REQUEST_TRACE = 'uncorrelated-input-and-request-stages'
 STAGED_SOURCE = Path('build/native-legacy-display/touch-trace/NativeLegacyDisplay.cpp')
 STAGING_HELPER = Path('scripts/muyu_gop_touch_trace.py')
@@ -63,7 +63,7 @@ def instrument_gop_source(source: bytes) -> bytes:
 
     dequeued = '        if(!activateOnlyPendingSwap(request))return false;\n'
     replace(dequeued, dequeued + '        const uint64_t touchRetireId=muyu_touch27_latency_retiring(request);\n')
-    complete = '        IOMobileFramebufferLegacy::completeCurrentSwap();\n'
+    complete = '\n        IOMobileFramebufferLegacy::completeCurrentSwap();\n'
     replace(complete, complete + '        muyu_touch27_latency_retire_end(touchRetireId);\n')
     return text.encode('utf-8')
 

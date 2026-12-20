@@ -4,7 +4,7 @@
 //
 // Every value here is the one the working iPadOS 17 image already declares, taken from
 // scripts/make-muyu-adt.py (that board's ADT is a schema-1 build of the same numbers): DRAM at
-// 0x80000000, 2 GiB as reported by the bootloader's SMEM table, 19.2 MHz timebase, the GIC inside the
+// 0x80000000, the selected 8 GiB hardware profile, 19.2 MHz timebase, the GIC inside the
 // 0x17000000 APSS window, the QCOM UFS host controller as a matching anchor for ShengUfs.
 //
 // Only hardware belongs here. /chosen, /defaults, /product, /buttons, /pram, /memory-map and the rest
@@ -17,10 +17,11 @@
     #address-cells = <2>;
     #size-cells = <2>;
 
-    // The DRAM window DarwinBoot hands to XNU. One contiguous range: the ADT hand-off requires it.
+    // Physical DRAM profile. DarwinBoot selects usable pages through the UEFI map.
+    // Confirm the physical extent against this device's live SMEM table before boot testing.
     memory@80000000 {
         device_type = "memory";
-        reg = <0x0 0x80000000 0x0 0x80000000>;
+        reg = <0x0 0x80000000 0x2 0x00000000>;
     };
 
     cpus {

@@ -51,7 +51,7 @@ if args.native_legacy_display_source:
 out = ROOT / 'build' / {'ArmVirtPlatform': 'armvirt-platform', 'ArmDTPlatform': 'armdt-platform', 'ArmCpu': 'armcpu', 'SoftwareAES': 'native-aes',
                         'VirtioMmioBlock': 'native-virtio-block', 'RamBlock': 'native-ram-block',
                         'GopFramebuffer': 'native-mobile-display', 'VirtioMmioConsole': 'native-virtio-console',
-                        'NativeLegacyDisplay': 'native-legacy-display', 'NativeGOPPresenter': 'native-gop-presenter', 'NativeOfflineGPU':'native-offline-gpu','NativeOfflineAccelerator':'native-offline-accelerator','NativeIOGPUProviderProbe':'native-original-provider', 'ShengUfs':'native-ufs', 'ShengHidInput':'native-hid-input', 'AppleKeyStoreState':'native-keystore-events', 'Adreno740':'native-adreno'}[component]
+                        'NativeLegacyDisplay': 'native-legacy-display', 'NativeGOPPresenter': 'native-gop-presenter', 'NativeOfflineGPU':'native-offline-gpu','NativeOfflineAccelerator':'native-offline-accelerator','NativeIOGPUProviderProbe':'native-original-provider', 'ShengUfs':'native-ufs', 'ShengHidInput':'native-hid-input', 'AppleKeyStoreState':'native-keystore-events', 'Adreno740':'adreno740'}[component]
 if args.verified_root:
     out = ROOT / ('build/native-virtio-block-verified-fault' if args.negative_verified_block else 'build/native-virtio-block-verified')
     if args.verified_root_bundle:
@@ -109,8 +109,9 @@ if component == 'NativeLegacyDisplay' and args.native_legacy_display_source:
     command += ['-iquote', str(ROOT / 'drivers/GopFramebuffer'), '-iquote', str(ROOT / 'kits/muyu')]
 if component == 'Adreno740':
     command += ['-I', str(ROOT / 'kits/ArmSmmu4K'), '-I', str(ROOT / 'kits/AdrenoPM4'),
-                '-I', str(ROOT / 'kits/braveark'), '-I', str(ROOT / 'kits/AdrenoFirmware'),
-                '-I', str(ROOT / 'build/sheng-gmu')]
+                '-I', str(ROOT / 'kits/muyu'), '-I', str(ROOT / 'kits/Sm7675Platform'),
+                '-I', str(ROOT / 'kits/AdrenoFirmware'), '-I', str(ROOT / 'build/sheng-gmu'),
+                '-I', str(ROOT / 'build/sheng-gpu-smmu')]
 # The XNU line decides which of a few changed kernel APIs the driver may use (see UfsXnuCompat.h).
 version = os.environ.get('UNIXNU_XNU_VERSION', '')
 if version:

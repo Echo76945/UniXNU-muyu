@@ -73,14 +73,45 @@ void native_aks_dump(void) {
     }
 }
 
+// The owned AppleKeyStore wraps keychain keys with a stable software identity.
+// uke's wiring uses /chosen/unique-chip-id, only when uke-aks-wrap=1; without
+// the switch the device id is zero (no wrapping), which is fine for state queries.
+size_t native_aks_device_id(uint8_t *out, size_t capacity) {
+    unsigned enabled = 0;
+    if (!PE_parse_boot_argn("uke-aks-wrap", &enabled, sizeof(enabled)) || enabled != 1) return 0;
+    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+    OSData *id = chosen ? OSDynamicCast(OSData, chosen->getProperty("unique-chip-id")) : nullptr;
+    size_t n = 0;
+    if (id && id->getLength() >= 8 && id->getLength() <= capacity) {
+        const uint8_t *bytes = static_cast<const uint8_t *>(id->getBytesNoCopy());
+        bool nonzero = false;
+        for (unsigned i = 0; i < id->getLength(); ++i) nonzero |= bytes[i] != 0;
+        if (nonzero) { n = id->getLength(); memcpy(out, bytes, n); }
+    }
+    OSSafeReleaseNULL(chosen);
+    return n;
+}
 void native_aks_opened(void) {
     native_aks_opens = native_aks_opens + 1;
     aks_publish();
+    IOLog("[aks] open n=%u sls=%u\n", (unsigned)native_aks_opens, (unsigned)native_aks_lock_state());
 }
 void native_aks_call(uint32_t selector, int32_t result) {
     native_aks_calls = native_aks_calls + 1;
     if (selector < 96) { aks_count[selector] = aks_count[selector] + 1; aks_rc[selector] = result; }
     aks_publish();
+    // Trace for the lockdownd pairing check: every call of the state/key selectors, first calls of
+    // the rest (libaks reports a refused query as "passcode set").
+    static const uint16_t watched[] = {2, 7, 8, 9, 10, 11, 14, 17, 31, 32, 35, 43, 57, 107, 135, 142, 160};
+    bool watch = false;
+    for (unsigned i = 0; i < sizeof watched / sizeof watched[0]; ++i)
+        if (watched[i] == selector) { watch = true; break; }
+    static unsigned logged;
+    if (watch || (selector < 96 ? aks_count[selector] <= 2 : logged < 12)) {
+        if (!watch) logged = logged + 1;
+        IOLog("[aks] sel=%u rc=%08x n=%u\n", (unsigned)selector, (unsigned)result,
+              selector < 96 ? (unsigned)aks_count[selector] : 0u);
+    }
 }
 static void native_keyevents_probe(void) {
     unsigned enabled = 0, original = 0;
@@ -128,6 +159,7 @@ static void native_keyevents_probe(void) {
     native_keyevents_service = (uintptr_t)service;
     native_keyevents_status = kIOReturnSuccess;
     native_keyevents_stage = 3;
+    IOLog("[aks] AppleKeyStore published sls=%u\n", (unsigned)native_aks_lock_state());
 }
 volatile uint32_t native_keystore_stage;
 volatile int native_keystore_load_status = -1;

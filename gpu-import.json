@@ -1,0 +1,478 @@
+{
+  "source_revision": "4741be21bfe8a017335a471d489b83e3c3cb572a",
+  "destination": "D:\\muyu-handoff-20261213\\03-\u6e90\u7801\\UniXNU-muyu",
+  "files": [
+    {
+      "path": "board.toml",
+      "before": "681081d6fc96d24b26a74cbb800003f7f9d1742a62a87ba0c6bf0eb6bc9a50ff",
+      "imported_sha256": "faf186e7e9561bb82cc57d95b4c137b571f89a179868bd1b09f4f95b6337b4c0"
+    },
+    {
+      "path": "configs/muyu-gpu_defconfig",
+      "before": null,
+      "imported_sha256": "7c13d5912a5b8802976916be9176e632e83f609956aee70457d223cf177dfe12"
+    },
+    {
+      "path": "feeds.toml",
+      "before": "84aa0dc3e5e1e448cca1fc8e2d12a59061caa19cfe754016279209b9f44d696b",
+      "imported_sha256": "b496d3a4b4b00f0a92daf4f95aa4c6be043aedd3253935d9a423198c3b4cd7c2"
+    },
+    {
+      "path": "package/AppleARMBacklight.cpp",
+      "before": null,
+      "imported_sha256": "81df01839e16a8ed5821b87a90fab65038aea0922b8907cb6e74d628fdcff380"
+    },
+    {
+      "path": "package/AppsSmmuLock.h",
+      "before": null,
+      "imported_sha256": "c65fa0831c28a81668b3dc187a4b036e7256e7b2b58ee0d418e3ad5264bd0a51"
+    },
+    {
+      "path": "package/BacklightProbe.cpp",
+      "before": null,
+      "imported_sha256": "59c1ce8aa9f773273441c6b2369c4c6a3b53ee681105cc168954d56b35f996ef"
+    },
+    {
+      "path": "package/BootDiagExport.c",
+      "before": null,
+      "imported_sha256": "f0a6a6535adeabd34b24ddb0d059213d75b838309d95a6628338ab676343934a"
+    },
+    {
+      "path": "package/BootLatencyFiles.h",
+      "before": null,
+      "imported_sha256": "4beb1f95bc822ce3c69ce6011bcae1c0069091f57edd02179a05d767089f0c6e"
+    },
+    {
+      "path": "package/BootLatencyStore.h",
+      "before": null,
+      "imported_sha256": "64081ca5ef46d402a0ca26b4592e365ac1250d9a6a7ddc636b70446a4c7a8348"
+    },
+    {
+      "path": "package/BootLatencyTrace.c.uke-full",
+      "before": null,
+      "imported_sha256": "049579127946354540ac24ba3a2e79aab075ddc34c41fbd59fdeb25e29a93850"
+    },
+    {
+      "path": "package/BootLatencyTrace.h",
+      "before": null,
+      "imported_sha256": "6bf8443e51a05987b5d1ba8e7636bb67ae49bbf1c22d31da17a78803bc69e252"
+    },
+    {
+      "path": "package/BootLatencyUnwind.h",
+      "before": null,
+      "imported_sha256": "11b59fbcb947ad6e9a9a638d858ffb98214c7d9d7e6f79fd93252c84e5b4be5c"
+    },
+    {
+      "path": "package/BootLog.c",
+      "before": "3db46fbac3f215e8e5a2a7b3129ad1540b5d06dd4cb351eff2f087aedf490256",
+      "imported_sha256": "2ecaf8989dc67e7f048e6d7e3bc09ea86e860e99eff156dcb3eb68aa69115eda"
+    },
+    {
+      "path": "package/BootWatchdogPolicy.c",
+      "before": "0434f1ffcdb1827a3ccd23c2d6db87c6d57c24c8454cc6f8fbff2ca3a5dd20a4",
+      "imported_sha256": "ca0f3a6811735062c90315f341c9824418d5c0fe8660199b335b65fc66995c72"
+    },
+    {
+      "path": "package/ButtonProbeMuyu.cpp",
+      "before": "ef0f3624c396b9c685e001ae166ef0d1770426ff0381b616c80c0823bce9a863",
+      "imported_sha256": "77f35a9f762304472f6bbac9075d07e80f68f00eea82f2f6f7749e26e80d220a"
+    },
+    {
+      "path": "package/Buttons27.cpp",
+      "before": "068232a1d0dc0c2c26fb0397c47bbda5aae11e3ecf0c0ef032731f74f81bec7b",
+      "imported_sha256": "51f8b4a3f684e1a770f3a43a4b1f961af8f3c61a73f81b608196140aa0f253a2"
+    },
+    {
+      "path": "package/CpuFreqProbe.cpp",
+      "before": "ff68148c4d3e32dda7fd68146d7ec39c0bbf47bfdc0f5260204cf1c16030f85a",
+      "imported_sha256": "2c5b1eaecd51904de88394069d0f722a8257a7d75e91b5e6ccb12f53b28b0956"
+    },
+    {
+      "path": "package/GeniI2c.c",
+      "before": null,
+      "imported_sha256": "659fa841635d45326ba5f5cbf02ebd8fe7c503b262edf8fb36bc51cd86903b99"
+    },
+    {
+      "path": "package/GeniI2c.h",
+      "before": null,
+      "imported_sha256": "cf0d6a6c54962b163f06a19536985c8c81608b3056a27d2361e72cb5b8bffe96"
+    },
+    {
+      "path": "package/GpuDcvsOpps.h",
+      "before": null,
+      "imported_sha256": "047eb6d2688b70b6a531b65ee117082f5efce9d79e256a8cb39d216a6865eb59"
+    },
+    {
+      "path": "package/GpuMemoryPool.cpp",
+      "before": null,
+      "imported_sha256": "30c4f5c136c6194f06e225fe9cb5e79250c0c072eacbe6da810f1e7e216fc412"
+    },
+    {
+      "path": "package/GpuPowerBoard.h",
+      "before": "ab9afb03418d055440e67b1e6daa106d180550662efc5636a90c95d350f61b09",
+      "imported_sha256": "37fb2b6fa4106507125e770c4fe6bf0dd8d2b4e4c3357b48f579e9d43fcb5203"
+    },
+    {
+      "path": "package/GpuPowerProbe.cpp",
+      "before": "a28fe68a3117c20f2c61f60d6abb0ebc75040127ebea25f67a7e2adc067e7754",
+      "imported_sha256": "1af750a8d2781459ddb4ad8f8a57ec2a7829fd763d7715baf3971264047257c2"
+    },
+    {
+      "path": "package/KeyStoreProbe.cpp",
+      "before": "1a8ec4139412190aaf6736074d1d04f3e30c34c3ef4e4507412cb59293759820",
+      "imported_sha256": "e7a5f19ae2d529544ec543ecbfdf76b7facf588b06d1c6ffedce9bea66e762a1"
+    },
+    {
+      "path": "package/LegacyDisplayProbe27.cpp",
+      "before": "2893b7aac55e9bf91f1dc176313a719537e22c32f580a4cdc0ddcb0c5b8f2f2b",
+      "imported_sha256": "d0f4a323b4cbef6a44b524aaeac22908379875cedae990de09bde08419be8796"
+    },
+    {
+      "path": "package/LegacyDisplayStubs.c",
+      "before": "bb3fc37ff0fa6841cd1f4caa87f937ffdf5c7d188fcd7c17ee1f30dc3b66faba",
+      "imported_sha256": "1af7831535206e5b2c7ee8de79d89f7224a80150c7704c6a90a5adda1d487818"
+    },
+    {
+      "path": "package/MuyuBootLatencyStub.c",
+      "before": null,
+      "imported_sha256": "e333ed65e390aecc69858d5011ec73b2bff8ee9d3ac667df3ceeb3c9d5ebc5a5"
+    },
+    {
+      "path": "package/MuyuSleepStubs.cpp",
+      "before": null,
+      "imported_sha256": "74a087bff97f96ce5308b8ac7f5d00c6c7d645ef2d597cf42f7fc342b0dd4977"
+    },
+    {
+      "path": "package/MuyuThermalProbe.c",
+      "before": "b637cb4a8bbfb37bdd8c7f941379b70665649011c051b48ddbc77560e480d31a",
+      "imported_sha256": "23df453a5a2e5a2f481890ebe87c2fc889169337c80c8303b950eac4d1b98e28"
+    },
+    {
+      "path": "package/MuyuUsbSupport.cpp",
+      "before": null,
+      "imported_sha256": "b422ce98b76cee4e1f42eff2a5b9ec21fa1b925b528453f38b97f6f66a907a10"
+    },
+    {
+      "path": "package/QcomDwc3/MuyuQmpUsb3.h",
+      "before": null,
+      "imported_sha256": "26e80f56ecc57ff9c0e28b441abd77fbd947d7c0b46e9082cca30613b27e13aa"
+    },
+    {
+      "path": "package/QcomDwc3/QcomDwc3.cpp",
+      "before": null,
+      "imported_sha256": "8c5b7c224aa4fa16203da0ad2035874fcff8721b4d23daa1fe5057b80dee8be5"
+    },
+    {
+      "path": "package/QcomDwc3/QcomEusb2Phy.h",
+      "before": null,
+      "imported_sha256": "d061febf49f6548cec0ff8ae1cd2f79295c5a9fc75fd97c6e2bcddb3641a6191"
+    },
+    {
+      "path": "package/QcomDwc3/QcomQmpUsb3.h",
+      "before": null,
+      "imported_sha256": "5df10871c8e3ce90d3c38c2e54d6624630452ef510729d9548a49bbfd8ac67d3"
+    },
+    {
+      "path": "package/QcomDwc3/QcomUcsi.h",
+      "before": null,
+      "imported_sha256": "f7b8d4cbb1de73537a578c8b9e67126a8edce62914a616c4f2f0fdcfcc640a10"
+    },
+    {
+      "path": "package/ShengGmu.c",
+      "before": "a68ba66e6d0fe74f62a7d41a450dcfd04da752d9f4250bbb2e4995678bae5059",
+      "imported_sha256": "0fb8834e4d33a5a59ce5fc629e7b19e41fd0cf56e3d88c65232af47c0b834262"
+    },
+    {
+      "path": "package/ShengGmu.h",
+      "before": "6b75f867ff9c81fd1090328e49e4c42fe2f2f504dd67b8280248d6c52e88ae06",
+      "imported_sha256": "551fb5cc0a7b6d547ab1f9d9dfa6be2b602b291f5a6d6b278ca2d5a64e164b24"
+    },
+    {
+      "path": "package/ShengGmuVotes.c",
+      "before": "16f4e4ec26d371219f22866b7e959b94e9c635c83442ff4f91152b74e1e6644b",
+      "imported_sha256": "6d622e688a9aa85fbf7da356432b636925c1701d581ccc2040baa054dfe9df3e"
+    },
+    {
+      "path": "package/UkeBacklightState.h",
+      "before": null,
+      "imported_sha256": "088b7277b19104a5bdc30447d89b136d51cd9c8d144117fdd3988ee8a88902ec"
+    },
+    {
+      "path": "package/UkeButtonState.h",
+      "before": null,
+      "imported_sha256": "920787a26628be1e2244d6c928c49b82418218253ccce6b090e395f39cc88c18"
+    },
+    {
+      "path": "package/UkeClassRegistration.h",
+      "before": null,
+      "imported_sha256": "0adbcde1f42fccc9f42adc6032a91027191172fd4d09888fb80b331623707281"
+    },
+    {
+      "path": "package/UkeGlesDiscovery.h",
+      "before": null,
+      "imported_sha256": "296aa8d07a38ea4ae63fad8f89c95eefbeaabef456bdecc43d0e67b6db8ebf6a"
+    },
+    {
+      "path": "package/UkeGpuSystemCache.h",
+      "before": null,
+      "imported_sha256": "e3a9eff2875f4abe58b6b81380331c4a963f0b418e1a8d7d99d19a97c8de7ea1"
+    },
+    {
+      "path": "package/UkeSleep.cpp",
+      "before": null,
+      "imported_sha256": "c280fb6e433a30a23e59f30e3f8a52377cd69a373aef91dc1a3cbcc46b5d9c32"
+    },
+    {
+      "path": "package/UkeUsbBoard.h",
+      "before": null,
+      "imported_sha256": "eb2b33a12b21e27dd40be9c7c690161b0fff24d310d3e0860b9ba111ea2b6304"
+    },
+    {
+      "path": "package/UsbProbe.cpp",
+      "before": null,
+      "imported_sha256": "8a788e591a8bb927cf7919a8a205b3f17e9d192135271d0ca3d5d8f4964117d8"
+    },
+    {
+      "path": "patches/adreno740/0001-bv-progress-hangcheck.patch",
+      "before": null,
+      "imported_sha256": "bab9ed6a8f5aada19751b981b2061699b0354d8e21959294270c0f2d4f665d49"
+    },
+    {
+      "path": "patches/adreno740/0002-hangcheck-skip-diagnostic.patch",
+      "before": null,
+      "imported_sha256": "cc3edce22aeb638c9d5b3c173049fb39dd1cc542d62678ccd4cf9aedd2d8e079"
+    },
+    {
+      "path": "patches/adreno740/0003-guilty-job-log.patch",
+      "before": null,
+      "imported_sha256": "bc1ed56b2daec386c2a5a19207182c734efc15844db0d06b98535e5661d99b26"
+    },
+    {
+      "path": "patches/adreno740/README.md",
+      "before": null,
+      "imported_sha256": "9811105f8ac960e55d403819c038c24c9163d1e38045835fff257eab3bb51f19"
+    },
+    {
+      "path": "patches/uefi/muyu-gpu-gmu-pool.patch",
+      "before": null,
+      "imported_sha256": "0860075468a59b7434b0df2d0d65da772318edfb2453cfa07c45ea64062350f3"
+    },
+    {
+      "path": "patches/xnu-27/series",
+      "before": "e4df22b4d5e7e510d898fd8af2df119fd9561ad9b9a445a74df7bb532408db6c",
+      "imported_sha256": "f290c33c6723136ef6e90266744be762077bf2ac13fed8c926d058a97dadd0a1"
+    },
+    {
+      "path": "patches/xnu-27/zzzz-muyu-msgbuf-boot-arg.patch",
+      "before": null,
+      "imported_sha256": "9c96104266845111ddbe1770bfd0ffc5e8f203d097e5900b4184ed68f56974d1"
+    },
+    {
+      "path": "patches/xnu-27/zzzz-muyu-native-pmap-user-mappings.patch",
+      "before": null,
+      "imported_sha256": "7cfc75d277890d837ebaff7dbc3eeb7887a442b3df187eb234bedeb40a1c40dc"
+    },
+    {
+      "path": "patches/xnu-27/zzzzz-muyu-sandbox-grant-wildcard.patch",
+      "before": null,
+      "imported_sha256": "bae1e65dd92b89afda35b750653fefa69576596be1b02397179ab36b1fd58534"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzz-muyu-gpupool-device-pager-close.patch",
+      "before": null,
+      "imported_sha256": "cc7b0fc02cf2a4a4c417c3c1e219b36e178cdee63d5ebac92ab6978ded8203a9"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzu-muyu-icon-services-cache.patch",
+      "before": null,
+      "imported_sha256": "7a0c4541d446e0b4e9c43e66ec0f7621a17a769724ac5be39f69ef054b6872ee"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzz-muyu-msgbuf-4m.patch",
+      "before": null,
+      "imported_sha256": "7e20cf4308a80795861a3e55ac5cbb61aed1d76662ba4dddb0af64e62659281a"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzz-muyu-appsync-mount.patch",
+      "before": null,
+      "imported_sha256": "eea55231451b2b53ed2652ee8ad48a23c0cdf72d97c380889b44e20e4ad24865"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzz-muyu-platform-sleep.patch",
+      "before": null,
+      "imported_sha256": "0b2d4b90014d3bdf5190a6d4dc5bac813181b23f0616dfd24240d97b6fdd0f6a"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzz-muyu-owner-staged-wallpaper.patch",
+      "before": null,
+      "imported_sha256": "0a24ddf8021a6cd71c9bf8e688a057a548e54cf118b5d057adf33c665b1cf0a6"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzz-muyu-owner-dataprotect.patch",
+      "before": null,
+      "imported_sha256": "104fb478a34de5b12b9440e50fa6ff30591a9b59615914ff2fac1c204419298a"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzz-muyu-bindfs-vget.patch",
+      "before": null,
+      "imported_sha256": "8e27f41f9c9e5f06d09383daa698287830a3b2c95ef8488cd9c3011b6177c59b"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzz-muyu-gpu-sandbox-client-grant.patch",
+      "before": null,
+      "imported_sha256": "263742c0214ceabbe0e2584cc2a3339d502f4c8bf7ef9b3b0b41993b06e0fbd4"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzz-muyu-gpu-kobj-map-grant.patch",
+      "before": null,
+      "imported_sha256": "e31e14ac50bf02d026b79aeabd1957c20ccdcb9c4c75bc25f2a41e2f2221c43d"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzz-muyu-gpu-shader-cache-mount.patch",
+      "before": null,
+      "imported_sha256": "d7da32057e38877f7ee74af460f1481a622229e81839d696f5bfd5da3ed83f98"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzz-muyu-gpu-window-outside-memory.patch",
+      "before": null,
+      "imported_sha256": "2387458501e999b0dceb93da6a5589118ddf63440a6922d4de64c62e5c470f53"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzz-muyu-gpu-outside-dram-wc.patch",
+      "before": null,
+      "imported_sha256": "051542052d3c024499e4ad64720e6ca3414593744928616886c860552421493c"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzzz-muyu-gpu-private-pool.patch",
+      "before": null,
+      "imported_sha256": "97cc04c3ce4fff10bd5e7330add088ef0684abfa5bfd5071d0ab36edf00140f0"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzzzz-muyu-gpu-window-memory-excluded.patch",
+      "before": null,
+      "imported_sha256": "a53fdc0d23cdac9d8764e81e64a37cbfa8cb46967ea1151ca7eedd20467fb9e0"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzzzzz-muyu-gpu-sheng-addon-alias.patch",
+      "before": null,
+      "imported_sha256": "88947621bd78343ed34c959962f67d6b3d547f74b61fb5c1a3bce66b49c28a47"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzzzzzz-muyu-gpu-iokit-phases.patch",
+      "before": null,
+      "imported_sha256": "2cd5ba8984a80a1f731b9d2a59da0794593346507f36a8d56b336c94a6328893"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzzzzzzz-muyu-gpu-pe-builtin-args.patch",
+      "before": null,
+      "imported_sha256": "f89f0693cdc1f0022112113c574445a70e6cdd96e3ffeac92501dbb7474e865b"
+    },
+    {
+      "path": "patches/xnu-27/zzzzzzzzzzzzzzzzzzzzzzzz-muyu-gpu-iokit-preflight.patch",
+      "before": null,
+      "imported_sha256": "0d1ea1e5887947b66eebe6f215b316c3fae3f5ba105f86540cccab9f83f824cb"
+    },
+    {
+      "path": "scripts/appsync/UkeBrightnessTransactions.m",
+      "before": null,
+      "imported_sha256": "977e18311aad6e5fec5db6d02feee3134af22d9360f7ebe2bfa35e77a24405f4"
+    },
+    {
+      "path": "scripts/build-adreno740-kits.py",
+      "before": null,
+      "imported_sha256": "92cb7ad178dd3d9f22867e4a7c632d84d70330f9f05480227807fe2eadffa513"
+    },
+    {
+      "path": "scripts/build-arm-driver.py",
+      "before": "d78cacbab67cb3722e84510a731bba19d6d82ea439f88945bf81899ab7c64e37",
+      "imported_sha256": "9b4d76d8877ea472e8163af1d21a072aef5a35d578444874624383c665f0458d"
+    },
+    {
+      "path": "scripts/build-backlight-appsync.py",
+      "before": null,
+      "imported_sha256": "b3e892aa31e0ff9959f16c2b4d72ea7925242a3226dcde3a6bece9eaa2d603a7"
+    },
+    {
+      "path": "scripts/build-boot-log.py",
+      "before": "b877d24244dccb3616eac4fdafb5ec91ed5bc90e8b13fe00d290a332d9003402",
+      "imported_sha256": "8fe25c3fb4638312d47645cab17102fdc9931d3877d7a95410bf2fada3194f82"
+    },
+    {
+      "path": "scripts/build-icon-service-cache.py",
+      "before": null,
+      "imported_sha256": "0f4343ff9934ff51467c4dc32273809e48ba03a5a6ec016f1b29780ba6f10f72"
+    },
+    {
+      "path": "scripts/build-muyu-gop-legacy-27.py",
+      "before": "8251a7d1f2314ad3273fc2f57ba22a7da8566b6960e9309320377dd88d092c94",
+      "imported_sha256": "9eff2b075a072bfa83704184897bf9bd8cb2134ec09b5a8399c360e3f9b9e273"
+    },
+    {
+      "path": "scripts/check-icon-service-cache.py",
+      "before": null,
+      "imported_sha256": "b6b8fdda0a3aaaef8257aeb44b68ea17d6b3ab4da11c003ee7f0ce2091431d6e"
+    },
+    {
+      "path": "scripts/data/adreno-gen7_11_0-gpu-baseline.json",
+      "before": null,
+      "imported_sha256": "86eca2fb8e08fd16c927f512b280af9a656930ddbcd30c8335bb20ff04ecc8da"
+    },
+    {
+      "path": "scripts/data/ipados-27.0.1-24A446/legacy-display.json",
+      "before": "68789031272ede85c97a0ab13cfb89cf91758a3a140473c563344aba54c96dbe",
+      "imported_sha256": "e9e1af1b47d811bc2867ff1b8a1c7ebace33c224337085d95611f0c442121e6e"
+    },
+    {
+      "path": "scripts/data/muyu-gpu27-inputs.json",
+      "before": null,
+      "imported_sha256": "c9ced6dd51d4da8653a5be2ffe024e5b6cb2062ad7e2753c00e894d8f2599611"
+    },
+    {
+      "path": "scripts/make-muyu-adt.py",
+      "before": "ea06fe538d3634c3ebfc538d92aa6cc727d0ad2f0ae97077b7a9d49e96501eb5",
+      "imported_sha256": "9e1abe73611c52a61463f46cf79ca05c2d44dfc781f890f62e0fe13a61b18235"
+    },
+    {
+      "path": "scripts/make-muyu-gpu27-inputs.py",
+      "before": null,
+      "imported_sha256": "72fd0a498383cd57b6ed4e24cd7f2b89873b1a2c1b74bedb822d7439db5f37cc"
+    },
+    {
+      "path": "scripts/muyu_gop_touch_trace.py",
+      "before": "e96dc9e4d910391458cac0115e9118cc9094533696b689a733227178aa099c9e",
+      "imported_sha256": "a67542f2520f919a08d5f16450c6b2c5928dead035954e5038b02f23249915d1"
+    },
+    {
+      "path": "scripts/prepare-muyu-gmu.py",
+      "before": null,
+      "imported_sha256": "bc8650dbd8ea568053fa6a7328e6eeaa260405b879d9b1956c5fc76d3aeae5f2"
+    },
+    {
+      "path": "scripts/test-muyu-gop-touch-trace.py",
+      "before": "6fe46660576e2506b9b4096db6429790902c885108526128c053f0a98bf471ea",
+      "imported_sha256": "4992ee618a5c4fc2583e026d36029075924411f95aa561be5d651f9c9ef65cf5"
+    },
+    {
+      "path": "scripts/usb-xdci-24A446.json",
+      "before": null,
+      "imported_sha256": "b1e08abae015cb6f5109dabf1038479d3caa81ee874b38488b8fe357a3254ce5"
+    },
+    {
+      "path": "scripts/usb-xhci-24A446.json",
+      "before": null,
+      "imported_sha256": "777cb7a740848623b936e6da01e030dd374255ac60e7e875424e3f347fdfb7ad"
+    },
+    {
+      "path": "scripts/verify-muyu-logo-kernel.py",
+      "before": "aad4d1291edc0956dc583e4016cdabbe07171e6d2fb9395c6990720eb216a3ec",
+      "imported_sha256": "23e76351f0b057bddfea0473d90fd4e9025e170a67d38004fa24b5e301ac2dae"
+    },
+    {
+      "path": "unixnu.lock",
+      "before": "c014d043bc1b83a28aa51f6cd4e8d554d0594325bb0ff79ec5536cb317babba3",
+      "imported_sha256": "24d453943504f5a639202f4086c35116de1fde286b3c834d38873b50d15cc6de"
+    }
+  ],
+  "external_driver_repositories_included": false,
+  "kernel_rebuilt": false
+}

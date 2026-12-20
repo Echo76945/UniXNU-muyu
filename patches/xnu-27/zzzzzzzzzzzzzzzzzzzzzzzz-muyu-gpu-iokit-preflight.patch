@@ -1,0 +1,50 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -6673,10 +6673,29 @@
+ 	__atomic_store_n(&muyuDisplayMethodTrace, observer, __ATOMIC_RELEASE);
+ }
+ 
++extern "C" {
++/* Owned native GPU adapter: only page preparation may run before the original
++ * per-client lock. Dispatch/close/map/unmap retain their original serialization. */
++extern uint32_t native_adreno_preflight_ready __attribute__((weak_import));
++void *native_adreno_prepare_external(IOUserClient *, uint32_t, const IOExternalMethodArguments *) __attribute__((weak_import));
++void native_adreno_finish_external(void *) __attribute__((weak_import));
++}
++
+ IOReturn
+ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * args)
+ {
+ 	IOReturn ret;
++	/* Keep finalization deferred across preflight and cleanup without taking the
++	 * mapping-exclusion lock. A racing close is still serialized with dispatch;
++	 * the native GPU dispatcher must recheck liveness before adopting pages. */
++	const bool prepare_native = &native_adreno_preflight_ready &&
++	    __atomic_load_n(&native_adreno_preflight_ready, __ATOMIC_ACQUIRE) && !uc2022 &&
++	    &native_adreno_prepare_external && &native_adreno_finish_external;
++	void *prepared_native = nullptr;
++	if (prepare_native) {
++		ipcEnter(kIPCLockNone);
++		prepared_native = native_adreno_prepare_external(this, selector, args);
++	}
+ 	auto gpu_hook = uke_gpu_iokit_hook;
+ 	const uint64_t gpu_entered = gpu_hook ? mach_absolute_time() : 0;
+ 	const uint32_t gpu_locking = (defaultLocking ? 1u : 0u) | (defaultLockingSingleThreadExternalMethod ? 2u : 0u);
+@@ -6691,10 +6710,15 @@
+ 	if (uc2022) {
+ 		ret = ((IOUserClient2022 *) this)->externalMethod(selector, (IOExternalMethodArgumentsOpaque *) args);
+ 	} else {
+-		ret = externalMethod(selector, args);
++		ret = prepared_native ? externalMethod(selector, args, nullptr, nullptr, prepared_native) : externalMethod(selector, args);
+ 	}
+ 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
+ 	if (gpu_hook) gpu_hook(this, 0, 3, selector, gpu_locking, gpu_entered, uint32_t(ret));
++
++	if (prepare_native) {
++		if (prepared_native) native_adreno_finish_external(prepared_native);
++		ipcExit(kIPCLockNone);
++	}
+ 
+ 	if (observer) {
+ 		observer(this, selector, static_cast<uint32_t>(ret), true);

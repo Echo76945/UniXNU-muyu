@@ -42,20 +42,26 @@ extern "C" unsigned muyu_touch_event_type(OSObject *);
 
 namespace {
 constexpr uint64_t kCore = 0xc400000, kCnfg = 0xc42d000, kObserver = 0xc440000;
-constexpr uint32_t kPonPpid = 0x013, kRtSts = 0x10;
+constexpr uint32_t kPonPpid = 0x013, kGpioPpid = 0x18d, kRtSts = 0x10;
 constexpr int kPollMs = 15;
+constexpr uint8_t kReportVolumeUp = 1u << 2;
 constexpr unsigned kHidDeviceSize = 0xd0;
 static_assert(sizeof(IOHIDDevice) == kHidDeviceSize, "24A446 IOHIDDevice instance extent");
 
-// The original 24A446 "HID Buttons" personality matches Telephony/Phone.
-// The collection identifies the device; its two inputs are Consumer usages.
-// With a single unnumbered input report there is no leading report ID byte.
+// The 17-line button path used a Keyboard Application collection with
+// consumer usages in report 2 (Menu/Power/Volume Increment/Volume Decrement).
+// This is the generic keyboard personality that iPadOS's HID event stack
+// routes to media volume, unlike a Telephony/Phone collection.
 constexpr uint8_t descriptor[] = {
-    0x05,0x0b,0x09,0x01,0xa1,0x01,                 // Telephony/Phone application
-    0x05,0x0c,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x01,
-    0x81,0x03,0x09,0x30,0x81,0x02,                 // bit 0 constant, bit 1 Power
-    0x81,0x03,0x09,0xea,0x81,0x02,                 // bit 2 constant, bit 3 Volume Down
-    0x95,0x04,0x81,0x03,0xc0,                      // bits 4–7 constant
+    0x05,0x01,0x09,0x06,0xa1,0x01,0x85,0x01,
+    0x05,0x07,0x19,0xe0,0x29,0xe7,0x15,0x00,0x25,0x01,
+    0x75,0x01,0x95,0x08,0x81,0x02,
+    0x75,0x08,0x95,0x01,0x81,0x03,
+    0x19,0x00,0x29,0x65,0x15,0x00,0x25,0x65,
+    0x75,0x08,0x95,0x06,0x81,0x00,
+    0x85,0x02,0x05,0x0c,0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,
+    0x75,0x01,0x95,0x04,0x81,0x02,
+    0x75,0x04,0x95,0x01,0x81,0x03,0xc0
 };
 
 struct Stat {
@@ -237,7 +243,7 @@ class MuyuButtonsHID : public IOHIDDevice {
     uint64_t gesture = 0;
     static IOReturn send(OSObject *owner, void *bits, void *, void *, void *) {
         auto *self = static_cast<MuyuButtonsHID *>(owner);
-        const uint8_t report[] = {static_cast<uint8_t>(reinterpret_cast<uintptr_t>(bits) & 0x0a)};
+        const uint8_t report[] = {2, static_cast<uint8_t>(reinterpret_cast<uintptr_t>(bits) & 0x0e)};
         auto *buffer = IOBufferMemoryDescriptor::withBytes(report, sizeof(report), kIODirectionNone);
         const IOReturn result = buffer ? self->handleReport(buffer, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
@@ -344,8 +350,11 @@ MuyuButtonsHID *startHid(bool touch = false) {
     if (!hidMetadataInitialized) {
         void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
         if (!handle) { resource->release(); hid.set(-5); return nullptr; }
+        // Both HID devices are instantiated from this kmod.  Initialize both
+        // static constructors once; the first worker (buttons or touch) may
+        // reach this block and must not skip the other class.
         muyu_buttons27_static_init();
-        if (touch) muyu_novatek27_static_init();
+        muyu_novatek27_static_init();
         metaCode.set(OSMetaClass::postModLoad(handle));
         hidMetadataInitialized = 1;
     }
@@ -367,7 +376,7 @@ MuyuButtonsHID *startHid(bool touch = false) {
     return device;
 }
 
-IOMemoryMap *findObserver(br_arbiter &arb, int &pon) {
+IOMemoryMap *findObserver(br_arbiter &arb, int &pon, int &gpio) {
     auto *core = mapWindow(kCore, 0x3000);
     auto *cnfg = mapWindow(kCnfg, 0x4000);
     auto *coreReg = registers(core);
@@ -382,19 +391,23 @@ IOMemoryMap *findObserver(br_arbiter &arb, int &pon) {
         if (hwVersion < BR_VERSION_V7_MIN || hwVersion >= BR_VERSION_V8_MIN || !count || count > 1024) {
             hardware.set(-2);
         } else {
+            uint32_t gpioPpid = 0;
+            PE_parse_boot_argn("muyu-volup-ppid", &gpioPpid, sizeof gpioPpid);
+            if (!gpioPpid) gpioPpid = kGpioPpid;
             for (uint32_t i = 0; i < count; ++i) {
                 const uint32_t map = coreReg[(BR_APID_MAP + i * 4) / 4];
-                if (((map >> 8) & 0xfff) == kPonPpid && (map & (1u << 24)) && (cnfgReg[i] & 7u) == arb.ee) {
-                    pon = static_cast<int>(i);
-                    break;
-                }
+                if (!map || !(map & (1u << 24)) || (cnfgReg[i] & 7u) != arb.ee) continue;
+                const uint32_t ppid = (map >> 8) & 0xfff;
+                if (ppid == kPonPpid && pon < 0) pon = static_cast<int>(i);
+                if (ppid == gpioPpid && gpio < 0) gpio = static_cast<int>(i);
             }
             apid.set(pon);
             if (pon < 0) hardware.set(-3);
             else {
-                observer = mapWindow(kObserver, (pon + 1) * BR_OBS_APID_STRIDE);
+                observer = mapWindow(kObserver, ((uint64_t)BR_OBS_APID_STRIDE * count + 0xfff) & ~0xfffull);
                 hardware.set(registers(observer) ? 2 : -4);
             }
+            IOLog("MUYU BUTTONS PON apid=%d GPIO apid=%d ppid=0x%x\n", pon, gpio, unsigned(gpioPpid));
         }
     }
     OSSafeReleaseNULL(cnfg);
@@ -405,8 +418,8 @@ IOMemoryMap *findObserver(br_arbiter &arb, int &pon) {
 void runButtons() {
     auto *device = startHid();
     br_arbiter arb{}; // APPS EE 0, read-only observer
-    int pon = -1;
-    auto *map = findObserver(arb, pon);
+    int pon = -1, gpio = -1;
+    auto *map = findObserver(arb, pon, gpio);
     auto *obs = registers(map);
     if (!obs) { OSSafeReleaseNULL(map); return; }
     MuyuButtonDebounce debounce;
@@ -433,11 +446,19 @@ void runButtons() {
             reads.add();
             raw.set(rt);
         }
+        uint8_t gpioState = 0xff;
+        uint8_t mask = rc == 0 ? muyuPonButtons(rt) : 0;
+        if (gpio >= 0 && !br_read8(obs, &arb, gpio, kRtSts, &gpioState) && !(gpioState & 1))
+            mask |= kReportVolumeUp;
         const uint8_t previous = debounce.stable;
-        if (debounce.update(rc == 0, muyuPonButtons(rt))) {
+        if (debounce.update(rc == 0, mask)) {
             stable.set(debounce.stable);
             if ((previous ^ debounce.stable) & 2) powerEdges.add();
             if ((previous ^ debounce.stable) & 8) downEdges.add();
+            if (debounce.stable != previous)
+                IOLog("MUYU BUTTONS event raw=%02x gpio=%02x stable=%02x power=%d vol-up=%d vol-down=%d\n",
+                      unsigned(rt), unsigned(gpioState), unsigned(debounce.stable),
+                      !!(debounce.stable & 2), !!(debounce.stable & 4), !!(debounce.stable & 8));
         }
         if (device) {
             if (!matched.get() && !matchDelay) {
@@ -445,6 +466,7 @@ void runButtons() {
                 matched.set(driver != nullptr);
                 OSSafeReleaseNULL(driver);
                 matchDelay = 17;
+                if (matched.get()) IOLog("MUYU BUTTONS HID matched\n");
             }
             if (matchDelay) --matchDelay;
             if (submitDelay) --submitDelay;
@@ -452,6 +474,7 @@ void runButtons() {
                 const IOReturn result = device->submit(debounce.stable);
                 submitCode.set(result);
                 submits.add();
+                IOLog("MUYU BUTTONS submit stable=%02x rc=%d\n", unsigned(debounce.stable), int(result));
                 if (result == kIOReturnSuccess) { delivered = debounce.stable; submitOk.add(); }
                 else submitDelay = 17;
             }
@@ -508,12 +531,12 @@ void touchWorker(void *, wait_result_t) {
 
 extern "C" void muyu_buttons27_start() {
     unsigned enabled = 0;
-    if (PE_parse_boot_argn("muyu-touch-drv", &enabled, sizeof(enabled)) && enabled == 1) return;
     if (!PE_parse_boot_argn("muyu-buttons", &enabled, sizeof(enabled)) || enabled != 1 || hardware.get()) return;
     hardware.set(1);
     thread_t worker = nullptr;
     if (kernel_thread_start(buttonsWorker, nullptr, &worker) == KERN_SUCCESS) thread_deallocate(worker);
     else hardware.set(-6);
+    IOLog("MUYU BUTTONS start hw=%d\n", hardware.get());
 }
 
 extern "C" void muyu_touch27_start() {

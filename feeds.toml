@@ -9,7 +9,37 @@ name = "sm7675"
 kind = "soc"
 git = "https://github.com/Allenwdk/UniXNU-sm7675-common"
 ref = "main"
-commit = "7f857a825a3c1f0882a50eaa824249c714d9679d"
+# Uke 24A446 GPU baseline: this is the exact SoC commit used by the accepted
+# UniXNU-uke tree (24A446).  It is the first pin with Sm7675Llcc.h and adds
+# only Sm7675Platform LLCC and remoteproc files over 7f857a8.
+commit = "032bcad2fd2023d5466c4ffc4a52f3883ba11bda"
+
+# Uke GPU stack pins. Adreno740 06c4c3a6 and GopFramebuffer 2848d672 are the
+# Uke core current pins. Uke GpuPowerProbe's DCVS reads the display-wait
+# symbol that GopFramebuffer 2848 defines, and the newer Adreno740 driver
+# carries the matching NativeAdreno memory/preflight fixes. AdrenoMetal
+# 68c292a5 is the latest fetchable pin; Uke core names 732ee4e8, which the
+# reachable AdrenoMetal repository does not contain.
+[[source]]
+name = "Adreno740"
+kind = "driver"
+git = "https://github.com/Allenwdk/Adreno735.git"
+ref = "main"
+commit = "06c4c3a6fb54c528d3af46404232bd00719fdac4"
+
+[[source]]
+name = "GopFramebuffer"
+kind = "driver"
+git = "https://github.com/Allenwdk/GopFramebuffer.git"
+ref = "main"
+commit = "2848d67262707487eabdfc2eca4a84da49348bd2"
+
+[[source]]
+name = "AdrenoMetal"
+kind = "driver"
+git = "https://github.com/Allenwdk/AdrenoMetal.git"
+ref = "main"
+commit = "68c292a533f10e10342b73b18da6a78baa68b244"
 
 [[source]]
 name = "IOStorageFamily"

@@ -1,0 +1,70 @@
+diff --git a/NativeAdrenoRing.cpp b/NativeAdrenoRing.cpp
+index 0eb439e..f6e6a4d 100644
+--- a/NativeAdrenoRing.cpp
++++ b/NativeAdrenoRing.cpp
+@@ -520,6 +520,19 @@ IOReturn NativeAdrenoRing::progressState(uint32_t out[6])
+     out[4]+=roq1>>16;out[5]+=roq2>>16;
+     return kIOReturnSuccess;
+ }
++IOReturn NativeAdrenoRing::bvProgressState(uint32_t out[5])
++{
++    /* A7XX CP_BV registers: read pointer, IB bases, dwords left and ROQ availability. */
++    enum : uint32_t {BvRptr=0x0a66,BvIb1Base=0x0a6d,BvIb1Rem=0x0a70,BvIb2Base=0x0a71,BvIb2Rem=0x0a74,BvRoqAvailIb1=0x0a90,BvRoqAvailIb2=0x0a91};
++    if(!out)return kIOReturnBadArgument;
++    if(!attached_)return kIOReturnNotReady;
++    uint32_t roq1=0,roq2=0;
++    if(io_.read32(io_.cookie,BvRptr,&out[0]) || io_.read32(io_.cookie,BvIb1Base,&out[1]) || io_.read32(io_.cookie,BvIb2Base,&out[2]) ||
++        io_.read32(io_.cookie,BvIb1Rem,&out[3]) || io_.read32(io_.cookie,BvIb2Rem,&out[4]) ||
++        io_.read32(io_.cookie,BvRoqAvailIb1,&roq1) || io_.read32(io_.cookie,BvRoqAvailIb2,&roq2))return kIOReturnIOError;
++    out[3]+=roq1>>16;out[4]+=roq2>>16;
++    return kIOReturnSuccess;
++}
+ IOReturn NativeAdrenoRing::busHalt(bool gx_off,unsigned spins)
+ {
+     enum : uint32_t {RbbmGbifHalt=0x0016,RbbmGbifHaltAck=0x0017,GbifHalt=0x3c45,GbifHaltAck=0x3c46,ClientHalt=1u,ArbHalt=2u};
+diff --git a/NativeAdrenoRing.h b/NativeAdrenoRing.h
+index bf67901..db055ac 100644
+--- a/NativeAdrenoRing.h
++++ b/NativeAdrenoRing.h
+@@ -182,6 +182,8 @@ public:
+     /* a6xx_progress's CP state: IB1 base (lo, hi), IB2 base (lo, hi), IB1 remaining and IB2 remaining dwords, each remaining count plus
+      * what the ROQ fetched but the SQE has not consumed (CP_ROQ_AVAIL_IB1/IB2 bits 31:16). */
+     IOReturn progressState(uint32_t out[6]);
++    /* BV thread progress: BR may stand still at a wait for its visibility pass. */
++    IOReturn bvProgressState(uint32_t out[5]);
+     /* a6xx_bus_clear_pending_transactions(gx_off): with gx_off the GX side of GBIF first (RBBM_GBIF_HALT), then new client requests and
+      * all AXI requests, each until acknowledged (spin_until: bounded here by `spins` reads), then the halt cleared. */
+     IOReturn busHalt(bool gx_off,unsigned spins);
+diff --git a/NativeAdrenoSubmit.cpp b/NativeAdrenoSubmit.cpp
+index cb9ebe7..783e3ea 100644
+--- a/NativeAdrenoSubmit.cpp
++++ b/NativeAdrenoSubmit.cpp
+@@ -733,11 +733,13 @@ IOReturn NativeAdrenoSubmit::retireCompleted()
+ bool NativeAdrenoSubmit::madeProgress()
+ {
+     if(progress_retries_>=3)return false;
+-    uint32_t state[6]={};
+-    if(ring(0)->progressState(state))return false;
++    uint32_t state[6]={},bv[5]={};
++    if(ring(0)->progressState(state) || ring(0)->bvProgressState(bv))return false;
+     bool progress=false;
+     for(unsigned i=0;i<6;++i)if(state[i]!=last_cp_[i])progress=true;
++    for(unsigned i=0;i<5;++i)if(bv[i]!=last_bv_[i])progress=true;
+     for(unsigned i=0;i<6;++i)last_cp_[i]=state[i];
++    for(unsigned i=0;i<5;++i)last_bv_[i]=bv[i];
+     if(!progress)return false;
+     ++progress_retries_;
+     return true;
+diff --git a/NativeAdrenoSubmit.h b/NativeAdrenoSubmit.h
+index e60a945..8de9079 100644
+--- a/NativeAdrenoSubmit.h
++++ b/NativeAdrenoSubmit.h
+@@ -86,7 +86,7 @@ private:
+         It end() const {return {items+count};}
+     } jobs_;
+     /* msm hangcheck state: the fence seen at the last check, the progress retries spent on it and the CP state then (a6xx_progress). */
+-    uint32_t hang_fence_=0,progress_retries_=0,last_cp_[6]{};
++    uint32_t hang_fence_=0,progress_retries_=0,last_cp_[6]{},last_bv_[5]{};
+     bool madeProgress();
+     NativeAdrenoVm *vm_=nullptr;   /* the default VM: the kernel's table, installed at bring-up */
+     /* Page table switching between processes: mode 0 none (one table for everything), 1 the CPU writes TTBR0 while the GPU is idle,

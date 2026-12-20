@@ -9,7 +9,7 @@
 // banner, the GPU rows, a caught panic message) and the kernel message buffer are written to the last 32 MiB of userdata through
 // NativeUfs's bounded log window, so a run can be read back afterwards (scripts/read-sheng-log.py over the Linux log reader).
 //
-// Window layout (4096-byte blocks): 0 header, 1..32 the kernel message buffer (oldest first), 33.. text slots of 8 blocks in a ring,
+// Window layout (4096-byte blocks): 0 header, 1..256 the kernel message buffer (oldest first), 257.. text slots of 16 blocks in a ring,
 // then the export (version 3, int-150): the newest complete blob that user space handed over (boot_log_export_put: the Metal plugin's
 // pipeline caches, so the next image can start with them) lies in NativeUfs's export region, the 256 MiB below the window, which the
 // reader fetches on its own. Its two halves alternate, so the header always names a blob that is wholly on the medium. (Version 2 kept a
@@ -150,7 +150,7 @@ static char boot_log_reset_probe_text[240], boot_log_reset_result[120], boot_log
 struct boot_log_msgbuf {int msg_magic, msg_size, msg_bufx, msg_bufr; char *msg_bufc;};
 extern struct boot_log_msgbuf *msgbufp;
 
-enum {LogBlock = 4096, LogMsgFirst = 1, LogMsgBlocks = 32, LogSlotFirst = 33, LogSlotBlocks = 16, LogPeriodMs = 2000, LogMaxErrors = 3,
+enum {LogBlock = 4096, LogMsgFirst = 1, LogMsgBlocks = 1024, LogSlotFirst = 1025, LogSlotBlocks = 16, LogPeriodMs = 2000, LogMaxErrors = 3,
       LogExportStage = 64};   // export bytes staged per write: 256 KiB
 struct boot_log_header {
   char magic[8];                 // "SHLOG001"
@@ -282,6 +282,19 @@ static size_t put(char *out, size_t at, size_t cap, const char *text, size_t max
   return at;
 }
 
+/* Board diagnostics can publish a text report from another kernel thread (the M6-F touch
+ * request trace does this once its 45 s window has closed). Keep a bounded copy and append
+ * it to every subsequent text slot, so a later recovery read gets it even if the kernel
+ * message ring has long since overwritten the corresponding IOLog lines. */
+static char boot_log_extra[16384];
+static volatile uint32_t boot_log_extra_length;
+
+void boot_log_extra_text(const char *text, uint32_t length) {
+  if (!text || !length || length >= sizeof boot_log_extra) return;
+  memcpy(boot_log_extra, text, length);
+  __atomic_store_n(&boot_log_extra_length, length, __ATOMIC_RELEASE);
+}
+
 static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   /* muyu: the sheng rows gathered here (diagnostic page, banner, GPU, touch, Wi-Fi, backlight, staged apps)
    * have no counterpart on this board, and every one of them was a strong reference to a sheng-only symbol.
@@ -291,6 +304,33 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   char head[96];
   snprintf(head, sizeof head, "#slot %u t=%us muyu", slot, now);
   at = put(out, at, cap, head, sizeof head);
+  const uint32_t extra = __atomic_load_n(&boot_log_extra_length, __ATOMIC_ACQUIRE);
+  if (extra && at + 1 < cap) {
+    size_t n = extra;
+    if (n > cap - at - 1) n = cap - at - 1;
+    memcpy(out + at, boot_log_extra, n);
+    at += n;
+  }
+  /* GPU power probe rows (boot_progress_ext[4..7]) are only painted in the
+   * panel diagnostics; copy them into the persistent slot text so an
+   * unattended cycle can read the probe result without a photograph. */
+  if (&boot_progress_ext) {
+    char row[72];
+    for (unsigned i = 4; i < 8; ++i) {
+      if (!boot_progress_ext[i][0] || boot_progress_ext[i][0] == ' ') continue;
+      snprintf(row, sizeof row, "GPU%u %.47s", i - 1, boot_progress_ext[i]);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  }
+  if (&boot_progress_ext_wide) {
+    char row[128];
+    for (unsigned i = 0; i < 2; ++i) {
+      if (!boot_progress_ext_wide[i][0] || boot_progress_ext_wide[i][0] == ' ') continue;
+      snprintf(row, sizeof row, "GPU%u %.111s", i + 7, boot_progress_ext_wide[i]);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  }
+  if (at < cap) out[at] = 0;
   return at;
 }
 

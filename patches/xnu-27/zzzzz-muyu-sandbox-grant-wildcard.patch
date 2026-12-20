@@ -1,0 +1,14 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4390,6 +4390,10 @@
+ 	char name[17] = {};
+ 	if (!list) {
+ 		return false;
++	}
++	/* The owner GPU publishes "*" to grant every process that runs its Metal plugin. */
++	if (list->getCStringNoCopy()[0] == '*' && list->getCStringNoCopy()[1] == 0) {
++		return true;
+ 	}
+ 	proc_selfname(name, sizeof(name));
+ 	for (const char * at = list->getCStringNoCopy(); *at;) {

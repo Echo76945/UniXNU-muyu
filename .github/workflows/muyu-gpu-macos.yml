@@ -1,0 +1,195 @@
+name: Muyu GPU macOS rebuild
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: GitHub macOS runner
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
+        default: macos-26-intel
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muyu-gpu-rebuild-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  kernel:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+      SOURCE_REF: c0d82c0a52884217aca1e56eecf35453675bf2f9
+      UNIXNU_DEVICE: ${{ github.workspace }}/device
+      XNU_SOURCE_STORAGE_TABLES: userdata
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Allenwdk/UniXNU
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: device
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Allenwdk/GopFramebuffer
+          ref: 2848d67262707487eabdfc2eca4a84da49348bd2
+          path: pinned-gop-framebuffer
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Allenwdk/Adreno735
+          ref: 06c4c3a6fb54c528d3af46404232bd00719fdac4
+          path: pinned-adreno740
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Allenwdk/AdrenoMetal
+          ref: 68c292a533f10e10342b73b18da6a78baa68b244
+          path: pinned-adreno-metal
+          persist-credentials: false
+
+      - name: Select Xcode and resolve host tools
+        run: |
+          set -euo pipefail
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)
+          test -n "$xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          bash device/scripts/setup-muyu-logo-host-tools.sh
+
+      - name: Validate board and stage firmware
+        env:
+          PASSPHRASE: ${{ secrets.MUYU_REBUILD_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$PASSPHRASE"
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          test "$(git -C device rev-parse HEAD)" = "$GITHUB_SHA"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+            -pass env:PASSPHRASE -in device/.github/inputs/gm171-firmware.tar.gz.enc \
+            -out "$RUNNER_TEMP/gm171-firmware.tar.gz"
+          mkdir -p device/.cache/firmware
+          tar -xzf "$RUNNER_TEMP/gm171-firmware.tar.gz" -C device/.cache/firmware
+          python3 device/scripts/verify-muyu-rebuild-inputs.py
+          python3 device/scripts/muyu_touch27_input.py \
+            device/.cache/firmware/novatek/novatek_nt36532_o81_fw_tm.bin --verify-tianma
+          ./unixnu defconfig muyu-gpu_defconfig
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['build', 'kernel']))
+          with open(os.environ['GITHUB_ENV'], 'a') as target:
+              target.write(f'WORK={ctx.work}\n')
+          PY
+
+      - name: Test touch and input adapters
+        run: |
+          set -euo pipefail
+          python3 device/scripts/test-muyu-ui-trace.py
+          python3 device/scripts/test-muyu-gop-touch-trace.py
+          python3 device/scripts/test-muyu-touch27-kernel-verifier.py
+          for name in muyu-touch27 muyu-touch27-latency muyu-s0-window; do
+            clang++ -std=c++17 -Wall -Wextra -Werror "device/scripts/test-$name.cpp" -o "$RUNNER_TEMP/$name"
+            "$RUNNER_TEMP/$name"
+          done
+          nvt=device/drivers/ShengNovatekTouch
+          clang -std=c11 -Wall -Wextra -Werror "$nvt/NvtProtocol.c" \
+            "$nvt/Test/nvt-protocol.c" -o "$RUNNER_TEMP/nvt-test"
+          "$RUNNER_TEMP/nvt-test" device/.cache/firmware/novatek/novatek_nt36532_o81_fw_tm.bin
+
+      - name: Build the imported GPU CPU USB and touch drivers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./unixnu build --os 27 \
+            --local-module "driver:GopFramebuffer=$GITHUB_WORKSPACE/pinned-gop-framebuffer" \
+            --local-module "driver:Adreno740=$GITHUB_WORKSPACE/pinned-adreno740" \
+            --local-module "driver:AdrenoMetal=$GITHUB_WORKSPACE/pinned-adreno-metal" kernel
+
+      - name: Verify linked kernel and record revisions
+        run: |
+          set -euo pipefail
+          python3 device/scripts/verify-muyu-logo-kernel.py "$WORK" --copy-report --userland --prelink-data --launch-policy --touch --touch-latency
+          python3 device/scripts/gen-muyu-owner-identity.py --check --kernel "$WORK/kernel/kernel.macho"
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          work = Path(os.environ['WORK'])
+          record = {
+              'core_revision': os.environ['SOURCE_REF'],
+              'donor_core_revision_unavailable': '611c57624e4c04aef12bfba1f8212a2c79e516f1',
+              'device_revision': os.environ['GITHUB_SHA'],
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'physical_dram_profile_gib': 8,
+              'owned_memory_request_gib': 4.75,
+              'device_boot_verified': False,
+              'kernel_sha256': hashlib.sha256((work / 'kernel/kernel.macho').read_bytes()).hexdigest(),
+              'components': subprocess.check_output(['git', 'submodule', 'status'], text=True).splitlines(),
+          }
+          (work / 'kernel/rebuild-provenance.json').write_text(json.dumps(record, indent=2) + '\n')
+          print(json.dumps(record, indent=2))
+          PY
+
+      - name: Encrypt rebuilt kernel
+        env:
+          PASSPHRASE: ${{ secrets.MUYU_REBUILD_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/outputs"
+          tar -czf "$RUNNER_TEMP/kernel.tar.gz" -C "$WORK" kernel
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+            -pass env:PASSPHRASE -in "$RUNNER_TEMP/kernel.tar.gz" \
+            -out "$RUNNER_TEMP/outputs/kernel.tar.gz.enc"
+          shasum -a 256 "$RUNNER_TEMP/outputs/kernel.tar.gz.enc" > "$RUNNER_TEMP/outputs/SHA256SUMS"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: muyu-gpu-kernel-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/outputs
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Collect build logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          if [ -n "${WORK:-}" ] && [ -d "$WORK/logs" ]; then
+            find "$WORK/logs" -maxdepth 1 -name '*.log' -exec cp {} "$RUNNER_TEMP/logs/" \;
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: muyu-gpu-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
+          if-no-files-found: ignore

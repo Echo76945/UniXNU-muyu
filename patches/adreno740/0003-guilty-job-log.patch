@@ -1,0 +1,18 @@
+diff --git a/NativeAdrenoSubmit.cpp b/NativeAdrenoSubmit.cpp
+index cb9ebe7..72d3414 100644
+--- a/NativeAdrenoSubmit.cpp
++++ b/NativeAdrenoSubmit.cpp
+@@ -832,6 +832,13 @@ IOReturn NativeAdrenoSubmit::recover(NativeAdrenoRestart restart,void *cookie,co
+     if(guilty) {
+         NativeAdrenoVm *vm=guilty->vm?guilty->vm:vm_;
+         vm->noteHang(vm!=vm_);out->guilty=vm;
++        IOLog("NativeAdreno guilty: owner=%d ring=%u prio=%d words=%zu replays=%u fence=%u level=%u ctx=%u\n",
++              guilty->owner,guilty->ring,guilty->priority,guilty->word_count,guilty->replays,hung,guilty->level,guilty->context);
++        if(guilty->word_count) {
++            IOLog("NativeAdreno guilty ib: %08x %08x %08x %08x %08x %08x %08x %08x\n",
++                  guilty->words[0],guilty->words[1],guilty->words[2],guilty->words[3],
++                  guilty->words[4],guilty->words[5],guilty->words[6],guilty->words[7]);
++        }
+     }
+     /* A hang inside a second-ring job is blamed on the second ring: it is given up (reason 4), the replay and everything after run on the first. */
+     if(guilty && guilty->ring==1)markPreemptDead(4);
