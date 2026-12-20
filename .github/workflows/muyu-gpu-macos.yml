@@ -232,6 +232,37 @@ jobs:
           if [ -n "${WORK:-}" ] && [ -d "$WORK/logs" ]; then
             find "$WORK/logs" -maxdepth 1 -name '*.log' -exec cp {} "$RUNNER_TEMP/logs/" \;
           fi
+          if [ -n "${WORK:-}" ]; then
+            native="$WORK/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
+            if [ -f "$native" ]; then
+              xcrun nm -u "$native" > "$RUNNER_TEMP/logs/native-undefined.log"
+              cat "$RUNNER_TEMP/logs/native-undefined.log"
+            fi
+          fi
+
+      - name: Preserve failed prelink inputs
+        if: failure()
+        env:
+          PASSPHRASE: ${{ secrets.MUYU_REBUILD_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -n "${WORK:-}" ] && [ -f "$WORK/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf" ]; then
+            mkdir -p "$RUNNER_TEMP/diagnostics"
+            tar -czf "$RUNNER_TEMP/prelink-inputs.tar.gz" -C "$WORK/tree" \
+              build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf \
+              build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
+              -pass env:PASSPHRASE -in "$RUNNER_TEMP/prelink-inputs.tar.gz" \
+              -out "$RUNNER_TEMP/diagnostics/prelink-inputs.tar.gz.enc"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: muyu-prelink-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diagnostics
+          retention-days: 1
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
