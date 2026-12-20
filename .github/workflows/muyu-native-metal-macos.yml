@@ -75,6 +75,9 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
           python3 -m venv .cache/mesa-venv
           .cache/mesa-venv/bin/python -m pip install -r scripts/requirements-adreno-compiler.txt ninja==1.13.0
+          # Mesa's Meson checks the first Python on PATH for its packaging module.
+          # Keep it on the venv used to install the pinned compiler requirements.
+          echo "$GITHUB_WORKSPACE/.cache/mesa-venv/bin" >> "$GITHUB_PATH"
           git init -q .cache/mesa-work
           git -C .cache/mesa-work fetch --depth=1 https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa 85fda3b36405bcaea8bffc64aa4f2651dc90770d
           git -C .cache/mesa-work checkout --detach FETCH_HEAD
@@ -83,8 +86,9 @@ jobs:
       - name: Build NativeMetal V2 and AIR worker
         run: |
           set -euo pipefail
+          export PATH="$GITHUB_WORKSPACE/.cache/mesa-venv/bin:$PATH"
           mkdir -p "$RUNNER_TEMP/logs"
-          python3 scripts/build-native-metal-ios27.py \
+          .cache/mesa-venv/bin/python scripts/build-native-metal-ios27.py \
             --header-sdk "$NATIVE_METAL_SDK" --link-sdk "$NATIVE_METAL_SDK" \
             2>&1 | tee "$RUNNER_TEMP/logs/native-metal.log"
           python3 - <<'PY'
