@@ -144,6 +144,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gm171-firmware.tar.gz" -C device/.cache/firmware
           python3 device/scripts/verify-muyu-rebuild-inputs.py
           python3 device/scripts/patch-muyu-source-storage-builder.py scripts/build-sheng-source-storage.py
+          cp device/scripts/data/ipados-27.0.1-24A446/prelink-driver-symbols.json \
+            kits/XnuPrelink/fixtures/fileset-muyu-24A446-symbols.json
           python3 device/scripts/muyu_touch27_input.py \
             device/.cache/firmware/novatek/novatek_nt36532_o81_fw_tm.bin --verify-tianma
           ./unixnu defconfig muyu-gpu_defconfig

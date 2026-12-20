@@ -1,0 +1,15 @@
+{
+  "inputs": {
+    "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
+    "entry": "com.apple.kernel"
+  },
+  "functions": [
+    {
+      "original": "0xfffffe000b4424c4",
+      "original_size": 16,
+      "original_sha256": "b113410a1cd6adc823c24b2b23af585cd9c7ccbcec8e9219693fa20f7c417cc8",
+      "native_symbol": "_IOLockAlloc",
+      "evidence": "The GM171 donor kernel.map.json identifies this exact function as reviewed _IOLockAlloc. Its complete body is BTI, ADRP/LDR of IOLockGroup at 0xfffffe000b929330, and a tail branch to lck_mtx_alloc_init at 0xfffffe000ad43134. This matches iokit/Kernel/IOLocks.cpp IOLockAlloc. Both newly built DEVELOPMENT and RELEASE images define _IOLockAlloc. Resolve the current native address by symbol."
+    }
+  ]
+}
