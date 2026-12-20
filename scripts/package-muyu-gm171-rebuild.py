@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import runpy
 import struct
+import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -70,12 +72,56 @@ def menu_for_board(raw, board):
     return text.encode('utf-8'), flags
 
 
+def replace_runtime(files, runtime, core_scripts, directory):
+    record = json.loads((runtime / 'rebuild-provenance.json').read_text(encoding='utf-8'))
+    if (record['native_metal_commit'] != '6204e70f0a5725962f7c753c9b52c57cff886680'
+            or record['mesa_tree'] != 'b72ff1eb2138026ed6aba524770899faabf7d7c8'
+            or record['target'] != 'arm64e-apple-ios27.0'):
+        raise ValueError('NativeMetal runtime provenance mismatch')
+    bundle = runtime / 'NativeAdrenoMetalV2.bundle'
+    executable = (bundle / 'NativeAdrenoMetalV2').read_bytes()
+    worker = (runtime / 'NativeAdrenoShaderCacheWorker').read_bytes()
+    if (sha(executable) != record['executable_sha256']
+            or sha(worker) != record['air_worker']['sha256']):
+        raise ValueError('NativeMetal executable hash mismatch')
+    addon_name, = [name for name, body in files.items() if body[:8] == b'NGPUADD2']
+    addon_script = runpy.run_path(str(core_scripts / 'addon-add-dir.py'))
+    source = directory / 'original-addon.bin'
+    source.write_bytes(files[addon_name])
+    entries = addon_script['read'](source)
+    prefix = 'addons/NativeAdrenoMetalV2.bundle/'
+    replacements = [(prefix + path.relative_to(bundle).as_posix(),
+                     0o755 if path.name == 'NativeAdrenoMetalV2' else 0o644, path.read_bytes())
+                    for path in sorted(bundle.rglob('*')) if path.is_file()]
+    replacements.append(('addons/NativeAdrenoShaderCacheWorker', 0o755, worker))
+    replaced_names = {entry[0] for entry in replacements}
+    entries = [entry for entry in entries if not entry[0].startswith(prefix)
+               and entry[0] not in replaced_names] + replacements
+    candidate = directory / 'rebuilt-addon.bin'
+    addon_script['write'](candidate, entries)
+    if addon_script['read'](candidate) != entries:
+        raise ValueError('NativeMetal addon readback mismatch')
+    files[addon_name] = candidate.read_bytes()
+    trust_name = 'EFI/UniXNU/Payloads/kernel.macho.trustcache'
+    original_trust = directory / 'original-trust.bundle'
+    rebuilt_trust = directory / 'rebuilt-trust.bundle'
+    original_trust.write_bytes(files[trust_name])
+    hashes = (record['cdhash'], record['air_worker']['cdhash'])
+    if any(len(bytes.fromhex(value)) != 20 for value in hashes):
+        raise ValueError('Invalid runtime CDHash')
+    subprocess.run([sys.executable, str(core_scripts / 'trust-append-module.py'),
+                    str(original_trust), str(rebuilt_trust), *hashes], check=True)
+    files[trust_name] = rebuilt_trust.read_bytes()
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--template', type=Path, required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--seed', type=Path, required=True)
     parser.add_argument('--seed-provenance', type=Path, required=True)
+    parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--seal-script', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -97,6 +143,12 @@ def main():
     if provenance['physical_dram_profile_gib'] != 8:
         raise ValueError('Rebuilt kernel uses another DRAM profile')
     verification = json.loads((kernel_dir / 'muyu-logo-verification.json').read_text(encoding='utf-8'))
+    checked = subprocess.check_output([
+        sys.executable, str(SCRIPTS / 'verify-muyu-logo-kernel.py'), str(args.work),
+        '--userland', '--prelink-data', '--launch-policy', '--touch', '--touch-latency'],
+        text=True, encoding='utf-8')
+    if json.loads(checked) != verification:
+        raise ValueError('Downloaded kernel does not reproduce the CI verification')
     seed_provenance = json.loads(args.seed_provenance.read_text(encoding='utf-8'))
     if seed_provenance.get('skip_setup') is not False:
         raise ValueError('Expected first-install Data seed')
@@ -107,6 +159,7 @@ def main():
         source_payload.write_bytes(parts['payload'])
         fat_type = load('prepare-m5-entry-probe.py')['Fat32']
         files = package['inventory'](fat_type(source_payload))
+        runtime = replace_runtime(files, args.runtime, args.seal_script.parent, temporary)
         kernel_name = package['KERNEL']
         files[kernel_name + '.adt'] = memory_adt(files[kernel_name + '.adt'], validator)
         files[package['CONFIG']], flags = menu_for_board(files[package['CONFIG']], board)
@@ -141,6 +194,8 @@ def main():
         'passcode_state_verified_on_device': False,
         'device_boot_verified': False,
         'kernel_rebuild': provenance,
+        'native_metal_rebuild': runtime,
+        'inactive_v1_metal_runtime': 'reused donor fallback; boot selects NativeMetal V2',
         'kernel_verification': verification,
         'kernel_span': span,
         'seed': seed,
