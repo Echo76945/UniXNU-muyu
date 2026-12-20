@@ -75,6 +75,13 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
           python3 -m venv .cache/mesa-venv
           .cache/mesa-venv/bin/python -m pip install -r scripts/requirements-adreno-compiler.txt ninja==1.13.0
+          .cache/mesa-venv/bin/python device/scripts/prepare-muyu-link-sdk.py "$sdk" \
+            --report "$RUNNER_TEMP/sdk-compatibility.json"
+          printf 'int main(void) { return 0; }\n' > "$RUNNER_TEMP/sdk-check.c"
+          xcrun --sdk iphoneos clang -target arm64e-apple-ios27.0 -isysroot "$sdk" \
+            "$RUNNER_TEMP/sdk-check.c" -o "$RUNNER_TEMP/sdk-check-c"
+          xcrun --sdk iphoneos clang++ -x c++ -target arm64e-apple-ios27.0 -isysroot "$sdk" \
+            "$RUNNER_TEMP/sdk-check.c" -o "$RUNNER_TEMP/sdk-check-cpp"
           # Mesa's Meson checks the first Python on PATH for its packaging module.
           # Keep it on the venv used to install the pinned compiler requirements.
           echo "$GITHUB_WORKSPACE/.cache/mesa-venv/bin" >> "$GITHUB_PATH"
@@ -102,6 +109,7 @@ jobs:
                         sdk_repository='xybp888/iOS-SDKs',
                         sdk_revision='e006ed40fc54e646622695c057bf430cc4babd57',
                         sdk_tree='43e1f116470b3ca6267ad7af112de061dc983eed')
+          record['sdk_compatibility'] = json.loads((Path(os.environ['RUNNER_TEMP']) / 'sdk-compatibility.json').read_text())
           (output / 'rebuild-provenance.json').write_text(json.dumps(record, indent=2) + '\n')
           PY
 

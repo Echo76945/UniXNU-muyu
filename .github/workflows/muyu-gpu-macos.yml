@@ -83,10 +83,17 @@ jobs:
         run: |
           set -euo pipefail
           cp device/package/OriginalAcceleratorABI.h pinned-adreno-metal/OriginalAcceleratorABI.h
-          # Clang resolves the relative include from the pinned Adreno740
-          # checkout, so stage the compatibility header beside that source.
-          mkdir -p pinned-adreno740/AdrenoMetal
-          cp device/package/OriginalAcceleratorABI.h pinned-adreno740/AdrenoMetal/OriginalAcceleratorABI.h
+          # The generated driver is a symlink to pinned-adreno740. Its relative
+          # include and build-report lookup both resolve through that symlink.
+          mkdir -p AdrenoMetal
+          cp device/package/OriginalAcceleratorABI.h AdrenoMetal/OriginalAcceleratorABI.h
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('pinned-adreno740/NativeAdrenoAccelerator.cpp').resolve()
+          header = source.parent.parent / 'AdrenoMetal/OriginalAcceleratorABI.h'
+          assert header.read_bytes() == Path('device/package/OriginalAcceleratorABI.h').read_bytes()
+          print('Accelerator ABI header resolved:', header)
+          PY
 
       - name: Select Xcode and resolve host tools
         run: |
