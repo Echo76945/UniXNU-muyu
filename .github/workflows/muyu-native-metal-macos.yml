@@ -49,6 +49,14 @@ jobs:
         with:
           python-version: '3.13'
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: xybp888/iOS-SDKs
+          ref: e006ed40fc54e646622695c057bf430cc4babd57
+          path: input-sdk
+          sparse-checkout: iPhoneOS27.3.sdk
+          persist-credentials: false
+
       - name: Select compiler and prepare dependencies
         run: |
           set -euo pipefail
@@ -57,7 +65,8 @@ jobs:
           export DEVELOPER_DIR="$xcode/Contents/Developer"
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
-          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          sdk="$GITHUB_WORKSPACE/input-sdk/iPhoneOS27.3.sdk"
+          test "$(git -C input-sdk rev-parse HEAD:iPhoneOS27.3.sdk)" = 43e1f116470b3ca6267ad7af112de061dc983eed
           echo "NATIVE_METAL_SDK=$sdk" >> "$GITHUB_ENV"
           test -f "$sdk/System/Library/PrivateFrameworks/IOGPU.framework/IOGPU.tbd"
           bash device/scripts/setup-muyu-logo-host-tools.sh
@@ -83,7 +92,10 @@ jobs:
           record = json.loads((output / 'trust.json').read_text())
           assert record['native_metal_commit'] == '6204e70f0a5725962f7c753c9b52c57cff886680'
           assert record['air_worker']['cdhash']
-          record.update(run_id=os.environ['GITHUB_RUN_ID'], device_revision=os.environ['GITHUB_SHA'])
+          record.update(run_id=os.environ['GITHUB_RUN_ID'], device_revision=os.environ['GITHUB_SHA'],
+                        sdk_repository='xybp888/iOS-SDKs',
+                        sdk_revision='e006ed40fc54e646622695c057bf430cc4babd57',
+                        sdk_tree='43e1f116470b3ca6267ad7af112de061dc983eed')
           (output / 'rebuild-provenance.json').write_text(json.dumps(record, indent=2) + '\n')
           PY
 
