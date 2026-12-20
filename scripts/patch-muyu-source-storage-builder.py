@@ -25,5 +25,10 @@ new = """    required_policy_files = []
 """
 if source.count(old) != 1:
     raise SystemExit('Pinned source-storage builder context changed')
+source = source.replace(old, new)
+old = "               device_source('SourceRootBinding.cpp'), boot_log_defaults,"
+new = "               device_source('SourceRootBinding.cpp'), boot_log_defaults, device_source('BootLogStubs.c'),"
+if source.count(old) != 1:
+    raise SystemExit('Pinned source-storage source list changed')
 args.builder.write_text(source.replace(old, new), encoding='utf-8')
 print('Source-storage header-only input compatibility applied')
