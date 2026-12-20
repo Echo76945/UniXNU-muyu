@@ -32,6 +32,16 @@ __attribute__((weak)) volatile uint32_t boot_ptime_count;
 __attribute__((weak)) const char *boot_ptime_name(int pid) { (void)pid; return NULL; }
 struct boot_user_stack;
 __attribute__((weak)) void boot_user_stack_here(struct boot_user_stack *stack) { (void)stack; }
+struct cs_rec;
+struct cs_cpu;
+struct cs_target { int pid; unsigned slide; uint64_t image, seen; char name[32]; };
+__attribute__((weak)) struct cs_rec *boot_client_ring;
+__attribute__((weak)) volatile uint32_t boot_client_count;
+__attribute__((weak)) struct cs_target boot_client_targets[32];
+__attribute__((weak)) volatile unsigned boot_client_target_count;
+__attribute__((weak)) void boot_client_sampler_start(void) {}
+__attribute__((weak)) struct cs_cpu *boot_cpu_ring;
+__attribute__((weak)) volatile uint32_t boot_cpu_count;
 
 // This core lacks the loader-memory release extension. Keep the seed allocation.
 __attribute__((weak)) bool ml_static_mfree_prepare(uintptr_t address, uintptr_t bytes)
