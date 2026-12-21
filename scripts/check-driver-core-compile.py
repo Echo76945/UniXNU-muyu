@@ -101,7 +101,8 @@ def main():
         archive = output / f'lib{name}.a'
         # libtool recreates the archive, preventing stale members on a rerun.
         run(['xcrun', 'libtool', '-static', '-o', archive, *objects])
-        members = run(['xcrun', 'ar', 't', archive]).splitlines()
+        members = [member for member in run(['xcrun', 'ar', 't', archive]).splitlines()
+                   if member != '__.SYMDEF SORTED']
         if members != [path.name for path in objects]:
             raise ValueError(f'{name}: unexpected archive members {members}')
         definitions = run(['xcrun', 'nm', '-gU', archive])
