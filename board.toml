@@ -521,15 +521,11 @@ kernel_args = [
   # "muyu_pstore=1",
   # 2 = keep Data writes in the persistent store window at the end of userdata (ShengUfs store +
   # RamBlock overlay); pairs with [payload.adt] persistent_data = true and a large seed.
-  # 2026-10-27: ephemeral Data (sheng configuration). With AKS published the boot reaches the
-  # progress bar; the persistent store is what leaves it stuck at the end.
-  "sheng-data-persist=0",
-  "muyu-root-partition=unixnu",
-  # 2026-10-26 19:15: experiment 5 (sheng-data-reset=2 + sheng-lite=1) did NOT get past the upgrade gate
-  # ("Swipe up to upgrade" again), and reset=2 erases the persisted Data overlay on every boot - a
-  # landmine for the next session. Back to the working baseline: original seed + persistent store, no
-  # reset, no lite. Re-enable only for a deliberate one-boot experiment.
-  # "sheng-data-reset=2",
+  # Root windows and the persistent Data store share userdata. Omitting
+  # muyu-root-partition selects userdata in ShengUfs and enables its store geometry.
+  "sheng-data-persist=2",
+  # A deliberate first-install boot adds data-reset=1 to initialise the persistent overlay.
+  # Normal boots resume that overlay. sheng-data-reset only clears Setup flags.
   # "sheng-lite=1",
   # Owned AppleKeyStore (AppleKeyStoreState): answer libaks truthfully - no keybag, no passcode.
   # Without these two the port has no AppleKeyStore at all and PreBoard asks for a passcode forever.

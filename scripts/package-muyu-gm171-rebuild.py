@@ -54,10 +54,15 @@ def menu_for_board(raw, board):
     if len(keys) != len(set(keys)) or len(flags.encode()) > 1000:
         raise ValueError('Invalid board boot arguments')
     required = {'muyu-touch-drv=1', 'muyu-buttons=1', 'usb=1', 'sheng-gpu-addon=1',
-                'sheng-gpu-metal=2', 'muyu-root-partition=unixnu', 'sheng-data-persist=0',
-                'native-ufs-allow-unverified=0'}
+                'sheng-gpu-metal=2', 'native-ufs-allow-unverified=0'}
     if not required <= set(tokens):
         raise ValueError('Board omits required driver or storage arguments')
+    values = dict(token.split('=', 1) for token in tokens if '=' in token)
+    storage = (values.get('muyu-root-partition'), values.get('sheng-data-persist'))
+    if storage not in ((None, '2'), ('unixnu', '0')) or 'data-reset' in values:
+        raise ValueError('Expected userdata persistent Data or historical unixnu RAM Data')
+    if storage == (None, '2') and board['payload']['adt'].get('persistent_data') is not True:
+        raise ValueError('Persistent userdata requires a persistent Data ADT')
     text = raw.decode('utf-8')
     for entry in menu['entry']:
         if entry['type'] != 'xnu':
@@ -133,8 +138,10 @@ def main():
     package = load('package-gm171-m6e.py')
     display = load('prepare-muyu-display-v0.py')
     validator = load('verify-m5-adt.py')
+    userdata = load('package-muyu-userdata.py')
     parts = package['split_boot'](template)
     board = tomllib.loads((SCRIPTS.parent / 'board.toml').read_text(encoding='utf-8'))
+    persistent = 'sheng-data-persist=2' in board['payload']['kernel_args']
     kernel_dir = args.work / 'kernel'
     kernel = (kernel_dir / 'kernel.macho').read_bytes()
     provenance = json.loads((kernel_dir / 'rebuild-provenance.json').read_text(encoding='utf-8'))
@@ -163,7 +170,13 @@ def main():
         kernel_name = package['KERNEL']
         files[kernel_name + '.adt'] = memory_adt(files[kernel_name + '.adt'], validator)
         files[package['CONFIG']], flags = menu_for_board(files[package['CONFIG']], board)
-        display['replace_data_seed'](files, args.seed, args.seed_provenance)
+        if persistent:
+            seed_data = args.seed.read_bytes()
+            userdata['check_seed'](seed_data, seed_provenance, validator)
+            files[package['SEED']] = seed_data
+            files[kernel_name + '.adt'] = userdata['persistent_adt'](files[kernel_name + '.adt'], validator)
+        else:
+            display['replace_data_seed'](files, args.seed, args.seed_provenance)
         display['verify_root_policy_pair'](files, kernel)
         files[kernel_name], files[kernel_name + '.crypto-hmac.json'] = display['seal'](
             kernel, args.seal_script, flags, temporary)
@@ -193,6 +206,8 @@ def main():
         'passcode_policy': 'fresh first-install state; choose no passcode during setup',
         'passcode_state_verified_on_device': False,
         'device_boot_verified': False,
+        'root_partition': 'userdata' if persistent else 'unixnu',
+        'data_persistence': 2 if persistent else 0,
         'kernel_rebuild': provenance,
         'native_metal_rebuild': runtime,
         'inactive_v1_metal_runtime': 'reused donor fallback; boot selects NativeMetal V2',

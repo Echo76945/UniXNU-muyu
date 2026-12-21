@@ -21,7 +21,7 @@ on:
       grow_gib:
         description: Candidate Data container size in GiB
         required: true
-        default: "2"
+        default: "8"
       skip_setup:
         description: Mark setup complete and populate first-boot directories
         type: boolean
