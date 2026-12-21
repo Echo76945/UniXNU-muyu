@@ -40,6 +40,18 @@ jobs:
           "$out/gpu-power"
 
           clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            package/MuyuGxHostTests.c -o "$out/gpu-gx"
+          "$out/gpu-gx"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            package/MuyuRpmhRsc.c package/MuyuRpmhRscHostTests.c -o "$out/gpu-rpmh-rsc"
+          "$out/gpu-rpmh-rsc"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            package/MuyuThermalHostTests.c -o "$out/thermal"
+          "$out/thermal"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
             drivers/Test/usb-protocol.c -o "$out/usb-protocol"
           "$out/usb-protocol"
 
