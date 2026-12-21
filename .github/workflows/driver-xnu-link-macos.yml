@@ -51,11 +51,29 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Install kernel build tools
+      - name: Resolve kernel build tools
         run: |
           set -euo pipefail
-          brew install cmake ninja unifdef
-          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/tool-bin"
+          if ! command -v unifdef >/dev/null 2>&1; then
+            if unifdef_path="$(xcrun --find unifdef 2>/dev/null)"; then
+              ln -sf "$unifdef_path" "$RUNNER_TEMP/tool-bin/unifdef"
+            else
+              brew install unifdef
+            fi
+          fi
+          if [ -x "$RUNNER_TEMP/tool-bin/unifdef" ]; then
+            echo "$RUNNER_TEMP/tool-bin" >> "$GITHUB_PATH"
+          fi
+          missing=()
+          for tool in cmake ninja; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              missing+=("$tool")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            brew install "${missing[@]}"
+          fi
 
       - name: Record pinned inputs
         run: |
