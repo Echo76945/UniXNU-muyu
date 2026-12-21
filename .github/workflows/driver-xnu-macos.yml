@@ -31,11 +31,6 @@ jobs:
         with:
           path: UniXNU-muyu
 
-      - name: Install build tools
-        run: |
-          brew install llvm
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-
       - name: Record pinned inputs
         run: |
           mkdir -p artifacts
