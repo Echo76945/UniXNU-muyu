@@ -1,7 +1,10 @@
 name: Muyu XNU driver compile
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [gpu-gm171-m6e-port]
+    paths:
+      - '.github/workflows/driver-xnu-macos.yml'
 
 permissions:
   contents: read
