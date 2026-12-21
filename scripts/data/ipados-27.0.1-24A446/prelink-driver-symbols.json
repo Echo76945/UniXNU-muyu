@@ -5,6 +5,20 @@
   },
   "functions": [
     {
+      "original": "0xfffffe000ad94128",
+      "original_size": 16,
+      "original_sha256": "486f0d0485670e933a6986389c215972ab15ae46a265bfa627f24f6f43ee3ab1",
+      "native_symbol": "_thread_tid",
+      "evidence": "The GM171 donor kernel.map.json identifies this exact function as reviewed _thread_tid, and the donor report leaves it mapped rather than stubbed. Its complete body is BTI, a null-thread guard, a load from thread+0x4f0, and RET, matching osfmk/kern/thread.c thread_tid. Both the rebuilt DEVELOPMENT kernel and the RELEASE fileset reference define _thread_tid. Resolve the current native address by symbol."
+    },
+    {
+      "original": "0xfffffe000ad94e9c",
+      "original_size": 84,
+      "original_sha256": "15e9c81465efac6623f23e50ec9ccfe028aa75f4b8d009b2ad9962c2639727a8",
+      "native_symbol": "_thread_set_allocation_name",
+      "evidence": "The GM171 donor kernel.map.json identifies this exact function as reviewed _thread_set_allocation_name, and the donor report leaves it mapped rather than stubbed. The body authenticates the thread and thread_ro pointers, checks the allocation_name field, stores the new value only when the field is empty, and returns; this matches osfmk/kern/thread.c thread_set_allocation_name and the reviewed 23F84 ABI record. Both the rebuilt DEVELOPMENT kernel and the RELEASE fileset reference define _thread_set_allocation_name. Resolve the current native address by symbol."
+    },
+    {
       "original": "0xfffffe000b4424c4",
       "original_size": 16,
       "original_sha256": "b113410a1cd6adc823c24b2b23af585cd9c7ccbcec8e9219693fa20f7c417cc8",

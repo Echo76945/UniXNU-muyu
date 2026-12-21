@@ -148,6 +148,8 @@ jobs:
           mkdir -p kits/XnuPrelink/fixtures
           cp device/scripts/data/ipados-27.0.1-24A446/prelink-driver-symbols.json \
             kits/XnuPrelink/fixtures/fileset-muyu-24A446-symbols.json
+          cp device/scripts/data/ipados-27.0.1-24A446/prelink-regression.json \
+            scripts/policies/ipados-27.0.1-24A446/prelink-regression.json
           python3 device/scripts/muyu_touch27_input.py \
             device/.cache/firmware/novatek/novatek_nt36532_o81_fw_tm.bin --verify-tianma
           ./unixnu defconfig muyu-gpu_defconfig
@@ -185,6 +187,12 @@ jobs:
             --local-module "driver:GopFramebuffer=$GITHUB_WORKSPACE/pinned-gop-framebuffer" \
             --local-module "driver:Adreno740=$GITHUB_WORKSPACE/pinned-adreno740" \
             --local-module "driver:AdrenoMetal=$GITHUB_WORKSPACE/pinned-adreno-metal" kernel
+
+      - name: Record prelink regression metadata
+        run: |
+          set -euo pipefail
+          python3 device/scripts/record-muyu-prelink-metadata.py \
+            "$WORK/kernel/kernel.json" device/board.toml
 
       - name: Verify linked kernel and record revisions
         run: |
