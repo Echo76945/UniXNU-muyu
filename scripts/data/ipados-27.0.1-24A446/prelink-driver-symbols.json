@@ -25,5 +25,17 @@
       "native_symbol": "_IOLockAlloc",
       "evidence": "The GM171 donor kernel.map.json identifies this exact function as reviewed _IOLockAlloc. Its complete body is BTI, ADRP/LDR of IOLockGroup at 0xfffffe000b929330, and a tail branch to lck_mtx_alloc_init at 0xfffffe000ad43134. This matches iokit/Kernel/IOLocks.cpp IOLockAlloc. Both newly built DEVELOPMENT and RELEASE images define _IOLockAlloc. Resolve the current native address by symbol."
     }
+  ],
+  "sites": [
+    {
+      "site": "0xfffffe0007f873f0",
+      "native_symbol": "_PE_arm_debug_panic_hook",
+      "evidence": "The original MH_FILESET slot contains chained fixup 0x100000000406a8, targeting 0xfffffe00070446a8. The 24A446 AppleARMWatchdogTimer/AppleProcessorTrace panic-notify contract replaces and calls this callback with PACIA discriminator 0x2abe, matching the native _PE_arm_debug_panic_hook initializer and its retained callback fixup. Both the rebuilt DEVELOPMENT kernel and the RELEASE fileset reference define _PE_arm_debug_panic_hook. Rebind this pointer slot to the native symbol instead of preserving its obsolete target address."
+    },
+    {
+      "site": "0xfffffe00083586a8",
+      "native_symbol": "_kext_assertions_enable",
+      "evidence": "The original MH_FILESET slot contains chained fixup 0x100000048afce8, targeting 0xfffffe000b8b3ce8. IOHIDFamily uses this slot for APPLE_KEXT_ASSERTIONS' mach_assert_enabled() check, which reads the integer kext_assertions_enable before guarded assertions. Keeping the obsolete target would address unrelated data in the rebuilt kernel. Both the rebuilt DEVELOPMENT kernel and the RELEASE fileset reference define _kext_assertions_enable. Rebind this pointer slot to the native integer."
+    }
   ]
 }
