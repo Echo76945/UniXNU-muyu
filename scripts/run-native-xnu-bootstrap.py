@@ -42,7 +42,6 @@ def main():
         generated.mkdir(parents=True, exist_ok=True)
         env["UNIXNU_GENERATED_DIR"] = str(generated)
 
-    work = ctx.work
     script = ctx.tree / "scripts/build-xnu-4k-baseline.sh"
     args.log.parent.mkdir(parents=True, exist_ok=True)
     with args.log.open("w", encoding="utf-8", errors="replace") as log:
@@ -63,18 +62,18 @@ def main():
         initial_exit_code = process.wait()
 
     record = (
-        work
+        ctx.tree
         / "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json"
     )
     framework = (
-        work
+        ctx.tree
         / ".cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A"
     )
     headers = [
         framework / directory / "kern/clock.h"
         for directory in ("Headers", "PrivateHeaders")
     ]
-    config = (work / ".config").read_text(encoding="utf-8")
+    config = ctx.config_path.read_text(encoding="utf-8")
     required_config = (
         "CONFIG_XNU_SOURCE_CORECRYPTO14=y",
         "CONFIG_XNU_ARM_DT_PLATFORM=y",
