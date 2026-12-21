@@ -58,7 +58,7 @@ jobs:
         working-directory: UniXNU
         run: |
           ./unixnu fetch -D ../UniXNU-muyu
-          ./unixnu defconfig bootstrap_defconfig -D ../UniXNU-muyu
+          ./unixnu defconfig muyu_defconfig -D ../UniXNU-muyu
           ./unixnu tree -D ../UniXNU-muyu
 
       - name: Generate XNU headers and compile records
