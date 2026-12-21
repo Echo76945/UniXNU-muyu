@@ -1,0 +1,68 @@
+name: Muyu driver host tests
+
+on:
+  push:
+    branches: [main, gpu-gm171-m6e-port]
+    paths:
+      - 'drivers/**'
+      - 'package/**'
+      - 'scripts/test-muyu-*.cpp'
+      - '.github/workflows/driver-host-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muyu-driver-host-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Offline driver logic and protocol tests
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Run GPU, USB, CPU/SMP, GOP and touch host tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/muyu-driver-tests"
+          out="$RUNNER_TEMP/muyu-driver-tests"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            package/MuyuGpuPowerBoardTests.c -o "$out/gpu-power"
+          "$out/gpu-power"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            drivers/Test/usb-protocol.c -o "$out/usb-protocol"
+          "$out/usb-protocol"
+
+          clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            scripts/test-muyu-s0-window.cpp -o "$out/cpu-smp-window"
+          "$out/cpu-smp-window"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            drivers/GopFramebuffer/Test/request-state.c -o "$out/gop-request-state"
+          "$out/gop-request-state"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            drivers/ShengNovatekTouch/NvtProtocol.c \
+            drivers/ShengNovatekTouch/Test/nvt-protocol.c -o "$out/nvt-protocol"
+          "$out/nvt-protocol"
+
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            drivers/ShengNovatekTouch/NvtTouchCore.c \
+            drivers/ShengNovatekTouch/Test/touch-core.c -lm -o "$out/nvt-touch-core"
+          "$out/nvt-touch-core"
+
+      - name: State verification limits
+        run: |
+          echo 'All checks use host-side synthetic register, protocol, or state models.'
+          echo 'No firmware is decrypted, no original component bytes or trust data are changed,'
+          echo 'and no kernel, boot image, or device operation is performed.'
