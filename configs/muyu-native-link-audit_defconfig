@@ -1,0 +1,27 @@
+# Minimal full-link audit for the source crypto provider, ARM DT platform, and
+# arm64e ArmCpu provider. Archive recipes are run explicitly by the audit
+# workflow so the native link can be checked without the production board list.
+
+# CONFIG_XNU_BUILD_ARCHIVES is not set
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+# CONFIG_XNU_SOURCE_PTHREAD is not set
+# CONFIG_XNU_SOURCE_STORAGE is not set
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+# CONFIG_XNU_ARMVIRT_PLATFORM is not set
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_PAN=y
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+
+# Device and userland providers remain out of scope for this link audit.
+# CONFIG_XNU_NATIVE_MOBILE_DISPLAY is not set
+# CONFIG_XNU_NATIVE_UFS is not set
+# CONFIG_XNU_NATIVE_AES is not set
+# CONFIG_XNU_NATIVE_VIRTIO_BLOCK is not set
+# CONFIG_XNU_NATIVE_RAM_BLOCK is not set
+# CONFIG_XNU_SHENG_PMGR is not set
+# CONFIG_XNU_NATIVE_LEGACY_DISPLAY is not set
+# CONFIG_XNU_NATIVE_ADRENO is not set
+# CONFIG_XNU_BOOT_PROGRESS is not set
+# CONFIG_XNU_VERIFIED_ROOT_PROBE is not set
+# CONFIG_XNU_SOURCE_MOCKFS is not set

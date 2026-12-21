@@ -1,0 +1,253 @@
+name: Muyu native XNU link audit
+
+on:
+  push:
+    branches: [gpu-gm171-m6e-port]
+    paths:
+      - '.github/workflows/driver-xnu-link-macos.yml'
+      - 'configs/muyu-native-link-audit_defconfig'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muyu-native-xnu-link-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native-link:
+    name: Native XNU crypto, platform, and CPU link
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_ENV_HINTS: '1'
+      ZERO_AR_DATE: '1'
+      UNIXNU_XNU_ARCH: arm64e
+      UNIXNU_IOS_VERSION: '27.0'
+      UNIXNU_DEVICE: ${{ github.workspace }}/UniXNU-muyu
+
+    steps:
+      - name: Check out the device port
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-muyu
+
+      - name: Check out the pinned UniXNU framework
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU
+          ref: c0d82c0a52884217aca1e56eecf35453675bf2f9
+          path: UniXNU
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install kernel build tools
+        run: |
+          set -euo pipefail
+          brew install cmake ninja unifdef
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+
+      - name: Record pinned inputs
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          {
+            echo "framework=$(git -C UniXNU rev-parse HEAD)"
+            echo "device=$(git -C UniXNU-muyu rev-parse HEAD)"
+            echo "xcode=$(xcodebuild -version | tr '\n' ' ')"
+            echo "runner=$(sw_vers -productVersion)"
+          } | tee artifacts/input-revisions.txt
+
+      - name: Fetch sources, select the audit config, and assemble the tree
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu fetch -D ../UniXNU-muyu
+          ./unixnu defconfig muyu-native-link-audit_defconfig -D ../UniXNU-muyu
+          ./unixnu tree -D ../UniXNU-muyu
+          python3 - "$GITHUB_ENV" <<'PY'
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+
+          ctx = Context(parser().parse_args(['status', '-D', '../UniXNU-muyu']))
+          with Path(sys.argv[1]).open('a', encoding='utf-8') as output:
+              output.write(f'MUYU_WORK={ctx.work}\n')
+          print(f'audit work directory: {ctx.work}')
+          PY
+
+      - name: Generate bootstrap records and kernel headers
+        working-directory: UniXNU
+        run: |
+          set -u
+          set +e
+          ./unixnu build kernel --skip-prelink -D ../UniXNU-muyu \
+            2>&1 | tee "$RUNNER_TEMP/initial-kernel-build.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          INITIAL_EXIT_CODE="$status" python3 - \
+            "$MUYU_WORK" "$GITHUB_WORKSPACE/artifacts/bootstrap-state.json" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          work = Path(sys.argv[1])
+          record = work / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
+          framework = work / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A'
+          headers = [
+              framework / directory / 'kern/clock.h'
+              for directory in ('Headers', 'PrivateHeaders')
+          ]
+          config = (work / '.config').read_text(encoding='utf-8')
+          required_config = (
+              'CONFIG_XNU_SOURCE_CORECRYPTO14=y',
+              'CONFIG_XNU_ARM_DT_PLATFORM=y',
+              'CONFIG_XNU_ARMCPU=y',
+              'CONFIG_XNU_NATIVE_ARCH_TIMER=y',
+              'CONFIG_XNU_NATIVE_PAN=y',
+              'CONFIG_XNU_CRYPTO_BOOTSTRAP="source"',
+          )
+          missing_config = [line for line in required_config if line not in config.splitlines()]
+          if missing_config:
+              raise SystemExit('audit config is missing: ' + ', '.join(missing_config))
+          if not record.is_file():
+              raise SystemExit(f'bootstrap did not leave the required compile record: {record}')
+          if not any(path.is_file() for path in headers):
+              raise SystemExit('bootstrap did not leave Kernel.framework headers')
+          report = {
+              'initial_exit_code': int(os.environ['INITIAL_EXIT_CODE']),
+              'compile_record': str(record),
+              'kernel_headers': [str(path) for path in headers if path.is_file()],
+              'expected_initial_stop': True,
+              'reason': 'The initial non-bootstrap link has no source crypto or platform archives yet.',
+          }
+          Path(sys.argv[2]).write_text(
+              json.dumps(report, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Build the minimal crypto, platform, and ArmCpu archives
+        run: |
+          set -euo pipefail
+          cd "$MUYU_WORK/tree"
+          python3 scripts/build-corecrypto-14.py 2>&1 \
+            | tee "$RUNNER_TEMP/corecrypto-plain.log"
+          python3 scripts/build-corecrypto-14.py --namespace 2>&1 \
+            | tee "$RUNNER_TEMP/corecrypto-namespaced.log"
+          python3 scripts/build-arm-driver.py ArmDTPlatform 2>&1 \
+            | tee "$RUNNER_TEMP/armdt-platform.log"
+          python3 scripts/build-arm-driver.py ArmCpu 2>&1 \
+            | tee "$RUNNER_TEMP/armcpu.log"
+          test -s build/corecrypto-2023/libcorecrypto_kernel_noasm.a
+          test -s build/corecrypto-2023/libcorecrypto_kernel_noasm-namespaced.a
+          test -s build/armdt-platform/libArmDTPlatform.a
+          test -s build/armcpu/libArmCpu.a
+
+      - name: Link the non-bootstrap native XNU kernel
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu build kernel --skip-prelink -D ../UniXNU-muyu \
+            2>&1 | tee "$RUNNER_TEMP/native-kernel-link.log"
+
+      - name: Audit the linked native kernel
+        run: |
+          set -euo pipefail
+          native="$MUYU_WORK/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped"
+          python3 - "$native" artifacts/native-link-report.json "$MUYU_WORK/tree" <<'PY'
+          import hashlib
+          import json
+          import struct
+          import sys
+          from pathlib import Path
+
+          kernel = Path(sys.argv[1])
+          data = kernel.read_bytes()
+          if len(data) < 32:
+              raise SystemExit('native kernel is too short to contain a Mach-O header')
+          magic, cpu, subtype, filetype = struct.unpack_from('<4I', data)
+          if (magic, cpu, subtype & 0xffffff, filetype) != (0xfeedfacf, 0x100000c, 2, 2):
+              raise SystemExit('native kernel is not an arm64e MH_EXECUTE')
+          tree = Path(sys.argv[3]).resolve()
+          archives = {
+              'corecrypto': tree / 'build/corecrypto-2023/libcorecrypto_kernel_noasm.a',
+              'corecrypto_namespaced': tree / 'build/corecrypto-2023/libcorecrypto_kernel_noasm-namespaced.a',
+              'armdt_platform': tree / 'build/armdt-platform/libArmDTPlatform.a',
+              'armcpu': tree / 'build/armcpu/libArmCpu.a',
+          }
+          report = {
+              'passed': True,
+              'scope': 'native XNU link with source crypto, ArmDTPlatform, and ArmCpu',
+              'architecture': 'arm64e',
+              'filetype': 'MH_EXECUTE',
+              'kernel_bytes': len(data),
+              'kernel_sha256': hashlib.sha256(data).hexdigest(),
+              'archives': {
+                  name: hashlib.sha256(path.read_bytes()).hexdigest()
+                  for name, path in archives.items()
+              },
+              'device_drivers_linked': False,
+              'full_gpu_cpu_usb_touch_port_proven': False,
+              'prelink_run': False,
+              'payload_built': False,
+              'device_tested': False,
+          }
+          Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(report, indent=2))
+          PY
+          xcrun otool -hv "$native" > artifacts/native-macho-header.txt
+          xcrun nm -u "$native" > artifacts/native-undefined-symbols.txt
+
+      - name: Collect link evidence
+        if: always()
+        run: |
+          set -u
+          mkdir -p artifacts/logs artifacts/archives
+          for log in \
+            "$RUNNER_TEMP/initial-kernel-build.log" \
+            "$RUNNER_TEMP/corecrypto-plain.log" \
+            "$RUNNER_TEMP/corecrypto-namespaced.log" \
+            "$RUNNER_TEMP/armdt-platform.log" \
+            "$RUNNER_TEMP/armcpu.log" \
+            "$RUNNER_TEMP/native-kernel-link.log"; do
+            if [ -f "$log" ]; then
+              cp "$log" artifacts/logs/
+            fi
+          done
+          if [ -n "${MUYU_WORK:-}" ] && [ -d "$MUYU_WORK" ]; then
+            if [ -d "$MUYU_WORK/logs" ]; then
+              find "$MUYU_WORK/logs" -maxdepth 1 -type f -name '*.log' \
+                -exec cp {} artifacts/logs/ \;
+            fi
+            for directory in corecrypto-2023 armdt-platform armcpu; do
+              if [ -d "$MUYU_WORK/tree/build/$directory" ]; then
+                mkdir -p "artifacts/archives/$directory"
+                find "$MUYU_WORK/tree/build/$directory" -maxdepth 1 -type f \
+                  \( -name '*.a' -o -name '*.json' \) \
+                  -exec cp {} "artifacts/archives/$directory/" \;
+              fi
+            done
+          fi
+
+      - name: Upload native link reports and archives
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: muyu-native-xnu-link-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 7
