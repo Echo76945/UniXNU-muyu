@@ -58,7 +58,13 @@ jobs:
         working-directory: UniXNU
         run: |
           ./unixnu fetch -D ../UniXNU-muyu
-          ./unixnu defconfig muyu_defconfig -D ../UniXNU-muyu
+          ./unixnu defconfig bootstrap_defconfig -D ../UniXNU-muyu
+          cat >> out/muyu/ipados-27.0.1-24A446/bootstrap/.config <<'EOF'
+          CONFIG_XNU_ARM_DT_PLATFORM=y
+          CONFIG_XNU_ARMCPU=y
+          CONFIG_XNU_NATIVE_ARCH_TIMER=y
+          CONFIG_XNU_NATIVE_PAN=y
+          EOF
           ./unixnu tree -D ../UniXNU-muyu
 
       - name: Generate XNU headers and compile records
@@ -66,14 +72,14 @@ jobs:
         run: ./unixnu build kernel --skip-prelink -D ../UniXNU-muyu
 
       - name: Compile CPU and GPU driver archives
-        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree
+        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree
         run: |
-          python3 scripts/prepare-muyu-gmu.py
+          python3 scripts/prepare-muyu-gmu.py --force
           python3 scripts/build-arm-driver.py ArmCpu
           python3 scripts/build-arm-driver.py Adreno740
 
       - name: Verify requested archive outputs
-        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree
+        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree
         run: |
           test -s build/armcpu/libArmCpu.a
           test -s build/adreno740/libAdreno740.a
@@ -92,9 +98,9 @@ jobs:
         with:
           name: muyu-xnu-driver-compile-${{ github.sha }}
           path: |
-            UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/logs/
-            UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree/build/armcpu/
-            UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree/build/adreno740/
+            UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/logs/
+            UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree/build/armcpu/
+            UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree/build/adreno740/
             artifacts/
           if-no-files-found: warn
           retention-days: 7
