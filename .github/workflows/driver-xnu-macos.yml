@@ -1,0 +1,97 @@
+name: Muyu XNU driver compile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muyu-xnu-driver-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: XNU headers and CPU/GPU driver archives
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      ZERO_AR_DATE: '1'
+      UNIXNU_XNU_ARCH: arm64e
+      UNIXNU_IOS_VERSION: '27.0'
+
+    steps:
+      - name: Check out the device port
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-muyu
+
+      - name: Check out the pinned UniXNU framework
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU
+          ref: c0d82c0a52884217aca1e56eecf35453675bf2f9
+          path: UniXNU
+
+      - name: Install build tools
+        run: |
+          brew install cmake ninja unifdef llvm mtools dtc
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+
+      - name: Record pinned inputs
+        run: |
+          mkdir -p artifacts
+          {
+            echo "framework=$(git -C UniXNU rev-parse HEAD)"
+            echo "device=$(git -C UniXNU-muyu rev-parse HEAD)"
+            echo "xcode=$(xcodebuild -version | tr '\n' ' ')"
+            echo "runner=$(sw_vers -productVersion)"
+          } | tee artifacts/input-revisions.txt
+
+      - name: Fetch locked sources and assemble the build tree
+        working-directory: UniXNU
+        run: |
+          ./unixnu fetch -D ../UniXNU-muyu
+          ./unixnu defconfig bootstrap_defconfig -D ../UniXNU-muyu
+          ./unixnu tree -D ../UniXNU-muyu
+
+      - name: Generate XNU headers and compile records
+        working-directory: UniXNU
+        run: ./unixnu build kernel --skip-prelink -D ../UniXNU-muyu
+
+      - name: Compile CPU and GPU driver archives
+        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree
+        run: |
+          python3 scripts/prepare-muyu-gmu.py
+          python3 scripts/build-arm-driver.py ArmCpu
+          python3 scripts/build-arm-driver.py Adreno740
+
+      - name: Verify requested archive outputs
+        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree
+        run: |
+          test -s build/armcpu/libArmCpu.a
+          test -s build/adreno740/libAdreno740.a
+          find build/armcpu build/adreno740 -maxdepth 4 -type f -print | sort \
+            > "$GITHUB_WORKSPACE/artifacts/archive-files.txt"
+          {
+            echo 'The pinned bootstrap kernel build generated XNU compile records and headers and completed its bootstrap link.'
+            echo 'The ArmCpu and Adreno740 build recipes completed against those XNU records.'
+            echo 'The board archive list, production kernel build, prelink, payload, firmware packaging, and device operations were not run.'
+            echo 'USB and touch are embedded component sources in the pinned catalogue and have no standalone archive recipes; this run does not claim they were built as complete drivers.'
+          } > "$GITHUB_WORKSPACE/artifacts/build-report.txt"
+
+      - name: Upload compile logs and archive inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: muyu-xnu-driver-compile-${{ github.sha }}
+          path: |
+            UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/logs/
+            UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree/build/armcpu/
+            UniXNU/out/muyu/ipados-27.0.1-24A446/muyu-bootstrap/tree/build/adreno740/
+            artifacts/
+          if-no-files-found: warn
+          retention-days: 7
