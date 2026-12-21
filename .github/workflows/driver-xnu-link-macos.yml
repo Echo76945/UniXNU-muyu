@@ -22,7 +22,7 @@ defaults:
 jobs:
   native-link:
     name: Native XNU crypto, platform, and CPU link
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 240
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -50,6 +50,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+
+      - name: Select the Xcode 26 toolchain
+        run: |
+          set -euo pipefail
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)
+          test -n "$xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          "$xcode/Contents/Developer/usr/bin/xcodebuild" -version
+          "$xcode/Contents/Developer/usr/bin/xcrun" --sdk iphoneos --show-sdk-version
 
       - name: Resolve kernel build tools
         run: |
@@ -110,53 +119,11 @@ jobs:
       - name: Generate bootstrap records and kernel headers
         working-directory: UniXNU
         run: |
-          set -u
-          set +e
-          ./unixnu build kernel --skip-prelink -D ../UniXNU-muyu \
-            2>&1 | tee "$RUNNER_TEMP/initial-kernel-build.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          INITIAL_EXIT_CODE="$status" python3 - \
-            "$MUYU_WORK" "$GITHUB_WORKSPACE/artifacts/bootstrap-state.json" <<'PY'
-          import json
-          import os
-          import sys
-          from pathlib import Path
-
-          work = Path(sys.argv[1])
-          record = work / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
-          framework = work / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A'
-          headers = [
-              framework / directory / 'kern/clock.h'
-              for directory in ('Headers', 'PrivateHeaders')
-          ]
-          config = (work / '.config').read_text(encoding='utf-8')
-          required_config = (
-              'CONFIG_XNU_SOURCE_CORECRYPTO14=y',
-              'CONFIG_XNU_ARM_DT_PLATFORM=y',
-              'CONFIG_XNU_ARMCPU=y',
-              'CONFIG_XNU_NATIVE_ARCH_TIMER=y',
-              'CONFIG_XNU_NATIVE_PAN=y',
-              'CONFIG_XNU_CRYPTO_BOOTSTRAP="source"',
-          )
-          missing_config = [line for line in required_config if line not in config.splitlines()]
-          if missing_config:
-              raise SystemExit('audit config is missing: ' + ', '.join(missing_config))
-          if not record.is_file():
-              raise SystemExit(f'bootstrap did not leave the required compile record: {record}')
-          if not any(path.is_file() for path in headers):
-              raise SystemExit('bootstrap did not leave Kernel.framework headers')
-          report = {
-              'initial_exit_code': int(os.environ['INITIAL_EXIT_CODE']),
-              'compile_record': str(record),
-              'kernel_headers': [str(path) for path in headers if path.is_file()],
-              'expected_initial_stop': True,
-              'reason': 'The initial non-bootstrap link has no source crypto or platform archives yet.',
-          }
-          Path(sys.argv[2]).write_text(
-              json.dumps(report, indent=2) + '\n', encoding='utf-8')
-          print(json.dumps(report, indent=2))
-          PY
+          set -euo pipefail
+          python3 ../UniXNU-muyu/scripts/run-native-xnu-bootstrap.py \
+            --device ../UniXNU-muyu \
+            --log "$RUNNER_TEMP/initial-kernel-build.log" \
+            --report "$GITHUB_WORKSPACE/artifacts/bootstrap-state.json"
 
       - name: Build the minimal crypto, platform, and ArmCpu archives
         run: |
