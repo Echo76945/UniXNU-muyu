@@ -7,6 +7,7 @@ on:
       - 'drivers/**'
       - 'package/**'
       - 'scripts/test-muyu-*.cpp'
+      - 'scripts/check-driver-core-compile.py'
       - '.github/workflows/driver-host-tests.yml'
   workflow_dispatch:
 
@@ -78,3 +79,32 @@ jobs:
           echo 'All checks use host-side synthetic register, protocol, or state models.'
           echo 'No firmware is decrypted, no original component bytes or trust data are changed,'
           echo 'and no kernel, boot image, or device operation is performed.'
+
+  cross-compile:
+    name: Standalone driver cores arm64e iOS 27
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    env:
+      ZERO_AR_DATE: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+
+      - name: Cross-compile and audit standalone driver cores
+        run: python3 scripts/check-driver-core-compile.py --output "$RUNNER_TEMP/driver-core-compile"
+
+      - name: Upload driver core archives and report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: muyu-driver-cores-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/driver-core-compile/*.a
+            ${{ runner.temp }}/driver-core-compile/report.json
+          if-no-files-found: error
+          retention-days: 7
