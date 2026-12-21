@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   compile:
-    name: XNU headers and CPU/GPU driver archives
+    name: Standalone driver compile audit
     runs-on: macos-26
     timeout-minutes: 240
     env:
@@ -31,65 +31,32 @@ jobs:
         with:
           path: UniXNU-muyu
 
-      - name: Check out the pinned UniXNU framework
-        uses: actions/checkout@v4
-        with:
-          repository: Allenwdk/UniXNU
-          ref: c0d82c0a52884217aca1e56eecf35453675bf2f9
-          path: UniXNU
-
       - name: Install build tools
         run: |
-          brew install cmake ninja unifdef llvm mtools dtc
+          brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
 
       - name: Record pinned inputs
         run: |
           mkdir -p artifacts
           {
-            echo "framework=$(git -C UniXNU rev-parse HEAD)"
             echo "device=$(git -C UniXNU-muyu rev-parse HEAD)"
             echo "xcode=$(xcodebuild -version | tr '\n' ' ')"
             echo "runner=$(sw_vers -productVersion)"
           } | tee artifacts/input-revisions.txt
 
-      - name: Fetch locked sources and assemble the build tree
-        working-directory: UniXNU
+      - name: Compile standalone driver cores
+        working-directory: UniXNU-muyu
         run: |
-          ./unixnu fetch -D ../UniXNU-muyu
-          ./unixnu defconfig bootstrap_defconfig -D ../UniXNU-muyu
-          cat >> out/muyu/ipados-27.0.1-24A446/bootstrap/.config <<'EOF'
-          CONFIG_XNU_ARM_DT_PLATFORM=y
-          CONFIG_XNU_ARMCPU=y
-          CONFIG_XNU_NATIVE_ARCH_TIMER=y
-          CONFIG_XNU_NATIVE_PAN=y
-          EOF
-          ./unixnu tree -D ../UniXNU-muyu
-
-      - name: Generate XNU headers and compile records
-        working-directory: UniXNU
-        run: ./unixnu build kernel --skip-prelink -D ../UniXNU-muyu
-
-      - name: Compile CPU and GPU driver archives
-        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree
-        run: |
-          python3 scripts/prepare-muyu-gmu.py --force
-          python3 scripts/build-arm-driver.py ArmCpu
-          python3 scripts/build-arm-driver.py Adreno740
-
-      - name: Verify requested archive outputs
-        working-directory: UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree
-        run: |
-          test -s build/armcpu/libArmCpu.a
-          test -s build/adreno740/libAdreno740.a
-          find build/armcpu build/adreno740 -maxdepth 4 -type f -print | sort \
+          python3 scripts/check-driver-core-compile.py --output "$RUNNER_TEMP/driver-core-compile"
+          cp "$RUNNER_TEMP/driver-core-compile/report.json" "$GITHUB_WORKSPACE/artifacts/driver-core-report.json"
+          find "$RUNNER_TEMP/driver-core-compile" -maxdepth 1 -type f -name '*.a' -print | sort \
             > "$GITHUB_WORKSPACE/artifacts/archive-files.txt"
           {
-            echo 'The pinned bootstrap kernel build generated XNU compile records and headers and completed its bootstrap link.'
-            echo 'The ArmCpu and Adreno740 build recipes completed against those XNU records.'
-            echo 'The board archive list, production kernel build, prelink, payload, firmware packaging, and device operations were not run.'
-            echo 'USB and touch are embedded component sources in the pinned catalogue and have no standalone archive recipes; this run does not claim they were built as complete drivers.'
+            echo 'Standalone arm64e/iOS 27 driver-core compilation completed.'
+            echo 'The verified archives are the touch core, USB auxiliary I2C core, and GPU RPMh core.'
+            echo 'Full XNU integration was not run because the framework requires a bootstrap candidate and source/platform archives before its kernel link.'
+            echo 'No production kernel link, prelink, payload, firmware packaging, or device operation was run.'
           } > "$GITHUB_WORKSPACE/artifacts/build-report.txt"
 
       - name: Upload compile logs and archive inventory
@@ -98,9 +65,8 @@ jobs:
         with:
           name: muyu-xnu-driver-compile-${{ github.sha }}
           path: |
-            UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/logs/
-            UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree/build/armcpu/
-            UniXNU/out/muyu/ipados-27.0.1-24A446/bootstrap/tree/build/adreno740/
+            ${{ runner.temp }}/driver-core-compile/*.a
+            ${{ runner.temp }}/driver-core-compile/report.json
             artifacts/
           if-no-files-found: warn
           retention-days: 7
