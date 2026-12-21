@@ -750,6 +750,7 @@ for name, va in sorted(usb_bindings.items()):
     if name in USB_DATA:
         usb_addresses += f'.globl {name}\n.set {name}, {va:#x}\n'
     else:
+        va -= slide
         usb_addresses += f'.globl {name}.original\n.set {name}.original, {va:#x}\n'
         usb_text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
 (USB_OUT / 'usb-bindings.S').write_text(usb_text)
