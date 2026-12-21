@@ -22,7 +22,7 @@ defaults:
 jobs:
   native-link:
     name: Native XNU crypto, platform, and CPU link
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 240
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
