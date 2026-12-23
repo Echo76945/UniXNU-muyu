@@ -601,7 +601,11 @@ run([objcopy, '--remove-section=__DATA,__mod_init_func',
      keyevents / 'AppleKeyStoreState.o', keyevents_late])
 
 KITS = ROOT / 'kits/muyu'
-remoteproc = ROOT / 'kits/Sm7675Platform/remoteproc'
+# In the generated build tree, this repository's package/ is exposed as
+# kits/muyu. Use those board-owned protocol cores so USB and power share one
+# ABI; the Sm7675Platform component remains included but cannot link a second
+# ADSP/PMIC GLINK or QcomDwc3 copy.
+remoteproc = KITS
 
 usb_abi = json.loads(Path(__file__).resolve().with_name('usb-xdci-24A446.json').read_text())
 usb_slots = [(int(t, 16), int(d, 16)) for t, d in usb_abi['slots']]
@@ -774,6 +778,45 @@ for stem in ('QcomRpmh', 'QcomGlink', 'QcomQmp', 'QcomMdt', 'QcomSmem', 'QcomQrt
 compile_cpp(KITS / 'MuyuUsbSupport.cpp', USB_OUT / 'MuyuUsbSupport.o', '-I', str(KITS))
 usb_support_objects.append(USB_OUT / 'MuyuUsbSupport.o')
 
+# Board power and ADSP bring-up. The six Qcom protocol objects above are
+# deliberately reused; only the protocol pieces unique to ADSP are compiled
+# here. The battery manager, charge auth and battery service are forced into
+# read-only mode so this image can publish battery data without changing
+# charge limits, thermal policy, FCC, USB input limits or charger auth state.
+POWER = KITS
+POWER_OUT = OUT / 'muyu-power'
+POWER_OUT.mkdir(parents=True, exist_ok=True)
+require((POWER / 'ShengBattery.cpp').is_file(), 'Muyu power sources are missing from kits/muyu')
+firmware_record = json.loads(
+    (ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/kern_exec.o.json')
+    .read_text().strip().rstrip(','))
+power_support_objects = []
+power_c_sources = (
+    ('AdspFirmware.c', firmware_record, ()),
+    ('FatVolume.c', process_record, ()),
+    ('ShengBattmgr.c', process_record, ('-Oz', '-DMUYU_POWER_READ_ONLY=1')),
+    ('ShengChargeAuth.c', process_record, ('-DMUYU_POWER_READ_ONLY=1',)),
+    ('ShengQrtr.c', process_record, ()),
+    ('ShengScm.c', process_record, ()),
+    ('QcomSmp2p.c', process_record, ()),
+)
+for name, record, extra in power_c_sources:
+    dst = POWER_OUT / (Path(name).stem + '.o')
+    compile_probe(record, POWER / name, dst,
+                  ['-mgeneral-regs-only', '-I', str(POWER), *extra])
+    power_support_objects.append(dst)
+for name in ('AdspProbe.cpp', 'BatteryProbe.cpp'):
+    dst = POWER_OUT / (Path(name).stem + '.o')
+    compile_cpp(POWER / name, dst, '-I', str(POWER))
+    power_support_objects.append(dst)
+battery_obj = POWER_OUT / 'ShengBattery.o'
+compile_cpp(POWER / 'ShengBattery.cpp', battery_obj, '-Oz', '-DMUYU_POWER_READ_ONLY=1',
+            '-I', str(POWER))
+battery_late = POWER_OUT / 'ShengBattery.late.o'
+run([objcopy, '--remove-section=__DATA,__mod_init_func',
+     '--globalize-symbol=__GLOBAL__sub_I_ShengBattery.cpp', battery_obj, battery_late])
+power_support_objects.append(battery_late)
+
 
 
 archive = OUT / 'libNativeLegacyDisplay.late.a'
@@ -782,7 +825,8 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'or
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, s0_object, buttons_late, *hid_objects, *touch_objects, backlight_late, backlight_probe_obj,
      wake_buttons_obj, sleep_obj, sleep_stubs_obj])
 run(['xcrun', 'ar', 'rcs', archive, gpu_power_obj, gpu_memory_pool_obj, display_stubs_obj, boot_latency_stub_obj, keystore_obj, keyevents_late, thermal_probe_obj, cpufreq_obj, *usb_support_objects])
-for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, s0_object, buttons_late, *touch_objects, backlight_late, backlight_probe_obj, wake_buttons_obj, sleep_obj, sleep_stubs_obj, gpu_power_obj, gpu_memory_pool_obj, display_stubs_obj, boot_latency_stub_obj, keystore_obj, keyevents_late, thermal_probe_obj, cpufreq_obj, *usb_support_objects):
+run(['xcrun', 'ar', 'rcs', archive, *power_support_objects])
+for obj_path in (late, OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late, *process_objects, s0_object, buttons_late, *touch_objects, backlight_late, backlight_probe_obj, wake_buttons_obj, sleep_obj, sleep_stubs_obj, gpu_power_obj, gpu_memory_pool_obj, display_stubs_obj, boot_latency_stub_obj, keystore_obj, keyevents_late, thermal_probe_obj, cpufreq_obj, *usb_support_objects, *power_support_objects):
     check_object(obj_path.read_bytes(), obj_path.name)
 sources = [p for p in (ROOT / 'drivers/GopFramebuffer').iterdir() if p.suffix in ('.h', '.cpp')]
 sources.append(staged_source)
@@ -806,6 +850,11 @@ sources.extend([USB / name for name in ('QcomDwc3.cpp', 'QcomEusb2Phy.h', 'QcomQ
 sources.extend([ROOT / 'scripts' / f'usb-{kind}-24A446.json' for kind in ('xdci', 'xhci')])
 sources.extend([KITS / 'UsbProbe.cpp', KITS / 'GeniI2c.c', KITS / 'GeniI2c.h', KITS / 'MuyuUsbSupport.cpp'])
 sources.extend(remoteproc / (stem + '.c') for stem in ('QcomRpmh', 'QcomGlink', 'QcomQmp', 'QcomMdt', 'QcomSmem', 'QcomQrtr'))
+power_source_names = ('AdspFirmware.c', 'AdspProbe.cpp', 'BatteryProbe.cpp', 'FatVolume.c', 'FatVolume.h',
+                      'QcomSmp2p.c', 'QcomSmp2p.h', 'ShengAdsp.h', 'ShengBattery.cpp', 'ShengBattmgr.c',
+                      'ShengBattmgr.h', 'ShengChargeAuth.c', 'ShengChargeAuth.h', 'ShengChargeThermal.h',
+                      'ShengPowerPolicy.h', 'ShengQrtr.c', 'ShengScm.c', 'ShengScm.h')
+sources.extend(POWER / name for name in power_source_names)
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={str(p.relative_to(ROOT)): sha(p) for p in sorted(sources)},
     gop_touch_trace=dict(revision=GOP_REVISION, source=GOP_SOURCE.as_posix(), source_sha256=gop_source_hash,
@@ -821,6 +870,9 @@ sources.extend(remoteproc / (stem + '.c') for stem in ('QcomRpmh', 'QcomGlink', 
         primary_usage='digitizer-first', observer='native-event-client',
         delivery='backboard-queue-snapshot', liveness='point-and-hid-progress',
         latency='windowed-stage-histograms', swap_timing='request-paired-copy-retire-timeout',
-        touch_request_trace=TOUCH_REQUEST_TRACE)), indent=2) + '\n')
+        touch_request_trace=TOUCH_REQUEST_TRACE),
+    muyu_power=dict(read_only=True, macro='MUYU_POWER_READ_ONLY=1',
+                    objects={p.name: sha(p) for p in power_support_objects},
+                    sources=list(power_source_names))), indent=2) + '\n')
 print(f'GopFramebuffer: validated {len(slots)} arm64e virtual entries, {len(owned)} owned, '
       f'{len(native)} native, {len(bindings)} original bindings')

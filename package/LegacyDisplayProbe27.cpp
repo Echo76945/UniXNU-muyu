@@ -1184,6 +1184,11 @@ extern void boot_log_tick(unsigned) __attribute__((weak_import));
 extern void sheng_gpu_power_probe(void) __attribute__((weak_import));
 extern void muyu_thermal_probe(void) __attribute__((weak_import));
 extern void sheng_cpufreq_probe(void) __attribute__((weak_import));
+// ADSP/PMIC GLINK power survey. sheng_adsp_probe is gated by adsp=2;
+// sheng_battery_probe is gated by battery=1 or adsp=2. The power objects are
+// built with MUYU_POWER_READ_ONLY=1.
+extern void sheng_adsp_probe(void);
+extern void sheng_battery_probe(void);
 // Default framebuffer surface bring-up (offline-legacy-default-surface=1), from the accepted uke 27
 // display path. The original Legacy class reads the platform enable byte at +0x1780 and, when set,
 // creates a temporary surface at +0x1620 in slot 299. Only the absent platform driver ever installs
@@ -1266,9 +1271,11 @@ void native_legacy_display_late_probe(void) {
     if (&boot_log_tick) boot_log_tick(0);
     native_keystore_probe();
     if (&uke_usb_probe) uke_usb_probe();
+    sheng_adsp_probe();
     if (&sheng_gpu_power_probe) sheng_gpu_power_probe();
     if (&sheng_cpufreq_probe) sheng_cpufreq_probe();
     if (&muyu_thermal_probe) muyu_thermal_probe();
+    sheng_battery_probe();
     if (!native_legacy_stage) return;
     IOService *display=pendingLegacyDisplay;if(!display){native_legacy_display_checkpoint();return;}pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
