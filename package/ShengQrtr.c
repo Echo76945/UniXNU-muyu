@@ -8,6 +8,10 @@
 #include "QcomQrtr.h"
 #include "ShengAdsp.h"
 
+#ifndef MUYU_POWER_READ_ONLY
+#define MUYU_POWER_READ_ONLY 0
+#endif
+
 /* [0] stage (1 channel registered, 2 link up, 3 the DSP's hello, negative: registration failed), [1] packets in, [2] data packets in,
  * [3] bad packets, [4] packets out, [5] sends refused, [6] locator requests, [7] locator answers, [8] the DSP's node, [9] services the
  * DSP announced, [10] link ups, [11] link downs, [12] data for ports we do not have, [13] the last locator request's service name
@@ -18,9 +22,10 @@ char native_qrtr_text[96];
 
 enum {kLocalNode = 1, kLocatorPort = 1};
 
-static const char *const kAudio[] = {"avs/audio", NULL};
 static const char *const kRoot[] = {"kernel/elf_loader", "diag/diag", NULL};
 static const char *const kCharger[] = {"charger/charger", NULL};
+#if !MUYU_POWER_READ_ONLY
+static const char *const kAudio[] = {"avs/audio", NULL};
 static const char *const kGps[] = {"gps/gps_service", NULL};
 static const char *const kSensors[] = {"sns/sensors", "qsh/sensors", "sensors/registry", NULL};
 static const QcomPdDomain kDomains[] = {
@@ -36,6 +41,15 @@ extern void sheng_als_attach(void) __attribute__((weak_import));
 extern int sheng_als_enabled(void) __attribute__((weak_import));
 extern void sheng_tftp_attach(void) __attribute__((weak_import));
 extern void sheng_fastrpc_start(void) __attribute__((weak_import));
+#else
+/* Read-only power bring-up needs the charger domain, not audio, sensors,
+ * ALS, TFTP or FastRPC. Keep root_pd and charger_pd explicit so the DSP can
+ * start the battery manager without advertising services this image lacks. */
+static const QcomPdDomain kDomainsReadOnly[] = {
+    {"msm/adsp/root_pd", 74, kRoot},
+    {"msm/adsp/charger_pd", 74, kCharger},
+};
+#endif
 
 static QcomQrtr gQrtr;
 static ShengAdspChannel *gChannel;
@@ -89,10 +103,15 @@ static void locator(void *context, QcomQrtr *q, uint32_t port, uint32_t node, ui
         const uint8_t *name = qcom_qmi_tlv(&m, 0x01, &size);
         if (name) native_qrtr_stats[13] = (int32_t)(size | (size ? (uint32_t)name[0] << 8 : 0));
     }
+#if MUYU_POWER_READ_ONLY
+    const QcomPdDomain *domains = kDomainsReadOnly;
+    const unsigned count = (unsigned)(sizeof kDomainsReadOnly / sizeof kDomainsReadOnly[0]);
+#else
     const int useAls = &sheng_als_enabled && sheng_als_enabled();
     const QcomPdDomain *domains = useAls ? kDomainsAls : kDomains;
     const unsigned count = useAls ? (unsigned)(sizeof kDomainsAls / sizeof kDomainsAls[0])
                                   : (unsigned)(sizeof kDomains / sizeof kDomains[0]);
+#endif
     const uint32_t n = qcom_servloc_answer(domains, count, data, length, answer, sizeof answer);
     if (n && !qcom_qrtr_send_data(q, port, node, from, answer, n)) {
         native_qrtr_stats[7]++;
@@ -170,11 +189,13 @@ void sheng_qrtr_start(void)
     __atomic_store_n(&gServlocAns, 0u, __ATOMIC_RELEASE);
     qcom_qrtr_init(&gQrtr, kLocalNode, send, NULL);
     qcom_qrtr_add_service(&gQrtr, QCOM_SERVLOC_SERVICE, QCOM_SERVLOC_INSTANCE, kLocatorPort, locator, NULL);
+#if !MUYU_POWER_READ_ONLY
     if (&sheng_als_attach) sheng_als_attach();
     if (&sheng_als_enabled && sheng_als_enabled()) {
         if (&sheng_tftp_attach) sheng_tftp_attach();
         if (&sheng_fastrpc_start) sheng_fastrpc_start();
     }
+#endif
     gChannel = sheng_adsp_channel("IPCRTR", 1200, 8, 0, &client, NULL);
     native_qrtr_stats[0] = gChannel ? 1 : -1;
 }

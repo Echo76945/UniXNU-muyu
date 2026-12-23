@@ -46,12 +46,14 @@ extern "C" {
 #include "ThermalPolicy.h"
 }
 
+#if !MUYU_POWER_READ_ONLY
 extern "C" bool sheng_thermal_boost_snapshot(ShengThermalBoostSnapshot *out) __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
 extern "C" volatile uint32_t sheng_gpu_busy_pm __attribute__((weak_import));
+extern "C" void sheng_touch_charger_changed(int) __attribute__((weak_import));
+#endif
 extern "C" {volatile int32_t sheng_battery_ac_connected = -1;}
 
-extern "C" void sheng_touch_charger_changed(int) __attribute__((weak_import));
 extern "C" void qcom_dwc3_vbus(int) __attribute__((weak_import));
 // The USB-C owner (32779) shares this channel: QcomDwc3 asks what is on the cable over UCSI.
 extern "C" uint32_t qcom_ucsi_start(uint8_t *) __attribute__((weak_import));
@@ -348,8 +350,12 @@ class ShengBattery : public IOPMPowerSource {
 
     uint32_t refreshIntervalMs() const {
         if (lastExternal != 1) return kRefreshMs;
+#if MUYU_POWER_READ_ONLY
+        const bool panelOff = false;
+#else
         const bool panelOff = (&native_legacy_panel_off &&
                                __atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) != 0);
+#endif
         if (panelOff) return kRefreshChgOffMs;
         ShengBatterySnapshot s;
         sheng_battmgr_snapshot(&bm, &s);
@@ -598,7 +604,9 @@ class ShengBattery : public IOPMPowerSource {
         static const int milli[13] = {0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0};
         if ((bm.valid >> BmUsbOnline) & 1u) {
             if (qcom_dwc3_vbus) qcom_dwc3_vbus(bm.value[BmUsbOnline]);
+#if !MUYU_POWER_READ_ONLY
             if (sheng_touch_charger_changed) sheng_touch_charger_changed(bm.value[BmUsbOnline]);
+#endif
         }
         for (unsigned i = 0; i < 13; ++i)
             native_charger_stats[i] = (bm.valid >> charger[i]) & 1u ? (milli[i] ? bm.value[charger[i]] / 1000 : bm.value[charger[i]]) : -1;
@@ -646,6 +654,7 @@ class ShengBattery : public IOPMPowerSource {
             // macOS powerd reads AppleRawExternalConnected to decide whether displayed capacity may rise while charging.
             flag("AppleRawExternalConnected", s.external);
             __atomic_store_n(&sheng_battery_ac_connected, s.external ? 1 : 0, __ATOMIC_RELEASE);
+#if !MUYU_POWER_READ_ONLY
             if (sheng_power_policy_set_ac) {
                 sheng_power_policy_set_ac(s.external ? 1 : 0);
             } else if (&sheng_pm_settings_mask) {
@@ -654,6 +663,7 @@ class ShengBattery : public IOPMPowerSource {
                 else
                     __atomic_fetch_and(&sheng_pm_settings_mask, ~(uint32_t)SHENG_PM_BIT_AC_CONNECTED, __ATOMIC_RELEASE);
             }
+#endif
         }
         if (s.external_known && !acPendingDrop) {
             const bool isCharging = s.status_known ? s.charging : (s.external && s.percent < 100);
@@ -782,6 +792,7 @@ class ShengBattery : public IOPMPowerSource {
             native_battery_stats[0] = 4;
         }
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+#if !MUYU_POWER_READ_ONLY
         // Plugging or unplugging power counts as a user action (ShengBattmgr.h). powerd gets the request before the source change,
         // so the battery's shorter display sleep does not dim a display whose cable the user just moved.
         if (change != BmPowerSame) {
@@ -796,6 +807,7 @@ class ShengBattery : public IOPMPowerSource {
                 IOLog("sheng battery: power %s, wake-on-ac disabled while panel off\n", change == BmPowerConnected ? "connected" : "disconnected");
             }
         }
+#endif
 #endif
         updateStatus();
     }

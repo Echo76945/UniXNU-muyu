@@ -796,7 +796,7 @@ power_c_sources = (
     ('FatVolume.c', process_record, ()),
     ('ShengBattmgr.c', process_record, ('-Oz', '-DMUYU_POWER_READ_ONLY=1')),
     ('ShengChargeAuth.c', process_record, ('-DMUYU_POWER_READ_ONLY=1',)),
-    ('ShengQrtr.c', process_record, ()),
+    ('ShengQrtr.c', process_record, ('-DMUYU_POWER_READ_ONLY=1',)),
     ('ShengScm.c', process_record, ()),
     ('QcomSmp2p.c', process_record, ()),
 )

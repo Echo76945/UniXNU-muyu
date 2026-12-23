@@ -1066,6 +1066,147 @@ static uint32_t be32w (const uint8_t *at)
 
 }
 
+// ---- Read-only firmware partition lookup ----------------------------------------------------------------
+// The ADSP firmware lives in modem_a/modem_b on LUN 0. This path only reads the GPT
+// and partition data through hostRead4k; it never opens a write window and does not
+// call hostBringUp, so it can run beside root startup without taking over the
+// controller twice. Callers retry while the root path is still bringing UFS up.
+namespace {
+constexpr size_t kPartitionLookupBytes = 5 * 4096;
+
+static bool findReadOnlyPartition(const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks)
+{
+  if (!name || !name[0] || !lun || !first || !blocks ||
+      !__atomic_load_n (&gHost.ready, __ATOMIC_ACQUIRE)) {
+    return false;
+  }
+  const size_t nameLength = strlen (name);
+  if (nameLength >= 36) {
+    return false;
+  }
+  uint8_t *buffer = static_cast<uint8_t *> (IOMalloc (kPartitionLookupBytes));
+  if (!buffer) {
+    return false;
+  }
+  uint8_t *header = buffer;
+  uint8_t *entries = buffer + 4096;
+  bool found = false;
+  uint64_t foundFirst = 0, foundBlocks = 0;
+  bool ok = false;
+
+  do {
+    if (hostRead4k (0, 1, 1, header) != kIOReturnSuccess) {
+      break;
+    }
+    const uint32_t headerBytes = le32 (header + 12);
+    const uint64_t backupLba = le64 (header + 32);
+    const uint64_t usableFirst = le64 (header + 40);
+    const uint64_t usableLast = le64 (header + 48);
+    const uint64_t entriesLba = le64 (header + 72);
+    const uint32_t count = le32 (header + 80);
+    if (le32 (header) != 0x20494645U || le32 (header + 4) != 0x54524150U ||
+        le32 (header + 8) != 0x00010000U || headerBytes < 92 || headerBytes > 4096 ||
+        le32 (header + 16) != rootCrc32 (header, headerBytes, true) ||
+        le32 (header + 20) != 0 || le64 (header + 24) != 1 ||
+        le32 (header + 84) != 128 || !count || count > 128) {
+      break;
+    }
+    const uint32_t entriesBlocks = (count * 128U + 4095U) / 4096U;
+    if (entriesLba < 2 || entriesLba > 64 || entriesBlocks > 4 ||
+        usableFirst < entriesLba + entriesBlocks || usableLast < usableFirst ||
+        backupLba <= usableLast || backupLba > 0xffffffffULL ||
+        backupLba - usableLast <= entriesBlocks) {
+      break;
+    }
+    if (hostRead4k (0, entriesLba, entriesBlocks, entries) != kIOReturnSuccess ||
+        rootCrc32 (entries, count * 128U) != le32 (header + 88)) {
+      break;
+    }
+
+    bool valid = true;
+    for (uint32_t index = 0; index < count && valid; ++index) {
+      const uint8_t *entry = entries + index * 128U;
+      if (!rootEntryUsed (entry)) {
+        continue;
+      }
+      const uint64_t entryFirst = le64 (entry + 32);
+      const uint64_t entryLast = le64 (entry + 40);
+      if (entryFirst < usableFirst || entryLast < entryFirst || entryLast > usableLast) {
+        valid = false;
+        break;
+      }
+      for (uint32_t prior = 0; prior < index; ++prior) {
+        const uint8_t *other = entries + prior * 128U;
+        if (rootEntryUsed (other) && entryFirst <= le64 (other + 40) &&
+            le64 (other + 32) <= entryLast) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) {
+        break;
+      }
+      bool match = true;
+      for (size_t c = 0; c <= nameLength; ++c) {
+        if (entry[56 + 2 * c] != static_cast<uint8_t> (name[c]) || entry[57 + 2 * c] != 0) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        if (found) {
+          valid = false;
+          break;
+        }
+        found = true;
+        foundFirst = entryFirst;
+        foundBlocks = entryLast - entryFirst + 1;
+      }
+    }
+    if (!valid || !found || foundFirst > 0xffffffffULL ||
+        foundBlocks - 1 > 0xffffffffULL - foundFirst) {
+      break;
+    }
+    ok = true;
+  } while (false);
+
+  IOFree (buffer, kPartitionLookupBytes);
+  if (!ok) {
+    return false;
+  }
+  *lun = 0;
+  *first = foundFirst;
+  *blocks = foundBlocks;
+  return true;
+}
+}
+
+extern "C" int native_ufs_part_find(const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks)
+{
+  return findReadOnlyPartition (name, lun, first, blocks) ? 1 : 0;
+}
+
+extern "C" int native_ufs_part_read(uint32_t lun, uint64_t lba, uint32_t blocks, void *dst)
+{
+  if (lun != 0 || !dst || !blocks ||
+      !__atomic_load_n (&gHost.ready, __ATOMIC_ACQUIRE) ||
+      lba > 0xffffffffULL - (blocks - 1)) {
+    return 0;
+  }
+  const uint32_t chunkLimit = static_cast<uint32_t> (kDataMax / 4096);
+  uint8_t *out = static_cast<uint8_t *> (dst);
+  while (blocks) {
+    const uint32_t chunk = blocks > chunkLimit ? chunkLimit : blocks;
+    if (hostRead4k (0, lba, chunk, out) != kIOReturnSuccess) {
+      return 0;
+    }
+    out += chunk * 4096U;
+    lba += chunk;
+    blocks -= chunk;
+  }
+  return 1;
+}
+
 // ---- Persistent Data store window (sheng-data-persist) ----------------------------------------------------------
 // The only part of this driver that ever writes. The consumer (NativeRamBlock's overlay) asks for a window of the given
 // size at the END of the userdata partition. Mode 1 (boot argument sheng-data-persist=1) only reads: it proves the window and
