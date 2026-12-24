@@ -82,7 +82,7 @@ permissions:
 # One build per pinned source and device pair. A dispatch for another defconfig
 # runs next to it, and a running build is never cancelled by a later dispatch.
 concurrency:
-  group: macos-build-muyu-${{ inputs.defconfig }}
+  group: macos-build-muyu-${{ inputs.defconfig }}-${{ inputs.runner }}
   cancel-in-progress: false
 
 env:

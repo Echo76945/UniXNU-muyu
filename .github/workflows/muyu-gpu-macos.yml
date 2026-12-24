@@ -232,7 +232,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/outputs"
-          tar -czf "$RUNNER_TEMP/kernel.tar.gz" -C "$WORK" kernel
+          # Preserve the exact objects that feed the battery fileset member.
+          # The rebuilt kernel is retained only for ABI and symbol evidence; it
+          # is never a boot candidate for this repair.
+          test -d "$WORK/tree/build/native-legacy-display/muyu-power"
+          test -f "$WORK/tree/build/native-legacy-display/libNativeLegacyDisplay.late.a"
+          tar -czf "$RUNNER_TEMP/kernel.tar.gz" \
+            -C "$WORK" kernel \
+            -C "$WORK/tree" \
+              build/native-legacy-display/muyu-power \
+              build/native-legacy-display/libNativeLegacyDisplay.late.a \
+              build/native-legacy-display/build-report.json
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
             -pass env:PASSPHRASE -in "$RUNNER_TEMP/kernel.tar.gz" \
             -out "$RUNNER_TEMP/outputs/kernel.tar.gz.enc"
