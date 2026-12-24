@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Allow the pinned builder's existing header-only policy input mode."""
+"""Adapt the pinned source-storage builder to the package134 core."""
 
 import argparse
 from pathlib import Path
@@ -23,17 +23,50 @@ new = """    required_policy_files = []
         required_policy_files.extend((manifest, policies / name / 'trusted-key.bin',
                                       policies / name / 'verification.json'))
 """
-if source.count(old) != 1:
-    raise SystemExit('Pinned source-storage builder context changed')
-source = source.replace(old, new)
+if source.count(old) == 1:
+    source = source.replace(old, new)
+elif (
+    "manifest.header.bin" not in source
+    or "data[:544] if tables_in_userdata else data" not in source
+):
+    raise SystemExit('Pinned source-storage policy context changed')
 old = "               device_source('SourceRootBinding.cpp'), boot_log_defaults,"
 new = "               device_source('SourceRootBinding.cpp'), boot_log_defaults, device_source('BootLogStubs.c'),"
-if source.count(old) != 1:
+if source.count(old) == 1:
+    source = source.replace(old, new)
+elif (
+    "device_source('BootLogStubs.c')" not in source
+    or "source_storage_defaults" not in source
+):
     raise SystemExit('Pinned source-storage source list changed')
-source = source.replace(old, new)
-old = "probes = ('BootProcessWorker.c',) if uke_log is not None else ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')"
-new = "probes = ('BootProcessWorker.c',) if uke_log is not None or optional_source('LegacyDisplayProbe27.cpp') is not None else ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')"
-if source.count(old) != 1:
+old = """    groups = (
+        ('boot-process-capture',
+         ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')),
+        ('diagnostic-export',
+         ('BootDiagExport.c', 'BootLatencyTrace.h', 'BootLatencyFiles.h', 'TouchTrace.h')),
+        ('wifi-firmware', ('WifiFirmware.c', 'WifiFirmware.h')),
+        ('bluetooth-firmware', ('BluetoothFirmware.c', 'BluetoothFirmware.h')),
+    )
+"""
+new = """    groups = []
+    if find_device_source('LegacyDisplayProbe27.cpp', package_dirs, device, tree) is None:
+        groups.append(
+            ('boot-process-capture',
+             ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')))
+    groups.extend((
+        ('diagnostic-export',
+         ('BootDiagExport.c', 'BootLatencyTrace.h', 'BootLatencyFiles.h', 'TouchTrace.h')),
+        ('wifi-firmware', ('WifiFirmware.c', 'WifiFirmware.h')),
+        ('bluetooth-firmware', ('BluetoothFirmware.c', 'BluetoothFirmware.h')),
+    ))
+    groups = tuple(groups)
+"""
+if source.count(old) == 1:
+    source = source.replace(old, new)
+elif (
+    "if find_device_source('LegacyDisplayProbe27.cpp'" not in source
+    or "groups = tuple(groups)" not in source
+):
     raise SystemExit('Pinned source-storage probe ownership changed')
-args.builder.write_text(source.replace(old, new), encoding='utf-8')
+args.builder.write_text(source, encoding='utf-8')
 print('Source-storage header-only input compatibility applied')
