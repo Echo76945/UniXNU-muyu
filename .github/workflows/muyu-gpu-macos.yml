@@ -151,6 +151,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gm171-firmware.tar.gz" -C device/.cache/firmware
           python3 device/scripts/verify-muyu-rebuild-inputs.py
           python3 device/scripts/patch-muyu-source-storage-builder.py scripts/build-sheng-source-storage.py
+          python3 device/scripts/patch-muyu-core-components.py components.toml
           git submodule update --init kits/XnuPrelink
           mkdir -p kits/XnuPrelink/fixtures
           cp device/scripts/data/ipados-27.0.1-24A446/prelink-driver-symbols.json \
