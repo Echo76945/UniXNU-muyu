@@ -23,6 +23,13 @@ CPU_SUBTYPE_ARM64E = 2
 MH_KEXT_BUNDLE = 11
 LC_SEGMENT_64 = 0x19
 LC_DYLD_CHAINED_FIXUPS = 0x80000034
+DYLIB_COMMANDS = {
+    0xC,
+    0x80000018,
+    0x8000001F,
+    0x20,
+    0x80000023,
+}
 
 
 def command_lines(tool: list[str]) -> list[str]:
@@ -62,6 +69,7 @@ def main() -> int:
 
     segments: dict[str, tuple[int, int, int]] = {}
     chained_fixups = False
+    dylib_commands = 0
     cursor = 32
     for _ in range(command_count):
         command, size = struct.unpack_from("<II", data, cursor)
@@ -77,6 +85,8 @@ def main() -> int:
                 raise SystemExit(f"{name} file offset is outside the bundle")
         elif command == LC_DYLD_CHAINED_FIXUPS:
             chained_fixups = True
+        elif command in DYLIB_COMMANDS:
+            dylib_commands += 1
         cursor += size
 
     for name, expected_address in EXPECTED_SEGMENTS.items():
@@ -89,6 +99,8 @@ def main() -> int:
             )
     if not chained_fixups:
         raise SystemExit("bundle has no chained-fixup load command")
+    if dylib_commands:
+        raise SystemExit(f"bundle retains {dylib_commands} dylib load commands")
 
     symbols = command_lines(["xcrun", "nm", "-m", str(args.bundle)])
     defined_global = set()
