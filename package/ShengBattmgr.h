@@ -114,6 +114,7 @@ typedef struct {
     int voltage_mv, current_ma;   /* current: positive while the battery takes charge */
     int temperature, temperature_valid;  /* valid: a reading in the range a battery can have */
     int raw_mah, full_mah, design_mah, cycles;
+    int raw_capacity_known, full_capacity_known;
     int time_to_empty_min, time_to_full_min;  /* -1 unknown */
     uint32_t adapter_family;      /* kIOPSFamilyCode value, 0 when no adapter */
     int adapter_mv, adapter_ma, adapter_watts;

@@ -11,7 +11,8 @@
  * counter 15 (uAh), cycle count 16, full design 17 (uAh), full 18 (uAh), model 19 (a string), time to full 20 (s), time to empty 21 (s).
  * USB: online 0, voltage now 1 (uV), voltage max 2, current now 3 (uA), current max 4, input current limit 5, type 6, adapter type 7.
  * Board: battery authenticated 3, adapter type 7, PD adapter authenticated 0x18, input suspended 0x2a, adapter watts 0x33, smart_chg
- * 0x70, the fuel gauges 0x8a/0x8b and 0xa6/0xa7, second cell authenticated 0xa5. */
+ * 0x70, the fuel gauges fg1_rm=0xb6, fg1_fcc=0xb7, fg2_rm=0xcf and fg2_fcc=0xd0,
+ * and second cell authenticated 0xa5. These board properties match Muyu's qti_battery_charger.ko. */
 static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmStatus] = {SHENG_BATTMGR_OP_BATTERY_GET, 0, 0},
     [BmPresent] = {SHENG_BATTMGR_OP_BATTERY_GET, 2, 0},
@@ -27,10 +28,10 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmTimeToEmpty] = {SHENG_BATTMGR_OP_BATTERY_GET, 21, 0},
     [BmTimeToFull] = {SHENG_BATTMGR_OP_BATTERY_GET, 20, 0},
     /* the fuel gauges: remaining and full charge of each (mAh) */
-    [BmGauge1Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x8a, 0},
-    [BmGauge1Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0x8b, 0},
-    [BmGauge2Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0xa6, 0},
-    [BmGauge2Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0xa7, 0},
+    [BmGauge1Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0xb6, 0},
+    [BmGauge1Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0xb7, 0},
+    [BmGauge2Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0xcf, 0},
+    [BmGauge2Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0xd0, 0},
     [BmFull] = {SHENG_BATTMGR_OP_BATTERY_GET, 18, 1},
     [BmDesign] = {SHENG_BATTMGR_OP_BATTERY_GET, 17, 1},
     [BmCycles] = {SHENG_BATTMGR_OP_BATTERY_GET, 16, 1},
@@ -657,7 +658,8 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     const int status = HAS(BmStatus) ? V(BmStatus) : 0;  /* POWER_SUPPLY_STATUS: 1 charging, 2 discharging, 3 not charging, 4 full */
     s->present = HAS(BmPresent) ? V(BmPresent) != 0 : HAS(BmCapacity);
     s->external_known = HAS(BmUsbOnline);
-    s->status_known = HAS(BmStatus);
+    /* POWER_SUPPLY_STATUS is 1..4. Zero means the firmware has no reading. */
+    s->status_known = HAS(BmStatus) && status >= 1 && status <= 4;
     s->external = HAS(BmUsbOnline) && V(BmUsbOnline) != 0;
     const int gauges = HAS(BmGauge1Remaining) && HAS(BmGauge1Full) && HAS(BmGauge2Remaining) && HAS(BmGauge2Full);
     const int64_t remaining = gauges ? (int64_t)(uint32_t)V(BmGauge1Remaining) + (uint32_t)V(BmGauge2Remaining) : 0;
@@ -678,15 +680,18 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
                                s->percent >= (int)b->charge_limit_pct && (!HAS(BmCurrent) || s->current_ma <= 150);
     s->charge_inhibited = bypass_holding;
     s->charging = s->external && status == 1 && !sdp_net_discharge && !bypass_holding;
-    s->fully_charged = s->external && (status == 4 || s->percent == 100);
+    s->fully_charged = s->external && s->status_known && (status == 4 || s->percent == 100);
     s->warn = s->present && s->external_known && !s->external && s->charge_known && s->percent <= 10;
-    s->critical = s->present && s->external_known && !s->external && s->percent <= 2;
+    s->critical = s->present && s->external_known && !s->external && s->charge_known && s->percent <= 2;
     /* -40 to 90 C; the firmware answers a fixed out-of-range value when it has no reading */
     s->temperature_valid = HAS(BmTemperature) && V(BmTemperature) >= -4000 && V(BmTemperature) <= 9000;
     s->temperature = s->temperature_valid ? V(BmTemperature) : 0;
-    s->raw_mah = gauges && remaining > 0 ? (int)(remaining > 100000 ? remaining / 1000 : remaining)
-                                         : HAS(BmCharge) ? V(BmCharge) / 1000 : 0;
-    s->full_mah = HAS(BmFull) ? V(BmFull) / 1000 : 0;
+    s->raw_capacity_known = gauges || HAS(BmCharge);
+    s->full_capacity_known = gauges || HAS(BmFull);
+    s->raw_mah = gauges ? (int)(remaining > 100000 ? remaining / 1000 : remaining)
+                        : HAS(BmCharge) ? V(BmCharge) / 1000 : 0;
+    s->full_mah = gauges ? (int)(full > 100000 ? full / 1000 : full)
+                         : HAS(BmFull) ? V(BmFull) / 1000 : 0;
     s->design_mah = HAS(BmDesign) ? V(BmDesign) / 1000 : 0;
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
     /* The gauge reports times in seconds, and a negative or huge value when it has none. */
