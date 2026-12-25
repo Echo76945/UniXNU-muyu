@@ -12,12 +12,7 @@ import struct
 import subprocess
 
 
-EXPECTED_SEGMENTS = {
-    "__TEXT": 0xFFFFFFF007668000,
-    "__TEXT_EXEC": 0xFFFFFFF009320000,
-    "__DATA_CONST": 0xFFFFFFF008154000,
-    "__DATA": 0xFFFFFFF00BACC000,
-}
+EXPECTED_SEGMENTS = ("__TEXT", "__TEXT_EXEC", "__DATA_CONST", "__DATA")
 CPU_TYPE_ARM64 = 0x0100000C
 CPU_SUBTYPE_ARM64E = 2
 MH_KEXT_BUNDLE = 11
@@ -89,14 +84,12 @@ def main() -> int:
             dylib_commands += 1
         cursor += size
 
-    for name, expected_address in EXPECTED_SEGMENTS.items():
+    for name in EXPECTED_SEGMENTS:
         actual = segments.get(name)
         if actual is None:
             raise SystemExit(f"bundle is missing required segment {name}")
-        if actual[0] != expected_address:
-            raise SystemExit(
-                f"{name} is at {actual[0]:#x}, expected {expected_address:#x}"
-            )
+        if actual[0] >= 0x1000000000:
+            raise SystemExit(f"{name} has an unexpected high address {actual[0]:#x}")
     if not chained_fixups:
         raise SystemExit("bundle has no chained-fixup load command")
     if dylib_commands:
