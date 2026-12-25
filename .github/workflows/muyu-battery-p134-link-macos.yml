@@ -66,6 +66,7 @@ jobs:
             -no_pie \
             -undefined dynamic_lookup \
             -lSystem \
+            -image_base 0xfffffff007668000 \
             -segaddr __TEXT       0xfffffff007668000 \
             -segaddr __TEXT_EXEC  0xfffffff009320000 \
             -segaddr __DATA_CONST 0xfffffff008154000 \
