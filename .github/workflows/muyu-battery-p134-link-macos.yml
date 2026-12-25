@@ -63,6 +63,7 @@ jobs:
           xcrun ld -arch arm64e -bundle -fixup_chains \
             -syslibroot "$sdk" \
             -platform_version ios 27.0 27.0 \
+            -no_pie \
             -undefined dynamic_lookup \
             -lSystem \
             -segaddr __TEXT       0xfffffff007668000 \
