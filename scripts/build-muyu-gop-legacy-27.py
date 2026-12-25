@@ -805,10 +805,11 @@ for name, record, extra in power_c_sources:
     compile_probe(record, POWER / name, dst,
                   ['-mgeneral-regs-only', '-I', str(POWER), *extra])
     power_support_objects.append(dst)
-for name in ('AdspProbe.cpp', 'BatteryProbe.cpp'):
-    dst = POWER_OUT / (Path(name).stem + '.o')
-    compile_cpp(POWER / name, dst, '-I', str(POWER))
-    power_support_objects.append(dst)
+adsp_probe = POWER_OUT / 'AdspProbe.o'
+compile_cpp(POWER / 'AdspProbe.cpp', adsp_probe, '-I', str(POWER))
+battery_probe = POWER_OUT / 'BatteryProbe.o'
+compile_cpp(POWER / 'BatteryProbe.cpp', battery_probe, '-DMUYU_BATTERY_BUILTIN=1', '-I', str(POWER))
+power_support_objects.extend((adsp_probe, battery_probe))
 battery_obj = POWER_OUT / 'ShengBattery.o'
 compile_cpp(POWER / 'ShengBattery.cpp', battery_obj, '-Oz', '-DMUYU_POWER_READ_ONLY=1',
             '-I', str(POWER))

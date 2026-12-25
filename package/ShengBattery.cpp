@@ -137,6 +137,7 @@ class ShengBattery : public IOPMPowerSource {
     // IOPMPowerSource capacities are mAh, while the UI percentage is derived from the two gauges.
     // Keep the last valid pair so a transient gauge reply cannot publish a bogus 0/100 mAh battery.
     uint32_t currentCapacityMah = 0, maxCapacityMah = 0;
+    bool currentCapacityKnown = false, maxCapacityKnown = false;
     int lastExternal = -1;  // the external power last published, -1 before a first reading
     uint32_t refreshes = 0;
     ShengBattmgr bm;
@@ -674,11 +675,19 @@ class ShengBattery : public IOPMPowerSource {
         }
         setAtWarnLevel(s.warn);
         setAtCriticalLevel(s.critical);
-        if (s.raw_mah > 0) currentCapacityMah = (uint32_t)s.raw_mah;
-        if (s.full_mah > 0) maxCapacityMah = (uint32_t)s.full_mah;
-        if (!currentCapacityMah && maxCapacityMah && s.charge_known)
+        if (s.raw_capacity_known && s.raw_mah >= 0) {
+            currentCapacityMah = (uint32_t)s.raw_mah;
+            currentCapacityKnown = true;
+        }
+        if (s.full_capacity_known && s.full_mah >= 0) {
+            maxCapacityMah = (uint32_t)s.full_mah;
+            maxCapacityKnown = true;
+        }
+        if (!currentCapacityKnown && maxCapacityKnown && s.charge_known)
             currentCapacityMah = (uint32_t)(((uint64_t)maxCapacityMah * (uint32_t)s.percent + 50u) / 100u);
-        if (currentCapacityMah && maxCapacityMah) {
+        if (!currentCapacityKnown && maxCapacityKnown && s.charge_known)
+            currentCapacityKnown = true;
+        if (currentCapacityKnown && maxCapacityKnown) {
             setCurrentCapacity(currentCapacityMah);
             setMaxCapacity(maxCapacityMah);
         }
@@ -702,8 +711,11 @@ class ShengBattery : public IOPMPowerSource {
         if (s.max_capacity_percent > 0) number("MaximumCapacityPercent", s.max_capacity_percent);
         number("InstantAmperage", s.current_ma);
         if (s.temperature_valid) number("Temperature", s.temperature);
-        if (s.raw_mah > 0) number("AppleRawCurrentCapacity", s.raw_mah);
-        if (s.full_mah > 0) {number("AppleRawMaxCapacity", s.full_mah); number("NominalChargeCapacity", s.full_mah);}
+        if (s.raw_capacity_known && s.raw_mah >= 0) number("AppleRawCurrentCapacity", s.raw_mah);
+        if (s.full_capacity_known && s.full_mah >= 0) {
+            number("AppleRawMaxCapacity", s.full_mah);
+            number("NominalChargeCapacity", s.full_mah);
+        }
         if (s.design_mah > 0) number("DesignCapacity", s.design_mah);
         if (OSDictionary *bdata = OSDictionary::withCapacity(8)) {
             const auto putNum = [&](const char *k, int64_t v) {
@@ -711,7 +723,7 @@ class ShengBattery : public IOPMPowerSource {
                 if (n) {bdata->setObject(k, n); n->release();}
             };
             if (s.design_mah > 0) putNum("DesignCapacity", s.design_mah);
-            if (s.full_mah > 0) {
+            if (s.full_capacity_known && s.full_mah >= 0) {
                 putNum("NominalChargeCapacity", s.full_mah);
                 putNum("FullChargeCapacity", s.full_mah);
             }
