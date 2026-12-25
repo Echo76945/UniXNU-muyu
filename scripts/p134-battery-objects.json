@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "archive": "p134-battery-objects.tar.gz",
+  "archive_sha256": "e404c891d0eee3799a162ff3a2593b6686a6a7bd1672927569069ca9f74d99b5",
+  "object_count": 17,
+  "objects": {
+    "AdspFirmware.o": "ac588c6ff056e4a28ef48786ee2b017957c44388d964e538fb444e863637d8c4",
+    "AdspProbe.o": "8898352ce928933158e9fb624800915ef57913cb91c4a70c403399abe14e0e55",
+    "BatteryProbe.o": "60b137ce2c38b1d5c97c04e261b50fd91ed7cc6030c57c430e71bf17e84f47d5",
+    "FatVolume.o": "924273c7797371f2195ac47e3b78d594ba3d905f42b73b83259eb54fa9939550",
+    "MuyuBatteryKext.o": "dc6c0c8342d79744e85669ce9a384ae68dab20e76b179bb440c317dfbc53ac55",
+    "QcomGlink.o": "d9e8d6364f1cd8a4a5b099133d2ac6463652efb87f5f4b81838a4519e07d1f88",
+    "QcomMdt.o": "561da4e1f63bc09e771555d6cdb2e16a9e2cc21abd89d571aea847a6ecf912b3",
+    "QcomQmp.o": "914cf7815b92e77544a8de2d5a008d22501a2055aa0b8b7758f9d01cef7c816d",
+    "QcomQrtr.o": "bad6104caa9c64e458d854d73a5da0f490c4ec20669f54f87b6059b904f0c8eb",
+    "QcomRpmh.o": "4a162a483ec71257586091f8f0de63b4fd34c517a331cc21e4c9b68006fc2610",
+    "QcomSmem.o": "fa00fe29063ab722fa9e596fdf032b3a632c87e0727efb1fe0ed9bdbdd5dc276",
+    "QcomSmp2p.o": "ba586b48da1a467e0cdca8d35d858b3f2000925bbc72d6aceb939716c0dee20b",
+    "ShengBattery.o": "7c49f54846f5ccd70dba4d97b2d7dde51dc371d1d8d909d232a06ae72cea7f7b",
+    "ShengBattmgr.o": "7442c6c7b98ba52aa038c65c471490ffbb1e918af3509a3bcfa12aa60b360f49",
+    "ShengChargeAuth.o": "31fa33a3a685549eb4ffff003b56064ffb9e219ff93c432d18b93041acc2420d",
+    "ShengQrtr.o": "7a2f641823b4c49c5a5a2425b36dbb922386d71495d60c453a10a98c5d41e683",
+    "ShengScm.o": "b7791569e78464ad40c89411791a0d0c2e30a746da044e78371d1a917b712e44"
+  }
+}
