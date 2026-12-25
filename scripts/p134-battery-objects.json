@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "archive": "p134-battery-objects.tar.gz",
-  "archive_sha256": "351302038082ca4f7ee3e58e462a8c1924e91041ad62e97c2f937f4e04a50967",
+  "archive_sha256": "3c7f4fa5fa92bd0cbe9663ac4a64fa57be4ff9d872988f2728cb60a9680d6058",
   "object_count": 17,
   "objects": {
     "AdspFirmware.o": "ac588c6ff056e4a28ef48786ee2b017957c44388d964e538fb444e863637d8c4",
     "AdspProbe.o": "8898352ce928933158e9fb624800915ef57913cb91c4a70c403399abe14e0e55",
     "BatteryProbe.o": "60b137ce2c38b1d5c97c04e261b50fd91ed7cc6030c57c430e71bf17e84f47d5",
     "FatVolume.o": "924273c7797371f2195ac47e3b78d594ba3d905f42b73b83259eb54fa9939550",
-    "MuyuBatteryKext.o": "dc6c0c8342d79744e85669ce9a384ae68dab20e76b179bb440c317dfbc53ac55",
+    "MuyuBatteryKext.o": "a5c512945c18b4b3e4ddc4cd8e4ff3ddc8b19769705035e43033838bc4e014dd",
     "QcomGlink.o": "d9e8d6364f1cd8a4a5b099133d2ac6463652efb87f5f4b81838a4519e07d1f88",
     "QcomMdt.o": "561da4e1f63bc09e771555d6cdb2e16a9e2cc21abd89d571aea847a6ecf912b3",
     "QcomQmp.o": "914cf7815b92e77544a8de2d5a008d22501a2055aa0b8b7758f9d01cef7c816d",
