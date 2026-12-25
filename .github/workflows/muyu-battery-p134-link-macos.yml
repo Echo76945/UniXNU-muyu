@@ -58,20 +58,11 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts
           obj=build/p134-battery-objects
-          out=artifacts/MuyuBatteryKext
+          out=artifacts/MuyuBatteryKext.low
           sdk=$(xcrun --sdk iphoneos --show-sdk-path)
           {
-            xcrun ld -arch arm64e -bundle -fixup_chains \
-            -syslibroot "$sdk" \
+            xcrun ld -arch arm64e -kext -fixup_chains \
             -platform_version ios 27.0 27.0 \
-            -no_pie \
-            -undefined dynamic_lookup \
-            -lSystem \
-            -image_base 0xfffffff007668000 \
-            -segaddr __TEXT       0xfffffff007668000 \
-            -segaddr __TEXT_EXEC  0xfffffff009320000 \
-            -segaddr __DATA_CONST 0xfffffff008154000 \
-            -segaddr __DATA       0xfffffff00bacc000 \
             -o "$out" \
             "$obj/AdspFirmware.o" \
             "$obj/AdspProbe.o" \
@@ -92,12 +83,15 @@ jobs:
             "$obj/MuyuBatteryKext.o"
           } 2>&1 | tee artifacts/link.log
 
+          xcrun otool -hv "$out" | tee artifacts/low.header.txt
+          xcrun otool -l "$out" | tee artifacts/low.load-commands.txt
+
       - name: Upload link diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: muyu-battery-link-diag-${{ github.sha }}
-          path: artifacts/link.log
+          path: artifacts/
           if-no-files-found: ignore
           retention-days: 1
 
@@ -105,24 +99,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/finalize-p134-battery-kext.py \
-            artifacts/MuyuBatteryKext
+            artifacts/MuyuBatteryKext.low
 
       - name: Audit the linked bundle
         run: |
           set -euo pipefail
           python3 scripts/audit-p134-battery-bundle.py \
-            --bundle artifacts/MuyuBatteryKext \
+            --bundle artifacts/MuyuBatteryKext.low \
             --imports scripts/p134-battery-imports.txt \
             --report artifacts/MuyuBatteryKext.json
-          xcrun otool -hv artifacts/MuyuBatteryKext \
+          xcrun otool -hv artifacts/MuyuBatteryKext.low \
             > artifacts/MuyuBatteryKext.header.txt
-          xcrun otool -l artifacts/MuyuBatteryKext \
+          xcrun otool -l artifacts/MuyuBatteryKext.low \
             > artifacts/MuyuBatteryKext.load-commands.txt
-          xcrun nm -m artifacts/MuyuBatteryKext \
+          xcrun nm -m artifacts/MuyuBatteryKext.low \
             > artifacts/MuyuBatteryKext.symbols.txt
-          xcrun dyld_info -fixups artifacts/MuyuBatteryKext \
+          xcrun dyld_info -fixups artifacts/MuyuBatteryKext.low \
             > artifacts/MuyuBatteryKext.fixups.txt
-          shasum -a 256 artifacts/MuyuBatteryKext \
+          shasum -a 256 artifacts/MuyuBatteryKext.low \
             | tee artifacts/MuyuBatteryKext.sha256
 
       - name: Upload the linked battery kext

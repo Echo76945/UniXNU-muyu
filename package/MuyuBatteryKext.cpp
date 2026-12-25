@@ -37,7 +37,7 @@ muyu_battery_stop(kmod_info_t *, void *)
 }
 
 extern "C" {
-kmod_info_t kmod_info = {
+alignas(8) kmod_info_t kmod_info = {
     nullptr,
     KMOD_INFO_VERSION,
     -1U,
