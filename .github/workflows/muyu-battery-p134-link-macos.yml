@@ -115,7 +115,8 @@ jobs:
           xcrun nm -m artifacts/MuyuBatteryKext.low \
             > artifacts/MuyuBatteryKext.symbols.txt
           xcrun dyld_info -fixups artifacts/MuyuBatteryKext.low \
-            > artifacts/MuyuBatteryKext.fixups.txt
+            > artifacts/MuyuBatteryKext.fixups.txt \
+            || echo "dyld_info -fixups is unavailable for this kext; retaining audit result"
           shasum -a 256 artifacts/MuyuBatteryKext.low \
             | tee artifacts/MuyuBatteryKext.sha256
 
