@@ -60,10 +60,12 @@ jobs:
           obj=build/p134-battery-objects
           out=artifacts/MuyuBatteryKext
           sdk=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun ld -arch arm64e -kext -fixup_chains \
+          xcrun ld -arch arm64e -bundle -fixup_chains \
             -syslibroot "$sdk" \
             -platform_version ios 27.0 27.0 \
             -no_pie \
+            -undefined dynamic_lookup \
+            -lSystem \
             -image_base 0xfffffff007668000 \
             -segaddr __TEXT       0xfffffff007668000 \
             -segaddr __TEXT_EXEC  0xfffffff009320000 \
