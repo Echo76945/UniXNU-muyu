@@ -59,7 +59,7 @@ jobs:
           mkdir -p artifacts
           obj=build/p134-battery-objects
           out=artifacts/MuyuBatteryKext
-          xcrun ld -arch arm64e -kext -fixup_chains \
+          xcrun ld -arch arm64e -bundle -fixup_chains \
             -platform_version ios 27.0 27.0 \
             -undefined dynamic_lookup \
             -segaddr __TEXT       0xfffffff007668000 \
@@ -84,6 +84,12 @@ jobs:
             "$obj/ShengBattery.o" \
             "$obj/BatteryProbe.o" \
             "$obj/MuyuBatteryKext.o"
+
+      - name: Mark the linked bundle as an XNU kext
+        run: |
+          set -euo pipefail
+          python3 scripts/finalize-p134-battery-kext.py \
+            artifacts/MuyuBatteryKext
 
       - name: Audit the linked bundle
         run: |
