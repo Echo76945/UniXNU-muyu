@@ -36,8 +36,14 @@ def main() -> int:
     if magic != 0xFEEDFACF:
         raise SystemExit("linked output is not a thin 64-bit Mach-O")
     file_type, command_count, command_size = struct.unpack_from("<III", data, 12)
+    # Current Apple ld can emit a real MH_KEXT_BUNDLE directly. Keep this
+    # finalizer compatible with the older bundle-then-retype path so the
+    # workflow remains reproducible across Xcode toolchains.
+    if file_type == MH_KEXT_BUNDLE:
+        print("filetype=MH_KEXT_BUNDLE already-finalized=1")
+        return 0
     if file_type != MH_BUNDLE:
-        raise SystemExit(f"expected MH_BUNDLE before finalization, got {file_type}")
+        raise SystemExit(f"expected MH_BUNDLE or MH_KEXT_BUNDLE, got {file_type}")
 
     cursor = 32
     commands = []

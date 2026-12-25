@@ -134,6 +134,9 @@ class ShengBattery : public IOPMPowerSource {
     uint32_t ringHead = 0, ringCount = 0;
     volatile uint32_t channelUp = 0, channelChanged = 0, channelLost = 0;
     bool wasUp = false, published = false;
+    // IOPMPowerSource capacities are mAh, while the UI percentage is derived from the two gauges.
+    // Keep the last valid pair so a transient gauge reply cannot publish a bogus 0/100 mAh battery.
+    uint32_t currentCapacityMah = 0, maxCapacityMah = 0;
     int lastExternal = -1;  // the external power last published, -1 before a first reading
     uint32_t refreshes = 0;
     ShengBattmgr bm;
@@ -665,19 +668,24 @@ class ShengBattery : public IOPMPowerSource {
             }
 #endif
         }
-        if (s.external_known && !acPendingDrop) {
-            const bool isCharging = s.status_known ? s.charging : (s.external && s.percent < 100);
-            setIsCharging(isCharging);
+        if (s.external_known && !acPendingDrop && s.status_known) {
+            setIsCharging(s.charging);
             if (s.status_known) flag("FullyCharged", s.fully_charged);
         }
         setAtWarnLevel(s.warn);
         setAtCriticalLevel(s.critical);
-        setCurrentCapacity((unsigned)s.percent);
-        setMaxCapacity(100);
+        if (s.raw_mah > 0) currentCapacityMah = (uint32_t)s.raw_mah;
+        if (s.full_mah > 0) maxCapacityMah = (uint32_t)s.full_mah;
+        if (!currentCapacityMah && maxCapacityMah && s.charge_known)
+            currentCapacityMah = (uint32_t)(((uint64_t)maxCapacityMah * (uint32_t)s.percent + 50u) / 100u);
+        if (currentCapacityMah && maxCapacityMah) {
+            setCurrentCapacity(currentCapacityMah);
+            setMaxCapacity(maxCapacityMah);
+        }
         setVoltage((unsigned)(s.voltage_mv > 0 ? s.voltage_mv : 0));
         setAmperage(s.current_ma);
         if (s.cycles > 0) setCycleCount((unsigned)s.cycles);
-        if (!acPendingDrop) {
+        if (!acPendingDrop && s.status_known) {
             setTimeRemaining(s.charging ? (s.time_to_full_min >= 0 ? s.time_to_full_min : 0xffff)
                                         : (s.time_to_empty_min >= 0 ? s.time_to_empty_min : 0xffff));
             setAdapterInfo(s.external ? (s.adapter_watts > 0 ? s.adapter_watts : 1) : 0);
