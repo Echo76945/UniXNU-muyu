@@ -192,6 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           ./unixnu build --os 27 \
+            --local-module "kit:Sm8550Platform=$GITHUB_WORKSPACE/device/package" \
             --local-module "driver:GopFramebuffer=$GITHUB_WORKSPACE/pinned-gop-framebuffer" \
             --local-module "driver:Adreno740=$GITHUB_WORKSPACE/pinned-adreno740" \
             --local-module "driver:AdrenoMetal=$GITHUB_WORKSPACE/pinned-adreno-metal" kernel
