@@ -61,12 +61,17 @@ new = """    groups = []
     ))
     groups = tuple(groups)
 """
+legacy_old = "probes = ('BootProcessWorker.c',) if uke_log is not None else ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')"
+legacy_new = "probes = ('BootProcessWorker.c',) if uke_log is not None or optional_source('LegacyDisplayProbe27.cpp') is not None else ('BootProcessProbe.c', 'BootUiTraceProbe.c', 'BootProcessWorker.c')"
 if source.count(old) == 1:
     source = source.replace(old, new)
+elif source.count(legacy_old) == 1:
+    source = source.replace(legacy_old, legacy_new)
 elif (
     "if find_device_source('LegacyDisplayProbe27.cpp'" not in source
     or "groups = tuple(groups)" not in source
 ):
-    raise SystemExit('Pinned source-storage probe ownership changed')
+    if "optional_source('LegacyDisplayProbe27.cpp')" not in source:
+        raise SystemExit('Pinned source-storage probe ownership changed')
 args.builder.write_text(source, encoding='utf-8')
 print('Source-storage header-only input compatibility applied')

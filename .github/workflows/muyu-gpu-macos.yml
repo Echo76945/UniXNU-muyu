@@ -38,13 +38,13 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       HOMEBREW_NO_ENV_HINTS: 1
-      SOURCE_REF: 5fb27f3eece0512210eecfea18c551600db8e5b3
+      SOURCE_REF: c0d82c0a52884217aca1e56eecf35453675bf2f9
       UNIXNU_DEVICE: ${{ github.workspace }}/device
       XNU_SOURCE_STORAGE_TABLES: userdata
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: Echo76945/UniXNU
+          repository: Allenwdk/UniXNU
           ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
@@ -192,7 +192,6 @@ jobs:
         run: |
           set -euo pipefail
           ./unixnu build --os 27 \
-            --local-module "kit:Sm8550Platform=$GITHUB_WORKSPACE/device/package" \
             --local-module "driver:GopFramebuffer=$GITHUB_WORKSPACE/pinned-gop-framebuffer" \
             --local-module "driver:Adreno740=$GITHUB_WORKSPACE/pinned-adreno740" \
             --local-module "driver:AdrenoMetal=$GITHUB_WORKSPACE/pinned-adreno-metal" kernel

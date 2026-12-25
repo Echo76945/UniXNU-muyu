@@ -63,7 +63,7 @@ static int mountPartition(void)
 {
     static const char *const names[] = {"modem_a", "modem_b"};
     if (gVolume) return 0;
-    if (!native_ufs_part_find || !native_ufs_part_read) return ENXIO;
+    if (native_ufs_part_find == NULL || native_ufs_part_read == NULL) return ENXIO;
     struct partition *p = IOMallocType(struct partition);
     FatVolume *v = IOMallocType(FatVolume);
     int rc = ENOENT;
